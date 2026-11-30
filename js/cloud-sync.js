@@ -6,6 +6,414 @@ let gdriveTokenClient = null;
 let autoSyncPushTimer = null;
 let cachedCloudFileId = null;
 let pendingConflictPayload = null;
+const CLOUD_PUSH_DEBOUNCE_MS = 2500;
+let isCloudPushInFlight = false;
+let pendingCloudPushPin = null;
+let pendingCloudPushForce = false;
+
+function stableSerializeForSync(val) {
+  if (val === null || val === undefined) return 'null';
+  if (typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return '[' + val.map(v => stableSerializeForSync(v)).join(',') + ']';
+  const keys = Object.keys(val).sort();
+  return '{' + keys.map(k => JSON.stringify(k) + ':' + stableSerializeForSync(val[k])).join(',') + '}';
+}
+
+function getComparableBackupConfig(cfg) {
+  const c = Object.assign({}, defaultBackupConfig, cfg || {});
+  return {
+    frequency: c.frequency,
+    retention: c.retention,
+    retentionLimit: c.retentionLimit
+  };
+}
+
+function buildCloudDataFingerprint(payload) {
+  const d = payload?.data || {};
+  const normalized = {
+    accounts: d.accounts || [],
+    categories: d.categories || [],
+    transactions: d.transactions || [],
+    budgets: d.budgets || {},
+    budgetHistory: d.budgetHistory || [],
+    recurringBills: d.recurringBills || [],
+    customParameters: d.customParameters || [],
+    backupConfig: getComparableBackupConfig(d.backupConfig),
+    isNetWorthHidden: Boolean(d.isNetWorthHidden),
+    isBillsHidden: Boolean(d.isBillsHidden),
+    dashPrivacy: Object.assign({ income: true, expense: false, savings: true }, d.dashPrivacy || {}),
+    txPreferences: Object.assign({}, defaultTxPreferences, d.txPreferences || {}),
+    savingsGoals: Array.isArray(d.savingsGoals) ? d.savingsGoals : [],
+    txTemplates: Array.isArray(d.txTemplates) ? d.txTemplates : [],
+    investmentAssets: Array.isArray(d.investmentAssets) ? d.investmentAssets : [],
+    uiPrefs: normalizeUiPrefs(d.uiPrefs)
+  };
+  const str = stableSerializeForSync(normalized);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= (ch + i) & 0xff;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `${str.length}:${h1.toString(16)}:${h2.toString(16)}`;
+}
+
+function hasLocalUnsyncedChanges() {
+  if (localStorage.getItem('vf_data_restored_offline') === 'true') return true;
+  const lastSyncTime = parseInt(localStorage.getItem('vf_last_sync_timestamp') || '0', 10);
+  const localModifiedTime = parseInt(localStorage.getItem('vf_local_modified_timestamp') || '0', 10);
+  if (lastSyncTime > 0) return localModifiedTime > lastSyncTime;
+  return localModifiedTime > 0;
+}
+
+function computeNonTxConflicts(cloudPayload) {
+  const cd = cloudPayload?.data || {};
+  const diffs = [];
+
+  const summarizeArrayDiff = (key, label, localArrRaw, cloudArrRaw, idFn, nameFn, formatDiffFn) => {
+    const localArr = Array.isArray(localArrRaw) ? localArrRaw : [];
+    const cloudArr = Array.isArray(cloudArrRaw) ? cloudArrRaw : [];
+    if (stableSerializeForSync(localArr) === stableSerializeForSync(cloudArr)) return;
+
+    const localMap = new Map();
+    const cloudMap = new Map();
+    localArr.forEach((item, idx) => localMap.set(String(idFn(item, idx)), item));
+    cloudArr.forEach((item, idx) => cloudMap.set(String(idFn(item, idx)), item));
+
+    const added = [];
+    const removed = [];
+    const modified = [];
+
+    localMap.forEach((lItem, id) => {
+      if (!cloudMap.has(id)) {
+        added.push(nameFn(lItem));
+      } else {
+        const cItem = cloudMap.get(id);
+        if (stableSerializeForSync(lItem) !== stableSerializeForSync(cItem)) {
+          const modDesc = formatDiffFn ? formatDiffFn(lItem, cItem) : '';
+          modified.push(modDesc ? `${nameFn(lItem)} (${modDesc})` : nameFn(lItem));
+        }
+      }
+    });
+    cloudMap.forEach((cItem, id) => {
+      if (!localMap.has(id)) {
+        removed.push(nameFn(cItem));
+      }
+    });
+
+    const parts = [];
+    const formatList = (prefix, list) => {
+      if (list.length === 0) return '';
+      const shown = list.slice(0, 3).join(', ');
+      const extra = list.length > 3 ? ` +${list.length - 3} lainnya` : '';
+      return `${prefix}: ${shown}${extra}`;
+    };
+    if (added.length) parts.push(formatList('Hanya di Lokal', added));
+    if (removed.length) parts.push(formatList('Hanya di Cloud', removed));
+    if (modified.length) parts.push(formatList('Diubah', modified));
+
+    diffs.push({
+      key,
+      label,
+      detail: parts.length > 0
+        ? parts.join(' • ')
+        : `Urutan/struktur berbeda (Lokal: ${localArr.length} • Cloud: ${cloudArr.length})`
+    });
+  };
+
+  summarizeArrayDiff(
+    'accounts',
+    'Rekening & Saldo Awal',
+    accounts,
+    cd.accounts || [],
+    (a, idx) => a?.id || idx,
+    (a) => a?.name || 'Rekening',
+    (l, c) => {
+      const ch = [];
+      if (Number(l.initialBalance || 0) !== Number(c.initialBalance || 0)) {
+        ch.push(`Saldo Awal ${formatCurrency(l.initialBalance || 0)} vs ${formatCurrency(c.initialBalance || 0)}`);
+      }
+      if (Boolean(l.isArchived) !== Boolean(c.isArchived)) {
+        ch.push(l.isArchived ? 'Diarsipkan di Lokal' : 'Aktif di Lokal');
+      }
+      if (Boolean(l.hidden) !== Boolean(c.hidden)) ch.push('Privasi Saldo');
+      if (l.showOnDashboard !== c.showOnDashboard) ch.push('Tampil Dashboard');
+      if (l.type !== c.type) ch.push(`Tipe ${l.type} vs ${c.type}`);
+      return ch.join(', ');
+    }
+  );
+
+  summarizeArrayDiff(
+    'categories',
+    'Kategori & Subkategori',
+    categories,
+    cd.categories || [],
+    (c, idx) => c?.id || idx,
+    (c) => c?.name || 'Kategori',
+    (l, c) => {
+      const ch = [];
+      if (stableSerializeForSync(l.subcategories || []) !== stableSerializeForSync(c.subcategories || [])) {
+        ch.push(`Subkategori ${(l.subcategories || []).length} vs ${(c.subcategories || []).length}`);
+      }
+      if (l.expenseClass !== c.expenseClass) ch.push(`Klasifikasi ${l.expenseClass || '-'} vs ${c.expenseClass || '-'}`);
+      if (l.type !== c.type) ch.push(`Tipe ${l.type} vs ${c.type}`);
+      return ch.join(', ');
+    }
+  );
+
+  // Anggaran & Riwayat Anggaran
+  const localBudgets = budgets || {};
+  const cloudBudgets = cd.budgets || {};
+  const localHist = Array.isArray(budgetHistory) ? budgetHistory : [];
+  const cloudHist = Array.isArray(cd.budgetHistory) ? cd.budgetHistory : [];
+  if (stableSerializeForSync(localBudgets) !== stableSerializeForSync(cloudBudgets) || stableSerializeForSync(localHist) !== stableSerializeForSync(cloudHist)) {
+    const allBKeys = new Set([...Object.keys(localBudgets), ...Object.keys(cloudBudgets)]);
+    const bChanges = [];
+    allBKeys.forEach(k => {
+      if (stableSerializeForSync(localBudgets[k]) !== stableSerializeForSync(cloudBudgets[k])) {
+        const catObj = categories.find(c => c.id === k) || (cd.categories || []).find(c => c.id === k);
+        bChanges.push(catObj ? catObj.name : k);
+      }
+    });
+    const parts = [];
+    if (bChanges.length > 0) parts.push(`Limit Anggaran: ${bChanges.slice(0, 3).join(', ')}${bChanges.length > 3 ? ` +${bChanges.length - 3} lainnya` : ''}`);
+    if (stableSerializeForSync(localHist) !== stableSerializeForSync(cloudHist)) parts.push(`Riwayat Anggaran (Lokal: ${localHist.length} • Cloud: ${cloudHist.length})`);
+    diffs.push({
+      key: 'budgets',
+      label: 'Anggaran & Riwayat',
+      detail: parts.join(' • ') || `Lokal: ${Object.keys(localBudgets).length} • Cloud: ${Object.keys(cloudBudgets).length}`
+    });
+  }
+
+  summarizeArrayDiff(
+    'recurringBills',
+    'Tagihan & Reminder',
+    recurringBills,
+    cd.recurringBills || [],
+    (r, idx) => r?.id || idx,
+    (r) => r?.name || 'Reminder',
+    (l, c) => {
+      const ch = [];
+      if (Number(l.amount || 0) !== Number(c.amount || 0)) ch.push(`${formatCurrency(l.amount || 0)} vs ${formatCurrency(c.amount || 0)}`);
+      if ((l.customDueDate || '') !== (c.customDueDate || '')) ch.push(`Jatuh Tempo ${l.customDueDate || '-'} vs ${c.customDueDate || '-'}`);
+      if (l.cycleType !== c.cycleType) ch.push(`Siklus ${l.cycleType} vs ${c.cycleType}`);
+      if (Boolean(l.notify) !== Boolean(c.notify)) ch.push('Status Notif');
+      return ch.join(', ');
+    }
+  );
+
+  summarizeArrayDiff(
+    'customParameters',
+    'Parameter Custom Transaksi',
+    customParameters,
+    cd.customParameters || [],
+    (p, idx) => p?.id || `${p?.categoryId}:${p?.subcategory}` || idx,
+    (p) => p?.subcategory || 'Parameter'
+  );
+
+  summarizeArrayDiff(
+    'savingsGoals',
+    'Target Tabungan (Sinking Funds)',
+    savingsGoals,
+    Array.isArray(cd.savingsGoals) ? cd.savingsGoals : [],
+    (g, idx) => g?.id || idx,
+    (g) => g?.name || 'Target',
+    (l, c) => {
+      const ch = [];
+      if (Number(l.currentAmount || 0) !== Number(c.currentAmount || 0)) {
+        ch.push(`Terkumpul ${formatCurrency(l.currentAmount || 0)} vs ${formatCurrency(c.currentAmount || 0)}`);
+      }
+      if (Number(l.targetAmount || 0) !== Number(c.targetAmount || 0)) {
+        ch.push(`Target ${formatCurrency(l.targetAmount || 0)} vs ${formatCurrency(c.targetAmount || 0)}`);
+      }
+      return ch.join(', ');
+    }
+  );
+
+  summarizeArrayDiff(
+    'txTemplates',
+    'Template Transaksi Cepat',
+    txTemplates,
+    Array.isArray(cd.txTemplates) ? cd.txTemplates : [],
+    (t, idx) => t?.id || idx,
+    (t) => t?.name || 'Template',
+    (l, c) => {
+      const ch = [];
+      if (Number(l.amount || 0) !== Number(c.amount || 0)) ch.push(`${formatCurrency(l.amount || 0)} vs ${formatCurrency(c.amount || 0)}`);
+      if (Boolean(l.promptCustomParam !== false) !== Boolean(c.promptCustomParam !== false)) ch.push('Pop-up Param');
+      return ch.join(', ');
+    }
+  );
+
+  summarizeArrayDiff(
+    'investmentAssets',
+    'Portofolio Aset Non-Likuid',
+    investmentAssets,
+    Array.isArray(cd.investmentAssets) ? cd.investmentAssets : [],
+    (a, idx) => a?.id || idx,
+    (a) => a?.name || 'Aset',
+    (l, c) => {
+      if (Number(l.currentValue || 0) !== Number(c.currentValue || 0)) {
+        return `Nilai ${formatCurrency(l.currentValue || 0)} vs ${formatCurrency(c.currentValue || 0)}`;
+      }
+      return '';
+    }
+  );
+
+  // Gunakan default yang PERSIS SAMA dengan buildCloudDataFingerprint() agar tidak pernah terjadi mismatch tanpa detail
+  const localPrefs = Object.assign({}, defaultTxPreferences, txPreferences || {});
+  const cloudPrefs = Object.assign({}, defaultTxPreferences, cd.txPreferences || {});
+  if (stableSerializeForSync(localPrefs) !== stableSerializeForSync(cloudPrefs)) {
+    const ch = [];
+    const findAccName = (id) => {
+      if (!id) return 'Tidak Dipilih';
+      return (accounts.find(a => a.id === id) || (cd.accounts || []).find(a => a.id === id))?.name || id;
+    };
+    const findCatName = (id) => {
+      if (!id) return 'Tidak Dipilih';
+      return (categories.find(c => c.id === id) || (cd.categories || []).find(c => c.id === id))?.name || id;
+    };
+    if ((localPrefs.defaultAccountId || '') !== (cloudPrefs.defaultAccountId || '')) {
+      ch.push(`Rekening Default: ${findAccName(localPrefs.defaultAccountId)} vs ${findAccName(cloudPrefs.defaultAccountId)}`);
+    }
+    if ((localPrefs.defaultCategoryId || '') !== (cloudPrefs.defaultCategoryId || '')) {
+      ch.push(`Kategori Default: ${findCatName(localPrefs.defaultCategoryId)} vs ${findCatName(cloudPrefs.defaultCategoryId)}`);
+    }
+    if (Boolean(localPrefs.promptCustomParamOnQuickTpl !== false) !== Boolean(cloudPrefs.promptCustomParamOnQuickTpl !== false)) {
+      ch.push('Pop-up Param Template Default');
+    }
+    diffs.push({
+      key: 'txPreferences',
+      label: 'Preferensi Default Form Transaksi',
+      detail: ch.join(' • ') || 'Perbedaan pengaturan form transaksi default'
+    });
+  }
+
+  const localNetHidden = Boolean(isNetWorthHidden);
+  const cloudNetHidden = Boolean(cd.isNetWorthHidden);
+  const localBillsHid = Boolean(typeof isBillsHidden !== 'undefined' ? isBillsHidden : false);
+  const cloudBillsHid = Boolean(cd.isBillsHidden);
+  const localDashPriv = Object.assign({ income: true, expense: false, savings: true }, dashPrivacy || {});
+  const cloudDashPriv = Object.assign({ income: true, expense: false, savings: true }, cd.dashPrivacy || {});
+
+  if (localNetHidden !== cloudNetHidden || localBillsHid !== cloudBillsHid || stableSerializeForSync(localDashPriv) !== stableSerializeForSync(cloudDashPriv)) {
+    const ch = [];
+    if (localNetHidden !== cloudNetHidden) ch.push(`Kekayaan Bersih (${localNetHidden ? 'Tersembunyi' : 'Tampil'} vs ${cloudNetHidden ? 'Tersembunyi' : 'Tampil'})`);
+    if (localBillsHid !== cloudBillsHid) ch.push(`Tagihan (${localBillsHid ? 'Tersembunyi' : 'Tampil'} vs ${cloudBillsHid ? 'Tersembunyi' : 'Tampil'})`);
+    if (Boolean(localDashPriv.income) !== Boolean(cloudDashPriv.income)) ch.push('Privasi Pemasukan');
+    if (Boolean(localDashPriv.expense) !== Boolean(cloudDashPriv.expense)) ch.push('Privasi Pengeluaran');
+    if (Boolean(localDashPriv.savings) !== Boolean(cloudDashPriv.savings)) ch.push('Privasi Tabungan');
+    diffs.push({
+      key: 'privacy',
+      label: 'Pengaturan Privasi Nominal',
+      detail: ch.join(' • ')
+    });
+  }
+
+  const localUi = normalizeUiPrefs(uiPrefs);
+  const cloudUi = normalizeUiPrefs(cd.uiPrefs);
+  if (stableSerializeForSync(localUi) !== stableSerializeForSync(cloudUi)) {
+    const ch = [];
+    if (Boolean(localUi.darkMode) !== Boolean(cloudUi.darkMode)) {
+      ch.push(`Tema: ${localUi.darkMode ? 'Gelap' : 'Terang'} vs ${cloudUi.darkMode ? 'Gelap' : 'Terang'}`);
+    }
+    if (Number(localUi.customPaydayDate || 1) !== Number(cloudUi.customPaydayDate || 1)) {
+      ch.push(`Tgl Gajian: Tgl ${localUi.customPaydayDate || 1} vs Tgl ${cloudUi.customPaydayDate || 1}`);
+    }
+    if (stableSerializeForSync(localUi.dashboardLayout) !== stableSerializeForSync(cloudUi.dashboardLayout)) {
+      ch.push('Urutan / Visibilitas Kartu Dashboard');
+    }
+    if ((localUi.accentColor || '') !== (cloudUi.accentColor || '')) {
+      ch.push('Warna Aksen');
+    }
+    diffs.push({
+      key: 'uiPrefs',
+      label: 'Tampilan & Tata Letak Aplikasi',
+      detail: ch.join(' • ') || 'Perbedaan konfigurasi tampilan/tata letak'
+    });
+  }
+
+  const localBk = getComparableBackupConfig(backupConfig);
+  const cloudBk = getComparableBackupConfig(cd.backupConfig);
+  if (stableSerializeForSync(localBk) !== stableSerializeForSync(cloudBk)) {
+    const ch = [];
+    if (localBk.frequency !== cloudBk.frequency) ch.push(`Frekuensi: ${localBk.frequency} vs ${cloudBk.frequency}`);
+    if (localBk.retention !== cloudBk.retention) ch.push(`Retensi: ${localBk.retention} vs ${cloudBk.retention}`);
+    if (Number(localBk.retentionLimit) !== Number(cloudBk.retentionLimit)) ch.push(`Batas: ${localBk.retentionLimit} vs ${cloudBk.retentionLimit}`);
+    diffs.push({
+      key: 'backupConfig',
+      label: 'Pengaturan Cadangan Otomatis Lokal',
+      detail: ch.join(' • ') || 'Perbedaan jadwal cadangan lokal'
+    });
+  }
+
+  return diffs;
+}
+
+function applyCloudPayloadState(payload, cloudModifiedTime) {
+  if (!payload || !payload.data) return;
+  const d = payload.data;
+
+  accounts = Array.isArray(d.accounts) ? d.accounts : (d.accounts || accounts);
+  categories = Array.isArray(d.categories) ? d.categories : (d.categories || categories);
+  transactions = Array.isArray(d.transactions) ? d.transactions : (d.transactions || transactions);
+  budgets = (d.budgets && typeof d.budgets === 'object') ? d.budgets : budgets;
+  budgetHistory = Array.isArray(d.budgetHistory) ? d.budgetHistory : (d.budgetHistory || budgetHistory);
+  recurringBills = Array.isArray(d.recurringBills) ? d.recurringBills : (d.recurringBills || recurringBills);
+  customParameters = Array.isArray(d.customParameters) ? d.customParameters : (d.customParameters || customParameters);
+  if (Array.isArray(d.savingsGoals)) savingsGoals = d.savingsGoals;
+  if (Array.isArray(d.txTemplates)) txTemplates = d.txTemplates;
+  if (Array.isArray(d.investmentAssets)) investmentAssets = d.investmentAssets;
+  if (d.backupConfig) {
+    backupConfig = Object.assign({}, defaultBackupConfig, d.backupConfig);
+  }
+  if (d.isNetWorthHidden !== undefined) {
+    isNetWorthHidden = Boolean(d.isNetWorthHidden);
+  }
+  if (d.isBillsHidden !== undefined) {
+    isBillsHidden = Boolean(d.isBillsHidden);
+  }
+  if (d.dashPrivacy !== undefined) {
+    dashPrivacy = Object.assign({ income: true, expense: false, savings: true }, d.dashPrivacy);
+  }
+  if (d.txPreferences !== undefined) {
+    txPreferences = Object.assign({}, defaultTxPreferences, d.txPreferences);
+  }
+  if (d.uiPrefs !== undefined) {
+    uiPrefs = normalizeUiPrefs(d.uiPrefs);
+  }
+
+  // Simpan data Cloud ke localStorage terlebih dahulu sebelum sanitizeState(),
+  // karena sanitizeState() membaca ulang state dari localStorage.
+  persistState(false);
+  sanitizeState();
+  persistState(false);
+
+  const syncTs = cloudModifiedTime || Date.now();
+  const cloudSyncIso = new Date(syncTs).toISOString();
+  localStorage.setItem('vf_last_sync_timestamp', String(syncTs));
+  localStorage.setItem('vf_local_modified_timestamp', String(syncTs));
+  localStorage.setItem('vf_gdrive_last_sync', cloudSyncIso);
+  localStorage.removeItem('vf_data_restored_offline');
+  updateGdriveSessionActivity();
+  loadGdrivePrefs();
+
+  const syncedFp = buildCloudDataFingerprint(buildBackupPayload());
+  localStorage.setItem('vf_last_synced_fingerprint', syncedFp);
+
+  const labelEl = document.getElementById('gdrive-last-sync-label');
+  if (labelEl) {
+    const formattedSyncTime = new Date(cloudSyncIso).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
+    setText('gdrive-last-sync-label', `Sinkronisasi Cloud: ${formattedSyncTime}`);
+  }
+
+  if (typeof initPickers === 'function') initPickers();
+  if (typeof applyThemeSettings === 'function') applyThemeSettings();
+  renderAll();
+}
 
 async function deriveAesKey(password, salt) {
   const enc = new TextEncoder();
@@ -80,7 +488,7 @@ function setSyncBadge(status, customText = '') {
 
   const styles = {
     synced: { dot: 'bg-emerald-500', btn: 'bg-emerald-50 border-emerald-200 text-emerald-800', label: 'Tersinkron' },
-    waiting: { dot: 'bg-amber-500 animate-ping', btn: 'bg-amber-50 border-amber-200 text-amber-800', label: customText || 'Menunggu 60s' },
+    waiting: { dot: 'bg-amber-500 animate-ping', btn: 'bg-amber-50 border-amber-200 text-amber-800', label: customText || 'Menunggu Sinkron' },
     syncing: { dot: 'bg-blue-500 animate-pulse', btn: 'bg-blue-50 border-blue-200 text-blue-800', label: customText || 'Menyinkronkan...' },
     downloaded: { dot: 'bg-purple-500', btn: 'bg-purple-50 border-purple-200 text-purple-800', label: 'Data Baru Dimuat' },
     error: { dot: 'bg-rose-500', btn: 'bg-rose-50 border-rose-200 text-rose-800', label: customText || 'Perlu Login' },
@@ -140,7 +548,8 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
       if (accBalances[tx.toAccountId] !== undefined) accBalances[tx.toAccountId] += amt;
     }
   });
-  localNetWorth = Object.values(accBalances).reduce((a, b) => a + b, 0);
+  const localInvValue = getTotalInvestmentAssetsValue();
+  localNetWorth = Object.values(accBalances).reduce((a, b) => a + b, 0) + localInvValue;
   setText('conflict-local-balance', formatCurrency(localNetWorth));
 
   // 2. Data Ringkasan Cloud
@@ -150,6 +559,7 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
 
   const cloudTxs = cloudDecryptedPayload?.data?.transactions || [];
   const cloudAccs = cloudDecryptedPayload?.data?.accounts || [];
+  const cloudInvs = cloudDecryptedPayload?.data?.investmentAssets || [];
   setText('conflict-cloud-count', `${cloudTxs.length} Transaksi`);
 
   let cloudNetWorth = 0;
@@ -165,10 +575,13 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
       if (cAccBalances[tx.toAccountId] !== undefined) cAccBalances[tx.toAccountId] += amt;
     }
   });
-  cloudNetWorth = Object.values(cAccBalances).reduce((a, b) => a + b, 0);
+  const cloudInvValue = Array.isArray(cloudInvs)
+    ? cloudInvs.reduce((s, inv) => s + (parseFloat(inv.currentValue) || 0), 0)
+    : 0;
+  cloudNetWorth = Object.values(cAccBalances).reduce((a, b) => a + b, 0) + cloudInvValue;
   setText('conflict-cloud-balance', formatCurrency(cloudNetWorth));
 
-  // 3. Cari Transaksi yang Berbeda (Diff Analysis)
+  // 3. Cari Transaksi & Pengaturan/Non-Transaksi yang Berbeda (Diff Analysis)
   const cloudTxMap = new Map();
   cloudTxs.forEach(t => cloudTxMap.set(t.id, t));
 
@@ -176,13 +589,23 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
   transactions.forEach(t => localTxMap.set(t.id, t));
 
   const diffItems = [];
+  const cloudCats = cloudDecryptedPayload?.data?.categories || categories;
 
-  // Transaksi yang HANYA ADA DI LOKAL
+  // Transaksi yang HANYA ADA DI LOKAL atau DIUBAH
   transactions.forEach(t => {
-    if (!cloudTxMap.has(t.id)) {
+    const cMatch = cloudTxMap.get(t.id);
+    if (!cMatch) {
       diffItems.push({
         origin: 'local',
         tx: t,
+        accName: accounts.find(a => a.id === t.accountId)?.name || 'Sumber Dana',
+        catName: categories.find(c => c.id === t.categoryId)?.name || (t.type === 'transfer' ? 'Transfer' : 'Kategori')
+      });
+    } else if (stableSerializeForSync(t) !== stableSerializeForSync(cMatch)) {
+      diffItems.push({
+        origin: 'modified',
+        tx: t,
+        cloudTx: cMatch,
         accName: accounts.find(a => a.id === t.accountId)?.name || 'Sumber Dana',
         catName: categories.find(c => c.id === t.categoryId)?.name || (t.type === 'transfer' ? 'Transfer' : 'Kategori')
       });
@@ -196,25 +619,41 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
         origin: 'cloud',
         tx: t,
         accName: cloudAccs.find(a => a.id === t.accountId)?.name || 'Sumber Dana',
-        catName: (cloudDecryptedPayload?.data?.categories || categories).find(c => c.id === t.categoryId)?.name || (t.type === 'transfer' ? 'Transfer' : 'Kategori')
+        catName: cloudCats.find(c => c.id === t.categoryId)?.name || (t.type === 'transfer' ? 'Transfer' : 'Kategori')
       });
     }
   });
 
+  const nonTxDiffs = computeNonTxConflicts(cloudDecryptedPayload);
+  const totalDiffCount = diffItems.length + nonTxDiffs.length;
+
   // Tampilkan badge jumlah perbedaan
   const diffBadge = document.getElementById('conflict-diff-badge');
-  if (diffBadge) diffBadge.textContent = `${diffItems.length} Perbedaan Transaksi`;
+  if (diffBadge) {
+    if (diffItems.length > 0 && nonTxDiffs.length > 0) {
+      diffBadge.textContent = `${diffItems.length} Transaksi • ${nonTxDiffs.length} Pengaturan`;
+    } else if (nonTxDiffs.length > 0) {
+      diffBadge.textContent = `${nonTxDiffs.length} Perbedaan Pengaturan`;
+    } else {
+      diffBadge.textContent = `${diffItems.length} Perbedaan Transaksi`;
+    }
+  }
 
   // Render daftar perbedaan
   const listContainer = document.getElementById('conflict-diff-list');
   if (listContainer) {
-    if (diffItems.length === 0) {
-      listContainer.innerHTML = `<div class="py-6 text-center text-slate-400 italic text-xs">Catatan transaksi identik, perbedaan terletak pada perubahan akun/saldo awal.</div>`;
+    if (totalDiffCount === 0) {
+      listContainer.innerHTML = `<div class="py-6 text-center text-slate-400 italic text-xs">Tidak ada perbedaan signifikan antara data lokal dan Cloud.</div>`;
     } else {
-      listContainer.innerHTML = diffItems.map(item => {
+      const txHtml = diffItems.map(item => {
         const isLocal = item.origin === 'local';
-        const badgeClass = isLocal ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800';
-        const originText = isLocal ? 'Hanya di HP Ini (Lokal)' : 'Hanya di Cloud (Drive)';
+        const isMod = item.origin === 'modified';
+        const badgeClass = isMod
+          ? 'bg-purple-100 text-purple-800'
+          : (isLocal ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800');
+        const originText = isMod
+          ? 'Diubah (Lokal vs Cloud)'
+          : (isLocal ? 'Hanya di HP Ini (Lokal)' : 'Hanya di Cloud (Drive)');
         const t = item.tx;
         const amtStr = (t.type === 'expense' ? '-' : '+') + formatCurrency(t.amount);
         const amtColor = (t.type === 'expense' ? 'text-rose-600' : 'text-emerald-600');
@@ -231,6 +670,7 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
                 <span>•</span>
                 <span class="text-slate-500 font-medium">${escapeHtml(item.accName)}</span>
                 ${t.subcategory ? `<span>•</span><span class="bg-slate-100 px-1 rounded text-slate-600 text-[10px]">${escapeHtml(t.subcategory)}</span>` : ''}
+                ${isMod && item.cloudTx ? `<span class="text-purple-600 font-medium">(Cloud: ${formatCurrency(item.cloudTx.amount)})</span>` : ''}
               </div>
             </div>
             <div class="text-right shrink-0">
@@ -239,6 +679,22 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
           </div>
         `;
       }).join('');
+
+      const nonTxHtml = nonTxDiffs.map(nd => `
+        <div class="pt-2 pb-1 flex items-start justify-between gap-2.5">
+          <div class="space-y-0.5 flex-1 min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-[9px] font-bold px-1.5 py-0.2 rounded-md bg-amber-100 text-amber-800">Parameter / Pengaturan</span>
+              <span class="font-bold text-slate-800 truncate">${escapeHtml(nd.label)}</span>
+            </div>
+            <div class="text-[11px] text-slate-500 leading-snug">${escapeHtml(nd.detail)}</div>
+          </div>
+          <span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded shrink-0">Berbeda</span>
+        </div>
+      `).join('');
+
+      // Prioritaskan perbedaan Transaksi di bagian paling atas, diikuti Parameter & Pengaturan lainnya
+      listContainer.innerHTML = txHtml + nonTxHtml;
     }
   }
 
@@ -506,13 +962,10 @@ async function autoPullFromCloud(isInitial = false) {
     }
 
     const cloudModifiedTime = new Date(cloudFile.modifiedTime).getTime();
-    const lastSyncTime = parseInt(localStorage.getItem('vf_last_sync_timestamp') || '0');
-    const localModifiedTime = parseInt(localStorage.getItem('vf_local_modified_timestamp') || '0');
-
-    // TERDETEKSI DATA DI CLOUD LEBIH BARU DARI SINKRONISASI TERAKHIR
+    const lastSyncTime = parseInt(localStorage.getItem('vf_last_sync_timestamp') || '0', 10);
     const isRestoredOffline = localStorage.getItem('vf_data_restored_offline') === 'true';
 
-    // Deteksi apakah Cloud lebih baru ATAU data lokal baru saja dipulihkan dari backup
+    // Periksa Cloud hanya jika timestamp Cloud lebih baru dari sinkronisasi terakhir atau habis restore offline
     if (cloudModifiedTime > lastSyncTime || isRestoredOffline) {
       const res = await fetch(`https://www.googleapis.com/drive/v3/files/${cloudFile.id}?alt=media`, {
         headers: { Authorization: `Bearer ${gdriveAccessToken}` }
@@ -520,56 +973,38 @@ async function autoPullFromCloud(isInitial = false) {
       const encryptedContent = await res.text();
       const decryptedPayload = await decryptE2EE(encryptedContent, pin);
 
-      // Cek apakah ada transaksi cloud yang tidak ada di lokal
-      const cloudTxs = decryptedPayload?.data?.transactions || [];
-      const localTxIds = new Set(transactions.map(t => t.id));
-      const hasMissingTransactions = cloudTxs.some(t => !localTxIds.has(t.id));
-
-      // JIKA ADA KONFLIK / DATA HILANG / HABIS RESTORE:
-      if (localModifiedTime > lastSyncTime || hasMissingTransactions || isRestoredOffline) {
-        pendingConflictPayload = cloudFile;
-        await showConflictComparisonModal(cloudFile, decryptedPayload);
-        return;
-      }
-
-      // Jika tidak ada konflik (hanya ada pembaruan dari cloud), terapkan pembaruan secara normal
       if (decryptedPayload && decryptedPayload.data) {
-        accounts = decryptedPayload.data.accounts || accounts;
-        categories = decryptedPayload.data.categories || categories;
-        transactions = decryptedPayload.data.transactions || transactions;
-        budgets = decryptedPayload.data.budgets || budgets;
-        budgetHistory = decryptedPayload.data.budgetHistory || budgetHistory;
-        recurringBills = decryptedPayload.data.recurringBills || recurringBills;
-        customParameters = decryptedPayload.data.customParameters || customParameters;
-        if (decryptedPayload.data.backupConfig) {
-          backupConfig = Object.assign({}, defaultBackupConfig, decryptedPayload.data.backupConfig);
-        }
-        if (decryptedPayload.data.isNetWorthHidden !== undefined) {
-          isNetWorthHidden = decryptedPayload.data.isNetWorthHidden;
-        }
-        if (decryptedPayload.data.dashPrivacy !== undefined) {
-          dashPrivacy = Object.assign({ income: true, expense: false, savings: true }, decryptedPayload.data.dashPrivacy);
-        }
-        if (decryptedPayload.data.txPreferences !== undefined) {
-          txPreferences = decryptedPayload.data.txPreferences;
+        const localFp = buildCloudDataFingerprint(buildBackupPayload());
+        const cloudFp = buildCloudDataFingerprint(decryptedPayload);
+
+        // Data identik: sinkronkan timestamp tanpa memunculkan konflik
+        if (localFp === cloudFp) {
+          const syncTs = cloudModifiedTime || Date.now();
+          localStorage.setItem('vf_last_sync_timestamp', String(syncTs));
+          localStorage.setItem('vf_local_modified_timestamp', String(syncTs));
+          localStorage.setItem('vf_gdrive_last_sync', new Date(syncTs).toISOString());
+          localStorage.setItem('vf_last_synced_fingerprint', cloudFp);
+          localStorage.removeItem('vf_data_restored_offline');
+          updateGdriveSessionActivity();
+          setSyncBadge('synced');
+          return;
         }
 
-        const cloudSyncIso = new Date(cloudModifiedTime).toISOString();
-        localStorage.setItem('vf_last_sync_timestamp', String(cloudModifiedTime));
-        localStorage.setItem('vf_local_modified_timestamp', String(cloudModifiedTime));
-        localStorage.setItem('vf_gdrive_last_sync', cloudSyncIso);
-        updateGdriveSessionActivity();
-        loadGdrivePrefs();
-        sanitizeState();
+        // Konflik sejati hanya terjadi jika perangkat INI memiliki perubahan lokal yang belum tersinkron (atau habis restore offline)
+        if (hasLocalUnsyncedChanges()) {
+          pendingConflictPayload = cloudFile;
+          await showConflictComparisonModal(cloudFile, decryptedPayload);
+          return;
+        }
 
-        persistState(false);
-        renderAll();
-
+        // Perangkat ini tidak memiliki perubahan lokal yang tertinggal -> langsung terapkan pembaruan dari Cloud
+        applyCloudPayloadState(decryptedPayload, cloudModifiedTime);
         setSyncBadge('downloaded');
-        setTimeout(() => setSyncBadge('synced'), 4000);
+        setTimeout(() => {
+          if (!isSyncConflictLocked) setSyncBadge('synced');
+        }, 3500);
       }
     } else {
-      // Jika status konflik terkunci namun user membuka transaksi, ingatkan kembali
       if (isSyncConflictLocked && pendingConflictPayload && cachedCloudConflictPayload) {
         openModal('sync-conflict-modal');
         return;
@@ -584,65 +1019,165 @@ async function autoPullFromCloud(isInitial = false) {
   }
 }
 
+function waitForGoogleGsiClient(maxWaitMs = 6000) {
+  return new Promise((resolve) => {
+    if (typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) {
+      resolve(true);
+      return;
+    }
+    const start = Date.now();
+    const timer = setInterval(() => {
+      if (typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) {
+        clearInterval(timer);
+        resolve(true);
+      } else if (Date.now() - start >= maxWaitMs) {
+        clearInterval(timer);
+        resolve(false);
+      }
+    }, 200);
+  });
+}
+
+let isInitialCloudSyncRunning = false;
+
+async function triggerInitialCloudAutoSync() {
+  if (isInitialCloudSyncRunning) return false;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    setSyncBadge('offline');
+    return false;
+  }
+  if (!isGdriveSessionActive()) return false;
+
+  const pin = (localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+  if (!pin) return false;
+
+  isInitialCloudSyncRunning = true;
+  try {
+    const savedToken = localStorage.getItem('vf_gdrive_access_token');
+    const tokenExpiresAt = parseInt(localStorage.getItem('vf_gdrive_token_expires') || '0', 10);
+    const needsRefresh = !savedToken || Date.now() >= (tokenExpiresAt - 60000);
+    if (needsRefresh) {
+      await waitForGoogleGsiClient(6000);
+    }
+
+    await autoPullFromCloud(true);
+    if (!isSyncConflictLocked && hasPendingCloudChanges()) {
+      await flushPendingCloudPush();
+    }
+    return true;
+  } catch (err) {
+    console.warn('Initial cloud auto-sync gagal:', err);
+    return false;
+  } finally {
+    isInitialCloudSyncRunning = false;
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    triggerInitialCloudAutoSync();
+  });
+}
+
 function scheduleCloudAutoPush() {
+  // Catat stempel waktu modifikasi lokal sebelum cek token agar edit offline sebelum login tetap terdeteksi
+  const nowTs = Date.now();
+  localStorage.setItem('vf_local_modified_timestamp', String(nowTs));
+
   if (isSyncConflictLocked) return; // Jangan jadwalkan jika dalam status konflik
   if (!gdriveAccessToken) return;
   const pin = (localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
   if (!pin) return;
 
-  const nowTs = Date.now();
-  localStorage.setItem('vf_local_modified_timestamp', String(nowTs));
-
   if (autoSyncPushTimer) clearTimeout(autoSyncPushTimer);
-  setSyncBadge('waiting');
+  setSyncBadge('waiting', 'Siap Sinkron...');
 
+  // Coalesced debounce 2,5 detik: transaksi sudah tersimpan instan secara lokal, unggah digabung agar hemat data & tidak membebani Drive API
   autoSyncPushTimer = setTimeout(async () => {
+    autoSyncPushTimer = null;
     if (!isSyncConflictLocked) {
-      await executeCloudPush(pin);
+      try {
+        await executeCloudPush(pin);
+      } catch (err) {
+        console.warn('Coalesced auto push gagal:', err);
+      }
     }
-  }, 60000);
+  }, CLOUD_PUSH_DEBOUNCE_MS);
 }
 
 async function executeCloudPush(pin, forcePush = false) {
+  if (isSyncConflictLocked && !forcePush) return false;
   const token = await ensureValidGdriveToken();
   if (!token) return false;
 
+  // Single-flight guard: cegah request paralel ganda; antrekan 1 push berikutnya bila masih ada perubahan masuk
+  if (isCloudPushInFlight) {
+    pendingCloudPushPin = pin;
+    pendingCloudPushForce = pendingCloudPushForce || forcePush;
+    return false;
+  }
+
+  isCloudPushInFlight = true;
   try {
-    setSyncBadge('syncing', 'Memeriksa & Mengunggah...');
+    const rawPayload = buildBackupPayload();
+    const localFp = buildCloudDataFingerprint(rawPayload);
+    const lastSyncTime = parseInt(localStorage.getItem('vf_last_sync_timestamp') || '0', 10);
+    const lastSyncedFp = localStorage.getItem('vf_last_synced_fingerprint') || '';
+    const isRestoredOffline = localStorage.getItem('vf_data_restored_offline') === 'true';
+
+    setSyncBadge('syncing', 'Menyinkronkan...');
     const existingFile = await findGdriveBackupFile();
 
-    // =========================================================================
-    // PRE-UPLOAD CONFLICT CHECK: CEK DATA CLOUD SEBELUM MENIMPA
-    // =========================================================================
     if (existingFile && !forcePush) {
       const cloudModifiedTime = new Date(existingFile.modifiedTime).getTime();
-      const lastSyncTime = parseInt(localStorage.getItem('vf_last_sync_timestamp') || '0');
-      const isRestoredOffline = localStorage.getItem('vf_data_restored_offline') === 'true';
 
-      // Unduh dan dekripsi file cloud sementara ke memori untuk verifikasi
-      const checkRes = await fetch(`https://www.googleapis.com/drive/v3/files/${existingFile.id}?alt=media`, {
-        headers: { Authorization: `Bearer ${gdriveAccessToken}` }
-      });
-      const encryptedCheck = await checkRes.text();
-      const cloudPayload = await decryptE2EE(encryptedCheck, pin);
-      const cloudTxs = cloudPayload?.data?.transactions || [];
+      // Lewati enkripsi & unggah jika Cloud belum berubah dan payload lokal identik dengan snapshot sinkronisasi terakhir
+      if (lastSyncTime > 0 && cloudModifiedTime <= lastSyncTime && !isRestoredOffline && lastSyncedFp && localFp === lastSyncedFp) {
+        localStorage.setItem('vf_local_modified_timestamp', String(lastSyncTime));
+        updateGdriveSessionActivity();
+        setSyncBadge('synced');
+        return true;
+      }
 
-      // Cek apakah di Cloud ada transaksi yang TIDAK ADA di HP ini (data tertinggal/hilang)
-      const localTxIds = new Set(transactions.map(t => t.id));
-      const hasMissingTransactions = cloudTxs.some(t => !localTxIds.has(t.id));
+      // Unduh file Cloud untuk verifikasi konflik HANYA jika Cloud lebih baru, baru restore, atau belum pernah sync di perangkat ini
+      if (cloudModifiedTime > lastSyncTime || isRestoredOffline || lastSyncTime === 0) {
+        const checkRes = await fetch(`https://www.googleapis.com/drive/v3/files/${existingFile.id}?alt=media`, {
+          headers: { Authorization: `Bearer ${gdriveAccessToken}` }
+        });
+        const encryptedCheck = await checkRes.text();
+        const cloudPayload = await decryptE2EE(encryptedCheck, pin);
+        const cloudFp = buildCloudDataFingerprint(cloudPayload);
 
-      // JIKA CLOUD LEBIH BARU, ATAU ADA TRANSAKSI CLOUD YANG HILANG DI LOKAL, ATAU HABIS RESTORE:
-      if (cloudModifiedTime > lastSyncTime || hasMissingTransactions || isRestoredOffline) {
-        // STOP! JANGAN UPLOAD!
-        isSyncConflictLocked = true;
-        pendingConflictPayload = existingFile;
-        await showConflictComparisonModal(existingFile, cloudPayload);
-        return false; // Batalkan proses penimpaan ke Cloud
+        if (cloudFp === localFp) {
+          const syncTs = cloudModifiedTime || Date.now();
+          localStorage.removeItem('vf_data_restored_offline');
+          localStorage.setItem('vf_last_sync_timestamp', String(syncTs));
+          localStorage.setItem('vf_local_modified_timestamp', String(syncTs));
+          localStorage.setItem('vf_gdrive_last_sync', new Date(syncTs).toISOString());
+          localStorage.setItem('vf_last_synced_fingerprint', cloudFp);
+          updateGdriveSessionActivity();
+          setSyncBadge('synced');
+          return true;
+        }
+
+        if (hasLocalUnsyncedChanges()) {
+          // STOP! Konflik sejati terdeteksi -> kunci sinkron & tampilkan perbandingan
+          isSyncConflictLocked = true;
+          pendingConflictPayload = existingFile;
+          await showConflictComparisonModal(existingFile, cloudPayload);
+          return false;
+        } else {
+          // Tidak ada perubahan lokal yang belum tersimpan, jangan menimpa Cloud -> muat dari Cloud
+          applyCloudPayloadState(cloudPayload, cloudModifiedTime);
+          setSyncBadge('downloaded');
+          setTimeout(() => {
+            if (!isSyncConflictLocked) setSyncBadge('synced');
+          }, 3500);
+          return false;
+        }
       }
     }
-    // =========================================================================
 
-    const rawPayload = buildBackupPayload();
     const encryptedBody = await encryptE2EE(rawPayload, pin);
 
     let uploadRes;
@@ -671,7 +1206,10 @@ async function executeCloudPush(pin, forcePush = false) {
     if (!uploadRes.ok) {
       if (uploadRes.status === 401) {
         const newToken = await ensureValidGdriveToken(true);
-        if (newToken) return executeCloudPush(pin, forcePush);
+        if (newToken) {
+          isCloudPushInFlight = false;
+          return executeCloudPush(pin, forcePush);
+        }
         setSyncBadge('error', 'Sesi Berakhir (48 Jam)');
         throw new Error('Sesi Google kedaluwarsa.');
       }
@@ -683,11 +1221,11 @@ async function executeCloudPush(pin, forcePush = false) {
     const serverModifiedTime = dataRes.modifiedTime ? new Date(dataRes.modifiedTime).getTime() : Date.now();
     const nowIso = new Date(serverModifiedTime).toISOString();
 
-    // Sinkronisasi berhasil: hapus tanda restore offline dan simpan waktu baru
     localStorage.removeItem('vf_data_restored_offline');
     localStorage.setItem('vf_last_sync_timestamp', String(serverModifiedTime));
     localStorage.setItem('vf_local_modified_timestamp', String(serverModifiedTime));
     localStorage.setItem('vf_gdrive_last_sync', nowIso);
+    localStorage.setItem('vf_last_synced_fingerprint', localFp);
     updateGdriveSessionActivity();
 
     const t = new Date(nowIso).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
@@ -699,6 +1237,22 @@ async function executeCloudPush(pin, forcePush = false) {
     console.error("Auto push error:", err);
     setSyncBadge('error', 'Gagal Auto-Push');
     throw err;
+  } finally {
+    isCloudPushInFlight = false;
+    if (pendingCloudPushPin && !isSyncConflictLocked) {
+      const nextPin = pendingCloudPushPin;
+      const nextForce = pendingCloudPushForce;
+      pendingCloudPushPin = null;
+      pendingCloudPushForce = false;
+      setTimeout(() => {
+        if (!isSyncConflictLocked) {
+          executeCloudPush(nextPin, nextForce).catch(e => console.warn('Queued cloud push gagal:', e));
+        }
+      }, 400);
+    } else {
+      pendingCloudPushPin = null;
+      pendingCloudPushForce = false;
+    }
   }
 }
 
@@ -706,8 +1260,9 @@ async function resolveConflictKeepLocal() {
   closeModal('sync-conflict-modal');
   isSyncConflictLocked = false;
   cachedCloudConflictPayload = null;
+  pendingConflictPayload = null;
 
-  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || '').trim();
+  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
   if (pin) {
     try {
       // Kirim parameter forcePush = true karena user secara sadar memilih menimpa Cloud
@@ -723,64 +1278,54 @@ async function resolveConflictKeepLocal() {
 }
 
 async function resolveConflictKeepCloud() {
+  if (autoSyncPushTimer) {
+    clearTimeout(autoSyncPushTimer);
+    autoSyncPushTimer = null;
+  }
+
+  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+  let payload = cachedCloudConflictPayload;
+
+  if (!payload && !pendingConflictPayload) {
+    showAppAlert('Data konflik Cloud tidak ditemukan. Silakan gunakan tombol Pulihkan dari Cloud di menu Pengaturan.');
+    return;
+  }
+
+  if (!payload && pendingConflictPayload && !pin) {
+    showAppAlert('Harap masukkan PIN / Kata Sandi Enkripsi Google Drive terlebih dahulu.');
+    return;
+  }
+
   closeModal('sync-conflict-modal');
   isSyncConflictLocked = false; // Buka kunci pengaman
 
-  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || '').trim();
-  if (!pin) return;
-
   try {
-    let payload = cachedCloudConflictPayload;
-
     // Jika belum ada di memori cache, unduh kembali dari cloud
     if (!payload && pendingConflictPayload) {
+      const token = await ensureValidGdriveToken();
+      if (!token) throw new Error('Sesi Google Drive tidak aktif.');
       const res = await fetch(`https://www.googleapis.com/drive/v3/files/${pendingConflictPayload.id}?alt=media`, {
-        headers: { Authorization: `Bearer ${gdriveAccessToken}` }
+        headers: { Authorization: `Bearer ${token}` }
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const encryptedContent = await res.text();
       payload = await decryptE2EE(encryptedContent, pin);
     }
 
     if (payload && payload.data) {
-      accounts = payload.data.accounts || accounts;
-      categories = payload.data.categories || categories;
-      transactions = payload.data.transactions || transactions;
-      budgets = payload.data.budgets || budgets;
-      budgetHistory = payload.data.budgetHistory || budgetHistory;
-      recurringBills = payload.data.recurringBills || recurringBills;
-      customParameters = payload.data.customParameters || customParameters;
-      if (payload.data.backupConfig) {
-        backupConfig = Object.assign({}, defaultBackupConfig, payload.data.backupConfig);
-      }
-      if (payload.data.isNetWorthHidden !== undefined) {
-        isNetWorthHidden = payload.data.isNetWorthHidden;
-      }
-      if (payload.data.dashPrivacy !== undefined) {
-        dashPrivacy = Object.assign({ income: true, expense: false, savings: true }, payload.data.dashPrivacy);
-      }
-      if (payload.data.txPreferences !== undefined) {
-        txPreferences = payload.data.txPreferences;
-      }
-
       const cloudTime = pendingConflictPayload?.modifiedTime ? new Date(pendingConflictPayload.modifiedTime).getTime() : Date.now();
-      const syncTimeIso = new Date(cloudTime).toISOString();
-      localStorage.setItem('vf_last_sync_timestamp', String(cloudTime));
-      localStorage.setItem('vf_local_modified_timestamp', String(cloudTime));
-      localStorage.setItem('vf_gdrive_last_sync', syncTimeIso);
-      localStorage.removeItem('vf_data_restored_offline');
-      updateGdriveSessionActivity();
-      loadGdrivePrefs();
-
-      sanitizeState();
-      persistState(false);
-      renderAll();
+      applyCloudPayloadState(payload, cloudTime);
 
       cachedCloudConflictPayload = null;
       pendingConflictPayload = null;
       setSyncBadge('synced');
       showAppAlert('Berhasil! Data perangkat ini telah diperbarui mengikuti data Google Drive.');
+    } else {
+      isSyncConflictLocked = true;
+      showAppAlert('Data cadangan Google Drive tidak valid atau kosong.');
     }
   } catch (err) {
+    isSyncConflictLocked = true;
     showAppAlert('Gagal memulihkan data dari cloud: ' + (err.message || err));
   }
 }

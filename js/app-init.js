@@ -23,6 +23,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
 
   sanitizeState();
+  if (typeof applyThemeSettings === 'function') applyThemeSettings();
   initPickers();
   initNoteKeydownListener();
   updateCompareSelectors();
@@ -30,13 +31,34 @@ window.addEventListener('DOMContentLoaded', async () => {
   checkPeriodicAutoBackup();
   checkAppLockOnStartup();
   renderAll();
+  if (typeof syncNavTabActiveClasses === 'function') syncNavTabActiveClasses(currentActiveTab || 'dashboard');
   fetchAppVersionFromSW();
   checkPostUpdateNotice();
-	  initSwipeNavigation();
-	  setupMoneyInputsForNumpad();
-	  checkDueRecurringNotifications();
-  // Periksa notifikasi setiap 30 menit
-  setInterval(checkDueRecurringNotifications, 30 * 60 * 1000);
+  initSwipeNavigation();
+  setupMoneyInputsForNumpad();
+  checkDueRecurringNotifications();
+  if (typeof checkWeeklyReconcileNotification === 'function') {
+    checkWeeklyReconcileNotification();
+  }
+  if (typeof triggerInitialCloudAutoSync === 'function') {
+    triggerInitialCloudAutoSync();
+  }
+  // Periksa notifikasi tagihan & rekonsiliasi mingguan setiap 30 menit
+  setInterval(() => {
+    checkDueRecurringNotifications();
+    if (typeof checkWeeklyReconcileNotification === 'function') {
+      checkWeeklyReconcileNotification();
+    }
+  }, 30 * 60 * 1000);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkDueRecurringNotifications();
+      if (typeof checkWeeklyReconcileNotification === 'function') {
+        checkWeeklyReconcileNotification();
+      }
+    }
+  });
 });
 
 function initPickers() {
@@ -82,6 +104,8 @@ function initNoteKeydownListener() {
 }
 
 function renderAll() {
+  if (typeof applyThemeSettings === 'function') applyThemeSettings();
+  if (typeof applyDashboardLayout === 'function') applyDashboardLayout();
   populateDropdowns();
   renderDashboard();
   renderDashboardYearlyChart();
@@ -90,8 +114,11 @@ function renderAll() {
   renderBudgets();
   renderTrendsChart();
   renderSettings();
+  if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
+  if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
+  if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
   lucide.createIcons();
-	  setupMoneyInputsForNumpad();
+  setupMoneyInputsForNumpad();
 }
 
 // --- STEP & RESET BUTTON HANDLERS ---

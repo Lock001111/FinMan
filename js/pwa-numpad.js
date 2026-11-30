@@ -155,9 +155,10 @@ function checkPostUpdateNotice() {
 }
 	
 	let lastBackPressedTime = 0;
-const APP_VERSION = 'v1.2.6';
+const APP_VERSION = 'v1.3.0';
 	
 	let pendingNewVersion = null; // Menyimpan versi baru yang terdeteksi di server
+let lastSwVersionCheckAt = 0;
 
 async function fetchAppVersionFromSW() {
   // 1. Tampilkan versi yang SAH terpasang saat ini (default awal mengikuti APP_VERSION jika belum ada)
@@ -239,9 +240,21 @@ document.addEventListener('visibilitychange', () => {
     // Saat aplikasi ditinggalkan/ditutup ke latar belakang: langsung unggah jika ada pending
     flushPendingCloudPush();
   } else if (document.visibilityState === 'visible') {
-    // Saat aplikasi dibuka kembali: langsung periksa data baru & notifikasi pengingat H-1/H-0
-    if (navigator.onLine && isGdriveSessionActive()) {
-      autoPullFromCloud();
+    // Saat aplikasi dibuka kembali: langsung periksa data baru, notifikasi, & pembaruan versi PWA
+    if (navigator.onLine) {
+      if (isGdriveSessionActive()) {
+        autoPullFromCloud();
+      }
+      const nowMs = Date.now();
+      if (nowMs - lastSwVersionCheckAt > 60 * 1000) {
+        lastSwVersionCheckAt = nowMs;
+        fetchAppVersionFromSW();
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistration().then((reg) => {
+            if (reg) reg.update();
+          }).catch(() => {});
+        }
+      }
     }
     if (typeof checkDueRecurringNotifications === 'function') {
       checkDueRecurringNotifications();
@@ -275,7 +288,15 @@ function setupMoneyInputsForNumpad() {
     { id: 'tx-admin-fee', label: 'Biaya Admin Transfer' },
     { id: 'budget-amount', label: 'Batas Limit Anggaran' },
     { id: 'acc-balance', label: 'Saldo Awal Rekening' },
-    { id: 'filter-amount-val', label: 'Filter Nominal' }
+    { id: 'filter-amount-val', label: 'Filter Nominal' },
+    { id: 'goal-target-amount', label: 'Target Tabungan' },
+    { id: 'goal-current-amount', label: 'Saldo Terkumpul Awal' },
+    { id: 'goal-action-amount', label: 'Nominal Setor / Tarik' },
+    { id: 'inv-initial-value', label: 'Modal / Nilai Beli Aset' },
+    { id: 'inv-current-value', label: 'Nilai Aset Saat Ini' },
+    { id: 'tpl-amount', label: 'Nominal Template' },
+    { id: 'tpl-admin-fee', label: 'Biaya Admin Template' },
+    { id: 'reconcile-actual-balance', label: 'Saldo Aktual Rekening' }
   ];
 
   moneyInputs.forEach(item => {
@@ -438,6 +459,12 @@ function numpadInputDigit(digitStr) {
 
   activeNumpadTarget.setSelectionRange(newCursorPos, newCursorPos);
   activeNumpadTarget.dispatchEvent(new Event('input', { bubbles: true }));
+
+  // Auto-tutup numpad di HP jika menekan 00/000 dan nominal sudah mencapai minimal 4 digit
+  const numericVal = parseInt(newRawDigits, 10) || 0;
+  if ((digitStr === '00' || digitStr === '000') && String(numericVal).length >= 4 && typeof isMobileDevice === 'function' && isMobileDevice()) {
+    closeInAppNumpad();
+  }
 }
 
 // Hapus Angka pada Posisi Kursor Aktif

@@ -49,7 +49,7 @@ function resolveRecurringCycleInfo(item) {
   const hasDays = parseInt(item.validityDays) > 0;
 
   let cycleType = item.cycleType;
-  if (cycleType !== 'days' && cycleType !== 'monthly' && cycleType !== 'yearly') {
+  if (cycleType !== 'days' && cycleType !== 'monthly' && cycleType !== 'yearly' && cycleType !== 'once') {
     if (hasDueMonth) cycleType = 'yearly';
     else if (hasDueDay && !hasDays) cycleType = 'monthly';
     else cycleType = 'days';
@@ -57,6 +57,16 @@ function resolveRecurringCycleInfo(item) {
 
   const parsedInterval = parseInt(item.cycleInterval);
   const cycleInterval = (!isNaN(parsedInterval) && parsedInterval >= 1) ? parsedInterval : 1;
+
+  if (cycleType === 'once') {
+    return {
+      cycleType: 'once',
+      validityDays: 0,
+      dueDay: 0,
+      dueMonth: 0,
+      cycleInterval: 1
+    };
+  }
 
   if (cycleType === 'yearly') {
     const lpParts = String(item.lastPaidDate || '').split('-').map(Number);
@@ -97,6 +107,50 @@ function calcDueDateStr(itemOrLastPaid, validityDays = 28, cycleType = 'days', d
   return getLocalDateStr(d);
 }
 
+// ==================== B2: RINGKASAN KEWAJIBAN TAGIHAN BULAN BERJALAN ====================
+function getCurrentMonthBillObligationSummary(referenceMonthStr = null) {
+  const targetMonth = (typeof referenceMonthStr === 'string' && /^\d{4}-\d{2}$/.test(referenceMonthStr))
+    ? referenceMonthStr
+    : `${curYear}-${curMonth}`;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const items = [];
+  (recurringBills || []).forEach(bill => {
+    const resolved = resolveRecurringCycleInfo(bill);
+    const dueDateStr = bill.customDueDate || calcDueDateStr(
+      bill.lastPaidDate,
+      resolved.validityDays,
+      resolved.cycleType,
+      resolved.dueDay,
+      resolved.cycleInterval,
+      resolved.dueMonth
+    );
+    if (!dueDateStr || !dueDateStr.startsWith(targetMonth)) return;
+    const amt = parseFloat(bill.amount) || 0;
+    if (amt <= 0) return;
+    const dueDate = parseLocalDate(dueDateStr);
+    const diffDays = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
+    items.push({
+      id: bill.id,
+      name: bill.name,
+      amount: amt,
+      dueDateStr,
+      dueDate,
+      diffDays
+    });
+  });
+
+  items.sort((a, b) => a.dueDateStr.localeCompare(b.dueDateStr));
+  const totalDue = items.reduce((s, it) => s + it.amount, 0);
+  return {
+    monthPrefix: targetMonth,
+    totalDue,
+    count: items.length,
+    items
+  };
+}
+
 // ==================== SISTEM TIGA BASIS REMINDER (HARI, BULANAN & TAHUNAN DENGAN INTERVAL) ====================
 function onRecDueDayInput() {
   updateRecDeadlineDisplay();
@@ -124,6 +178,13 @@ function calcDueDate(itemOrLastPaid, validityDays = 28, cycleType = 'days', dueD
     interval = resolved.cycleInterval;
   } else {
     lastPaidDateStr = itemOrLastPaid;
+  }
+
+  if (type === 'once') {
+    if (typeof itemOrLastPaid === 'object' && itemOrLastPaid !== null && itemOrLastPaid.customDueDate) {
+      return parseLocalDate(itemOrLastPaid.customDueDate);
+    }
+    return lastPaidDateStr ? parseLocalDate(lastPaidDateStr) : today;
   }
 
   // KASUS 1: BERBASIS TAHUNAN (TANGGAL & BULAN TERTENTU, ULANGI SETIAP N TAHUN)
@@ -211,7 +272,7 @@ function calcDueDate(itemOrLastPaid, validityDays = 28, cycleType = 'days', dueD
 
 // Memajukan jadwal jatuh tempo tagihan secara presisi saat transaksi pembayaran dicatat
 function advanceRecurringBillSchedule(bill, txDateStr, txAmount = null) {
-  if (!bill) return;
+  if (!bill) return { removed: false };
   const resolved = resolveRecurringCycleInfo(bill);
   const prevDueStr = bill.customDueDate || calcDueDateStr(
     bill.lastPaidDate,
@@ -222,17 +283,32 @@ function advanceRecurringBillSchedule(bill, txDateStr, txAmount = null) {
     resolved.dueMonth
   );
 
+  // Tutup toast pengingat jika masih tampil di layar
+  try {
+    document.querySelector(`[data-toast-key="rec-${bill.id}"]`)?.remove();
+  } catch (_) {}
+
+  // Tagihan 1 Kali Saja: langsung hapus dari daftar reminder setelah dibayar
+  if (resolved.cycleType === 'once') {
+    const removedId = String(bill.id);
+    const removedName = bill.name;
+    recurringBills = recurringBills.filter(r => String(r.id) !== removedId);
+    try {
+      const log = loadRecurringNotifLog();
+      if (log[removedId]) {
+        delete log[removedId];
+        saveRecurringNotifLog(log);
+      }
+    } catch (_) {}
+    return { removed: true, id: removedId, name: removedName };
+  }
+
   bill.lastPaidDate = txDateStr;
   bill.lastPaidDueDate = prevDueStr;
   bill.lastPaidAt = Date.now();
   if (txAmount !== null && !isNaN(parseFloat(txAmount))) {
     bill.lastPaidAmount = parseFloat(txAmount);
   }
-
-  // Tutup toast pengingat jika masih tampil di layar
-  try {
-    document.querySelector(`[data-toast-key="rec-${bill.id}"]`)?.remove();
-  } catch (_) {}
 
   const txD = parseLocalDate(txDateStr);
 
@@ -256,7 +332,7 @@ function advanceRecurringBillSchedule(bill, txDateStr, txAmount = null) {
     }
 
     bill.customDueDate = getLocalDateStr(nextDue);
-    return;
+    return { removed: false, id: bill.id, name: bill.name, customDueDate: bill.customDueDate };
   }
 
   if (resolved.cycleType === 'yearly') {
@@ -277,13 +353,14 @@ function advanceRecurringBillSchedule(bill, txDateStr, txAmount = null) {
     }
 
     bill.customDueDate = getLocalDateStr(nextDue);
-    return;
+    return { removed: false, id: bill.id, name: bill.name, customDueDate: bill.customDueDate };
   }
 
   // Siklus Harian: maju dari tanggal transaksi pembayaran + masa berlaku hari
   const nextDaysDue = parseLocalDate(txDateStr);
   nextDaysDue.setDate(nextDaysDue.getDate() + resolved.validityDays);
   bill.customDueDate = getLocalDateStr(nextDaysDue);
+  return { removed: false, id: bill.id, name: bill.name, customDueDate: bill.customDueDate };
 }
 
 function onRecValidityDaysInput() {
@@ -294,10 +371,25 @@ function onRecCycleChoiceChange(val) {
   const secDays = document.getElementById('rec-form-section-days');
   const secMonthly = document.getElementById('rec-form-section-monthly');
   const secYearly = document.getElementById('rec-form-section-yearly');
+  const secOnce = document.getElementById('rec-form-section-once');
+  const lastPaidWrap = document.getElementById('rec-last-paid-wrap');
+  const datesGrid = document.getElementById('rec-dates-grid');
+  const nextDueLabel = document.getElementById('rec-next-due-label');
+  const nextDueHint = document.getElementById('rec-next-due-hint');
 
   if (secDays) secDays.classList.toggle('hidden', val !== 'days');
   if (secMonthly) secMonthly.classList.toggle('hidden', val !== 'monthly');
   if (secYearly) secYearly.classList.toggle('hidden', val !== 'yearly');
+  if (secOnce) secOnce.classList.toggle('hidden', val !== 'once');
+
+  const isOnce = val === 'once';
+  if (lastPaidWrap) lastPaidWrap.classList.toggle('hidden', isOnce);
+  if (datesGrid) {
+    datesGrid.classList.toggle('sm:grid-cols-2', !isOnce);
+    datesGrid.classList.toggle('sm:grid-cols-1', isOnce);
+  }
+  if (nextDueLabel) nextDueLabel.textContent = isOnce ? 'Tanggal Jatuh Tempo *' : 'Deadline Berikutnya';
+  if (nextDueHint) nextDueHint.textContent = isOnce ? 'Kartu otomatis dihapus setelah dibayar' : 'Dapat disesuaikan manual bila perlu';
 
   if (val === 'monthly') {
     const mInterval = document.getElementById('rec-monthly-interval');
@@ -315,6 +407,11 @@ function onRecCycleChoiceChange(val) {
     } else {
       if (yMonth && !yMonth.value) yMonth.value = String(new Date().getMonth() + 1);
     }
+  } else if (val === 'once') {
+    const dueInput = document.getElementById('rec-next-due');
+    if (dueInput && !dueInput.value) {
+      dueInput.value = getLocalDateStr();
+    }
   }
 
   updateRecDeadlineDisplay();
@@ -326,6 +423,12 @@ function updateRecDeadlineDisplay() {
   const dueInput = document.getElementById('rec-next-due');
   const nextDueWrap = document.getElementById('rec-next-due-wrap');
   if (!dueInput) return;
+
+  if (cycleChoice === 'once') {
+    if (nextDueWrap) nextDueWrap.classList.remove('hidden');
+    if (!dueInput.value) dueInput.value = getLocalDateStr();
+    return;
+  }
 
   if (cycleChoice === 'yearly') {
     const dueDay = parseInt(document.getElementById('rec-yearly-day')?.value);
@@ -368,27 +471,464 @@ function toggleRecurringNotification(id, event) {
   persistState(true);
   renderRecurringBillsWidget();
 
-  // Minta izin notifikasi browser jika baru diaktifkan lalu langsung cek pengingat
+  // Minta izin notifikasi browser jika baru diaktifkan lalu langsung cek pengingat khusus tagihan ini
   if (item.notify) {
+    const checkOpts = { forceBillId: item.id };
     if ('Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission().then(() => {
-        checkDueRecurringNotifications();
+        checkDueRecurringNotifications(checkOpts);
       }).catch(() => {
-        checkDueRecurringNotifications();
+        checkDueRecurringNotifications(checkOpts);
       });
     } else {
-      checkDueRecurringNotifications();
+      checkDueRecurringNotifications(checkOpts);
     }
   }
 }
 
-// ==================== RENDER KARTU PENGINGAT (DENGAN SEARCH, FILTER & IKON EDIT/HAPUS) ====================
+let recurringViewMode = 'cards';
+let recCalendarMonth = `${curYear}-${curMonth}`;
+
+function setRecurringViewMode(mode) {
+  recurringViewMode = mode === 'calendar' ? 'calendar' : 'cards';
+  renderRecurringBillsWidget();
+}
+
+function refreshVisibleRecurringCalendars() {
+  if (recurringViewMode === 'calendar') {
+    renderRecurringCalendarView('rec-calendar-container');
+  }
+  const modalEl = document.getElementById('reminder-calendar-modal');
+  if (modalEl && !modalEl.classList.contains('hidden')) {
+    renderRecurringCalendarView('rec-calendar-modal-body');
+  }
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function stepRecCalendarMonth(delta) {
+  const parts = String(recCalendarMonth || `${curYear}-${curMonth}`).split('-').map(Number);
+  const d = new Date(parts[0] || curYear, (parts[1] || 1) - 1 + delta, 1);
+  recCalendarMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  refreshVisibleRecurringCalendars();
+}
+
+function resetRecCalendarMonth() {
+  recCalendarMonth = `${curYear}-${curMonth}`;
+  refreshVisibleRecurringCalendars();
+}
+
+function openReminderCalendarShortcut() {
+  recCalendarMonth = `${curYear}-${curMonth}`;
+  renderRecurringCalendarView('rec-calendar-modal-body');
+  openModal('reminder-calendar-modal');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function getRecurringOccurrencesForMonth(yearMonth) {
+  const parts = String(yearMonth || `${curYear}-${curMonth}`).split('-').map(Number);
+  const calY = parts[0] || curYear;
+  const calM = parts[1] || parseInt(curMonth); // 1..12
+  const daysInMonth = new Date(calY, calM, 0).getDate();
+  const calMonthsTotal = calY * 12 + (calM - 1);
+
+  const occurrencesByDate = {};
+  const todayStr = getLocalDateStr();
+  const todayDate = parseLocalDate(todayStr);
+
+  (recurringBills || []).forEach(bill => {
+    const resolved = resolveRecurringCycleInfo(bill);
+    const activeDueStr = bill.customDueDate || calcDueDateStr(
+      bill.lastPaidDate,
+      resolved.validityDays,
+      resolved.cycleType,
+      resolved.dueDay,
+      resolved.cycleInterval,
+      resolved.dueMonth
+    );
+    const activeDueDate = parseLocalDate(activeDueStr);
+    const dueMonthsTotal = activeDueDate.getFullYear() * 12 + activeDueDate.getMonth();
+    const matchedDays = new Set();
+
+    // Selalu masukkan tanggal jatuh tempo aktif jika berada di bulan kalender terpilih
+    if (activeDueStr && activeDueStr.startsWith(yearMonth)) {
+      matchedDays.add(activeDueDate.getDate());
+    }
+    // Sertakan juga jatuh tempo yang baru saja dibayar pada bulan kalender terpilih agar status Terbayar tetap terlihat
+    if (bill.lastPaidDueDate && String(bill.lastPaidDueDate).startsWith(yearMonth)) {
+      matchedDays.add(parseLocalDate(bill.lastPaidDueDate).getDate());
+    }
+
+    if (resolved.cycleType === 'monthly') {
+      const monthDiff = calMonthsTotal - dueMonthsTotal;
+      if (monthDiff >= 0 && monthDiff % resolved.cycleInterval === 0) {
+        matchedDays.add(Math.min(resolved.dueDay, daysInMonth));
+      }
+    } else if (resolved.cycleType === 'yearly') {
+      if (calM === resolved.dueMonth) {
+        const yearDiff = calY - activeDueDate.getFullYear();
+        if (yearDiff >= 0 && yearDiff % resolved.cycleInterval === 0) {
+          matchedDays.add(Math.min(resolved.dueDay, daysInMonth));
+        }
+      }
+    } else if (resolved.cycleType === 'days') {
+      // Siklus hari: proyeksikan setiap validityDays ke dalam bulan terpilih
+      let probe = new Date(activeDueDate.getTime());
+      const monthStart = new Date(calY, calM - 1, 1);
+      const monthEnd = new Date(calY, calM - 1, daysInMonth);
+      let guard = 0;
+      while (probe < monthStart && guard < 120) {
+        probe.setDate(probe.getDate() + resolved.validityDays);
+        guard++;
+      }
+      while (probe <= monthEnd && guard < 240) {
+        if (probe >= monthStart) matchedDays.add(probe.getDate());
+        probe.setDate(probe.getDate() + resolved.validityDays);
+        guard++;
+      }
+    }
+
+    matchedDays.forEach(dayNum => {
+      const dateStr = `${calY}-${String(calM).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+      if (!occurrencesByDate[dateStr]) occurrencesByDate[dateStr] = [];
+      const isActiveDue = dateStr === activeDueStr;
+      const isPaidDate = Boolean(bill.lastPaidDueDate && bill.lastPaidDueDate === dateStr && bill.lastPaidDueDate !== activeDueStr);
+      const cellDate = parseLocalDate(dateStr);
+      const diffDays = Math.round((cellDate.getTime() - todayDate.getTime()) / 86400000);
+
+      let status = 'upcoming';
+      if (isPaidDate) {
+        status = 'paid';
+      } else if (isActiveDue && diffDays <= 0) {
+        status = 'overdue';
+      } else if (isActiveDue && diffDays >= 1 && diffDays <= 3) {
+        status = 'soon';
+      } else if (!isActiveDue) {
+        status = 'projected';
+      }
+
+      occurrencesByDate[dateStr].push({
+        bill,
+        dateStr,
+        dayNum,
+        diffDays,
+        amount: parseFloat(bill.amount) || 0,
+        status,
+        isActiveDue
+      });
+    });
+  });
+
+  return { calY, calM, daysInMonth, occurrencesByDate };
+}
+
+let activeRecCalSelectedDate = {};
+
+function selectRecCalMobileDay(targetContainerId, dateStr) {
+  activeRecCalSelectedDate[targetContainerId] =
+    activeRecCalSelectedDate[targetContainerId] === dateStr ? '' : dateStr;
+  renderRecurringCalendarView(targetContainerId);
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function renderRecurringCalendarView(targetContainerId = 'rec-calendar-container') {
+  const container = document.getElementById(targetContainerId);
+  if (!container) return;
+
+  const isModal = targetContainerId === 'rec-calendar-modal-body';
+  const { calY, calM, daysInMonth, occurrencesByDate } = getRecurringOccurrencesForMonth(recCalendarMonth);
+  const monthLabel = `${monthNamesID[Math.max(0, Math.min(11, calM - 1))]} ${calY}`;
+  const monthLabelShort = `${monthShortID[Math.max(0, Math.min(11, calM - 1))]} ${calY}`;
+  const billsMasked = typeof isBillsHidden !== 'undefined' && Boolean(isBillsHidden);
+  const fmtAmt = (v) => typeof formatMoneyDisplay === 'function'
+    ? formatMoneyDisplay(v, billsMasked)
+    : (billsMasked ? 'Rp ••••••' : formatCurrency(v));
+  const fmtCompactMobile = (v) => {
+    if (billsMasked) return '••••';
+    const n = Math.round(Number(v) || 0);
+    if (n >= 1000000) {
+      const m = (n / 1000000);
+      return `Rp${Number.isInteger(m) ? m : m.toFixed(1).replace(/\.0$/, '')}jt`;
+    }
+    if (n >= 1000) {
+      const k = Math.round(n / 1000);
+      return `Rp${k}rb`;
+    }
+    return `Rp${n}`;
+  };
+  const todayStr = getLocalDateStr();
+
+  // Hitung total minggu 1..4/5 (berdasarkan blok kalender tgl 1-7, 8-14, 15-21, 22-akhir)
+  const weeks = [
+    { shortLabel: 'M1', label: 'Minggu 1 (Tgl 1–7)', start: 1, end: 7, total: 0, count: 0 },
+    { shortLabel: 'M2', label: 'Minggu 2 (Tgl 8–14)', start: 8, end: 14, total: 0, count: 0 },
+    { shortLabel: 'M3', label: 'Minggu 3 (Tgl 15–21)', start: 15, end: 21, total: 0, count: 0 },
+    { shortLabel: 'M4', label: `Minggu 4 (Tgl 22–${daysInMonth})`, start: 22, end: daysInMonth, total: 0, count: 0 }
+  ];
+
+  let monthTotal = 0;
+  let monthCount = 0;
+  Object.keys(occurrencesByDate).forEach(dateStr => {
+    const dayNum = parseInt(dateStr.split('-')[2]) || 1;
+    const wk = weeks.find(w => dayNum >= w.start && dayNum <= w.end) || weeks[3];
+    occurrencesByDate[dateStr].forEach(ev => {
+      if (ev.status !== 'paid') {
+        monthTotal += ev.amount;
+        wk.total += ev.amount;
+      }
+      monthCount++;
+      wk.count++;
+    });
+  });
+
+  const peakWeek = [...weeks].sort((a, b) => b.total - a.total)[0];
+  const hasPeak = peakWeek && peakWeek.total > 0;
+
+  let selectedDate = activeRecCalSelectedDate[targetContainerId] || '';
+  if (selectedDate && !selectedDate.startsWith(recCalendarMonth)) {
+    selectedDate = '';
+    activeRecCalSelectedDate[targetContainerId] = '';
+  }
+  const selectedEvents = selectedDate ? (occurrencesByDate[selectedDate] || []) : [];
+
+  // Offset hari pertama bulan (Senin=0 .. Minggu=6) — selaras dengan Kalender Analisa
+  const firstJsDay = new Date(calY, calM - 1, 1).getDay(); // 0=Min .. 6=Sab
+  const startOffset = (firstJsDay + 6) % 7;
+
+  const cellHeightClass = isModal ? 'h-9 sm:h-auto sm:min-h-[82px]' : 'h-11 sm:h-auto sm:min-h-[90px]';
+  let cellsHtml = '';
+  for (let i = 0; i < startOffset; i++) {
+    cellsHtml += `<div class="${cellHeightClass} rounded-lg sm:rounded-xl bg-slate-50/30 border border-slate-100/70"></div>`;
+  }
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dateStr = `${calY}-${String(calM).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    const events = occurrencesByDate[dateStr] || [];
+    const isToday = dateStr === todayStr;
+    const isSelected = dateStr === selectedDate;
+    const dayOfWeek = (startOffset + (day - 1)) % 7; // 5=Sabtu, 6=Minggu
+    const isSaturday = dayOfWeek === 5;
+    const isSunday = dayOfWeek === 6;
+
+    const hasOverdue = events.some(e => e.status === 'overdue');
+    const hasSoon = !hasOverdue && events.some(e => e.status === 'soon');
+    const hasPaid = !hasOverdue && !hasSoon && events.some(e => e.status === 'paid');
+    const daySum = events.reduce((s, e) => s + e.amount, 0);
+
+    // Gaya dasar identik dengan kalender di menu Analisa + highlight status jatuh tempo / terbayar
+    let cellStyleClass = '';
+    if (hasOverdue) {
+      cellStyleClass = 'bg-rose-100/80 border-rose-300 text-rose-950 shadow-2xs';
+    } else if (hasSoon) {
+      cellStyleClass = 'bg-amber-100/80 border-amber-300 text-amber-950 shadow-2xs';
+    } else if (hasPaid) {
+      cellStyleClass = 'bg-emerald-50/80 border-emerald-300 text-emerald-950 shadow-2xs';
+    } else if (events.length > 0) {
+      if (isSunday) cellStyleClass = 'bg-rose-50/70 border-rose-200 text-rose-900 shadow-2xs';
+      else if (isSaturday) cellStyleClass = 'bg-blue-50/70 border-blue-200 text-blue-900 shadow-2xs';
+      else cellStyleClass = 'bg-white border-slate-200 text-slate-800 shadow-2xs';
+    } else {
+      if (isSunday) cellStyleClass = 'bg-rose-50/40 border-rose-100/70 text-rose-500/80';
+      else if (isSaturday) cellStyleClass = 'bg-blue-50/40 border-blue-100/70 text-blue-500/80';
+      else cellStyleClass = 'bg-slate-50/60 border-slate-100 text-slate-400';
+    }
+
+    const dayNumClass = isToday
+      ? 'text-emerald-700 font-extrabold'
+      : (hasOverdue ? 'text-rose-900 font-extrabold' : (hasSoon ? 'text-amber-900 font-extrabold' : (hasPaid ? 'text-emerald-800 font-extrabold' : (isSunday ? 'text-rose-600' : (isSaturday ? 'text-blue-600' : 'text-slate-700')))));
+
+    const mobileDotColor = hasOverdue
+      ? 'bg-rose-600'
+      : (hasSoon ? 'bg-amber-500' : (hasPaid ? 'bg-emerald-600' : 'bg-indigo-500'));
+
+    const mobileInteractiveAttr = events.length > 0
+      ? `onclick="if(window.innerWidth<640){selectRecCalMobileDay('${targetContainerId}','${dateStr}')}"`
+      : '';
+
+    cellsHtml += `
+      <div ${mobileInteractiveAttr} class="${cellHeightClass} p-1 sm:p-1.5 rounded-lg sm:rounded-xl border transition flex flex-col justify-between ${cellStyleClass} ${isToday ? 'ring-2 ring-emerald-500' : ''} ${isSelected ? 'ring-2 ring-indigo-500 sm:ring-0' : ''} ${events.length > 0 ? 'cursor-pointer sm:cursor-default' : ''}">
+        <!-- Mobile Compact Cell (< sm) -->
+        <div class="flex sm:hidden flex-col items-center justify-center h-full leading-none gap-0.5">
+          <span class="text-[11px] font-bold ${dayNumClass}">${day}</span>
+          ${events.length > 0 ? `
+            <span class="inline-flex items-center gap-0.5">
+              <span class="w-1.5 h-1.5 rounded-full ${mobileDotColor}"></span>
+              ${events.length > 1 ? `<span class="text-[8px] font-extrabold opacity-80">${events.length}</span>` : ''}
+            </span>
+          ` : ''}
+        </div>
+
+        <!-- Desktop Rich Cell (sm+) -->
+        <div class="hidden sm:flex items-center justify-between gap-1">
+          <span class="text-[11px] font-bold ${dayNumClass}">${day}</span>
+          ${events.length > 0 ? `<span class="text-[9px] font-bold opacity-80 truncate">${fmtAmt(daySum)}</span>` : ''}
+        </div>
+        <div class="hidden sm:block space-y-1 mt-1">
+          ${events.slice(0, 2).map(ev => {
+            const pillCls = ev.status === 'overdue'
+              ? 'bg-rose-200/80 text-rose-950 border-rose-300'
+              : (ev.status === 'soon'
+                  ? 'bg-amber-200/80 text-amber-950 border-amber-300'
+                  : (ev.status === 'paid'
+                      ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                      : (ev.status === 'projected'
+                          ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                          : 'bg-slate-100 text-slate-800 border-slate-200')));
+            const prefix = ev.status === 'paid' ? '✓ ' : '';
+            return `
+              <button type="button" onclick="payRecurringBillQuick('${ev.bill.id}')" title="${escapeHtml(ev.bill.name)} (${fmtAmt(ev.amount)}) — Klik untuk catat bayar" class="w-full text-left px-1.5 py-0.5 rounded border text-[9px] font-bold truncate hover:opacity-80 transition ${pillCls}">
+                ${prefix}${escapeHtml(ev.bill.name)}
+              </button>
+            `;
+          }).join('')}
+          ${events.length > 2 ? `<div class="text-[9px] font-bold text-slate-500 px-1">+${events.length - 2} lagi</div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  const mobileDetailHtml = selectedEvents.length > 0
+    ? `
+      <div class="sm:hidden flex items-center gap-1.5 overflow-x-auto py-1 px-2 rounded-lg bg-indigo-50/70 border border-indigo-200 text-[10px]">
+        <span class="font-extrabold text-indigo-800 whitespace-nowrap shrink-0">Tgl ${parseInt(selectedDate.split('-')[2], 10)}:</span>
+        ${selectedEvents.map(ev => {
+          const badgeCls = ev.status === 'overdue'
+            ? 'bg-rose-100 text-rose-800 border-rose-300'
+            : (ev.status === 'soon'
+                ? 'bg-amber-100 text-amber-900 border-amber-300'
+                : (ev.status === 'paid'
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                    : 'bg-white text-slate-800 border-slate-300'));
+          return `
+            <button type="button" onclick="payRecurringBillQuick('${ev.bill.id}')" class="px-2 py-0.5 rounded-md border font-bold whitespace-nowrap shrink-0 ${badgeCls}">
+              ${ev.status === 'paid' ? '✓ ' : ''}${escapeHtml(ev.bill.name)} · ${fmtCompactMobile(ev.amount)}
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `
+    : `<div class="sm:hidden text-[10px] text-slate-400 text-center">Tap tanggal bertitik untuk detail &amp; catat bayar.</div>`;
+
+  container.innerHTML = `
+    <div class="bg-slate-50 p-2 sm:p-3.5 rounded-xl border border-slate-200/80 space-y-2 sm:space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2.5">
+        <div class="flex items-center gap-1 sm:gap-2">
+          <button type="button" onclick="stepRecCalendarMonth(-1)" aria-label="Bulan sebelumnya" class="w-7 h-7 sm:w-8 sm:h-8 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 transition shrink-0">
+            <i data-lucide="chevron-left" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          </button>
+          <span class="text-xs sm:text-sm font-extrabold text-slate-900 min-w-[92px] sm:min-w-[140px] text-center whitespace-nowrap">
+            <span class="sm:hidden">${monthLabelShort}</span>
+            <span class="hidden sm:inline">${monthLabel}</span>
+          </span>
+          <button type="button" onclick="stepRecCalendarMonth(1)" aria-label="Bulan berikutnya" class="w-7 h-7 sm:w-8 sm:h-8 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-600 transition shrink-0">
+            <i data-lucide="chevron-right" class="w-3.5 h-3.5 sm:w-4 sm:h-4"></i>
+          </button>
+          <button type="button" onclick="resetRecCalendarMonth()" class="px-2 sm:px-2.5 h-7 sm:h-8 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] sm:text-[11px] font-bold hover:bg-emerald-100 transition whitespace-nowrap">Bulan Ini</button>
+        </div>
+
+        <div class="text-[11px] sm:text-xs text-slate-600 font-semibold whitespace-nowrap">
+          <span class="sm:hidden">Sisa (${monthCount}): <strong class="text-slate-900">${fmtAmt(monthTotal)}</strong></span>
+          <span class="hidden sm:inline">Sisa Kewajiban Bulan Ini (${monthCount} jadwal): <strong class="text-slate-900">${fmtAmt(monthTotal)}</strong></span>
+        </div>
+      </div>
+
+      ${hasPeak ? `
+        <div class="hidden sm:flex p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 font-semibold">
+            <i data-lucide="flame" class="w-4 h-4 text-amber-600 shrink-0"></i>
+            <span>Minggu Puncak Dana Terbesar: <strong>${escapeHtml(peakWeek.label)}</strong> (${peakWeek.count} tagihan)</span>
+          </div>
+          <span class="font-extrabold text-amber-800">${fmtAmt(peakWeek.total)}</span>
+        </div>
+      ` : ''}
+
+      <!-- Compact 4-column weekly strip for mobile (< sm) -->
+      <div class="grid sm:hidden grid-cols-4 gap-1 text-[10px]">
+        ${weeks.map(w => {
+          const isPeak = hasPeak && w.start === peakWeek.start;
+          return `
+            <div class="px-1.5 py-1 rounded-lg border text-center leading-tight ${isPeak ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-white border-slate-200 text-slate-700'}">
+              <div class="font-bold flex items-center justify-center gap-0.5">
+                <span>${w.shortLabel}</span>
+                ${isPeak ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>' : ''}
+              </div>
+              <div class="font-extrabold text-[9px] truncate mt-0.5">${fmtCompactMobile(w.total)}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+
+      <!-- Full weekly cards for desktop (sm+) -->
+      <div class="hidden sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+        ${weeks.map(w => {
+          const isPeak = hasPeak && w.start === peakWeek.start;
+          return `
+            <div class="p-2 rounded-lg border ${isPeak ? 'bg-amber-50/80 border-amber-300 text-amber-900' : 'bg-white border-slate-200 text-slate-700'}">
+              <div class="font-bold flex items-center justify-between">
+                <span>${escapeHtml(w.label)}</span>
+                ${isPeak ? '<span class="text-[9px] px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-900 font-extrabold">Puncak</span>' : ''}
+              </div>
+              <div class="font-extrabold mt-0.5">${fmtAmt(w.total)} <span class="font-normal text-[10px] text-slate-400">(${w.count})</span></div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+
+    <div class="w-full space-y-1 sm:space-y-1.5">
+      <div class="grid grid-cols-7 gap-1 sm:gap-1.5 text-center text-[9px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 pb-0.5 sm:pb-1">
+        <div>Sen</div><div>Sel</div><div>Rab</div><div>Kam</div><div>Jum</div><div class="text-blue-600">Sab</div><div class="text-rose-600">Min</div>
+      </div>
+      <div class="grid grid-cols-7 gap-1 sm:gap-1.5">
+        ${cellsHtml}
+      </div>
+    </div>
+
+    ${mobileDetailHtml}
+
+    <div class="flex flex-wrap items-center justify-center sm:justify-between gap-2 text-[10px] sm:text-[11px] text-slate-500 pt-0.5 sm:pt-1">
+      <span class="hidden sm:inline">Klik tagihan pada tanggal kalender untuk langsung mencatat pembayarannya.</span>
+      <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 text-[10px] font-semibold">
+        <span class="inline-flex items-center gap-1 whitespace-nowrap"><span class="w-2.5 h-2.5 rounded bg-rose-200 border border-rose-300"></span> Jatuh Tempo</span>
+        <span class="inline-flex items-center gap-1 whitespace-nowrap"><span class="w-2.5 h-2.5 rounded bg-amber-200 border border-amber-300"></span> Sisa ≤ 3 Hari</span>
+        <span class="inline-flex items-center gap-1 whitespace-nowrap"><span class="w-2.5 h-2.5 rounded bg-emerald-100 border border-emerald-300"></span> Terbayar</span>
+      </div>
+    </div>
+  `;
+}
+
+// ==================== RENDER KARTU PENGINGAT (DENGAN SEARCH, FILTER & KALENDER B5) ====================
 function renderRecurringBillsWidget() {
   const container = document.getElementById('recurring-bills-list');
+  const calContainer = document.getElementById('rec-calendar-container');
+  const toolbar = document.getElementById('rec-cards-toolbar');
+  const btnCards = document.getElementById('btn-rec-view-cards');
+  const btnCal = document.getElementById('btn-rec-view-calendar');
   const headerBadge = document.getElementById('badge-rec-count-header');
   const filterCountEl = document.getElementById('rec-filter-count');
 
   if (headerBadge) headerBadge.textContent = `${recurringBills.length} Reminder`;
+
+  const isCal = recurringViewMode === 'calendar';
+  if (btnCards) {
+    btnCards.className = isCal
+      ? 'h-7 px-3 text-xs font-bold rounded-lg text-slate-600 hover:text-slate-900 transition inline-flex items-center gap-1.5 whitespace-nowrap'
+      : 'h-7 px-3 text-xs font-bold rounded-lg bg-amber-600 text-white transition inline-flex items-center gap-1.5 whitespace-nowrap';
+  }
+  if (btnCal) {
+    btnCal.className = isCal
+      ? 'h-7 px-3 text-xs font-bold rounded-lg bg-amber-600 text-white transition inline-flex items-center gap-1.5 whitespace-nowrap'
+      : 'h-7 px-3 text-xs font-bold rounded-lg text-slate-600 hover:text-slate-900 transition inline-flex items-center gap-1.5 whitespace-nowrap';
+  }
+  if (toolbar) toolbar.classList.toggle('hidden', isCal);
+  if (container) container.classList.toggle('hidden', isCal);
+  if (calContainer) calContainer.classList.toggle('hidden', !isCal);
+
+  if (isCal) {
+    renderRecurringCalendarView();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return;
+  }
+
   if (!container) return;
 
   const today = new Date();
@@ -440,8 +980,8 @@ function renderRecurringBillsWidget() {
     );
   }
 
-  // Filter Tipe Siklus (Bulanan, Tahunan, Siklus Hari)
-  if (filterCycle === 'monthly' || filterCycle === 'yearly' || filterCycle === 'days') {
+  // Filter Tipe Siklus (1 Kali Saja, Bulanan, Tahunan, Siklus Hari)
+  if (filterCycle === 'once' || filterCycle === 'monthly' || filterCycle === 'yearly' || filterCycle === 'days') {
     items = items.filter(it => it.cycleType === filterCycle);
   }
 
@@ -472,9 +1012,16 @@ function renderRecurringBillsWidget() {
       statusText = `Segera! Sisa ${item.diffDays} Hari`;
     }
 
-    // TAMPILAN LABEL SIKLUS: HARI vs BULANAN (N BULAN) vs TAHUNAN (N TAHUN)
+    // TAMPILAN LABEL SIKLUS: 1 KALI SAJA vs HARI vs BULANAN vs TAHUNAN
     let cycleBadgeHtml = '';
-    if (item.cycleType === 'yearly') {
+    if (item.cycleType === 'once') {
+      cycleBadgeHtml = `
+        <span class="bg-sky-50 text-sky-800 border border-sky-200 px-2 py-0.5 rounded-md font-bold text-[10px] inline-flex items-center gap-1">
+          <i data-lucide="calendar-check-2" class="w-2.5 h-2.5 text-sky-600"></i>
+          <span>1 Kali Saja</span>
+        </span>
+      `;
+    } else if (item.cycleType === 'yearly') {
       const mShort = monthShortID[(item.dueMonth || 1) - 1] || 'Jan';
       const yearlyText = item.cycleInterval > 1
         ? `Setiap ${item.cycleInterval} Tahun: ${item.dueDay} ${mShort}`
@@ -511,9 +1058,21 @@ function renderRecurringBillsWidget() {
     const lastPaidFormatted = item.lastPaidDate
       ? parseLocalDate(item.lastPaidDate).toLocaleDateString('id-ID', { dateStyle: 'medium' })
       : '';
+    const billsMasked = typeof isBillsHidden !== 'undefined' && Boolean(isBillsHidden);
+    const amountText = typeof formatMoneyDisplay === 'function'
+      ? formatMoneyDisplay(item.amount, billsMasked)
+      : (billsMasked ? 'Rp ••••••' : formatCurrency(item.amount));
+
+    const cardToneCls = isRecentlyPaidCycle
+      ? 'bg-emerald-50/70 border-emerald-300'
+      : (item.diffDays <= 0
+          ? 'bg-rose-50/80 border-rose-300'
+          : (item.diffDays <= 3
+              ? 'bg-amber-50/80 border-amber-300'
+              : 'bg-slate-50 border-slate-200'));
 
     return `
-      <div class="p-4 ${isRecentlyPaidCycle ? 'bg-emerald-50/40 border-emerald-200' : 'bg-slate-50 border-slate-200'} border rounded-xl flex flex-col justify-between space-y-3">
+      <div class="p-4 ${cardToneCls} border rounded-xl flex flex-col justify-between space-y-3">
         <div>
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0 flex-1">
@@ -541,7 +1100,7 @@ function renderRecurringBillsWidget() {
           </div>
 
           <div class="flex justify-between items-baseline mt-2.5 text-xs gap-2 flex-wrap">
-            <span class="font-extrabold text-slate-900 text-sm">${formatCurrency(item.amount)}</span>
+            <span class="font-extrabold text-slate-900 text-sm">${amountText}</span>
             <span class="text-[11px] text-slate-500 font-medium">Jatuh Tempo: <strong>${item.dueDate.toLocaleDateString('id-ID', { dateStyle: 'medium' })}</strong></span>
           </div>
           ${item.lastPaidDate ? `
@@ -571,7 +1130,7 @@ function renderRecurringBillsWidget() {
             </button>
           </div>
 
-          <button type="button" onclick="payRecurringBillQuick('${item.id}')" class="h-8 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs transition shadow-xs inline-flex items-center gap-1.5">
+          <button type="button" onclick="payRecurringBillQuick('${item.id}')" class="h-8 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] transition shadow-xs inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0">
             <i data-lucide="check" class="w-3.5 h-3.5"></i>
             <span>Bayar</span>
           </button>
@@ -653,6 +1212,8 @@ function populateSubcategoryOptionsForReminder(catId, selectedSub = '') {
     setVal('rec-yearly-day', resolvedType === 'yearly' ? resolved.dueDay : '');
     setVal('rec-yearly-month', resolvedType === 'yearly' ? String(resolved.dueMonth) : String(new Date().getMonth() + 1));
     setVal('rec-yearly-interval', resolvedType === 'yearly' ? resolved.cycleInterval : '1');
+
+    setVal('rec-next-due', item.customDueDate || calcDueDateStr(item));
 
     // Centang radio button yang sesuai secara programatis
     const radioTarget = document.querySelector(`input[name="rec-cycle-choice"][value="${resolvedType}"]`);
@@ -834,12 +1395,12 @@ function detectHistoricalRecurringTxs() {
     if (pickerWrap && optionsBox) {
       pickerWrap.classList.remove('hidden');
       optionsBox.innerHTML = matched.map((tx, idx) => `
-        <div onclick="applyHistoricalRecFromIndex(${idx})" class="p-2 rounded-xl bg-white border border-blue-200 hover:border-blue-400 cursor-pointer transition flex items-center justify-between text-xs shadow-2xs">
+        <div onclick="applyHistoricalRecFromIndex(${idx})" class="p-2 rounded-lg bg-white border border-slate-200 hover:border-slate-300 hover:bg-slate-50 cursor-pointer transition flex items-center justify-between text-xs">
           <div>
             <span class="font-bold text-slate-800 block">${escapeHtml(tx.note || tx.subcategory || 'Tagihan')}</span>
             <span class="text-[10px] text-slate-400">Tgl: ${tx.date}</span>
           </div>
-          <span class="font-extrabold text-blue-700">${formatCurrency(tx.amount)}</span>
+          <span class="font-bold text-emerald-700 tabular-nums">${formatCurrency(tx.amount)}</span>
         </div>
       `).join('');
       lucide.createIcons();
@@ -890,7 +1451,7 @@ function saveRecurringBill(e) {
   const categoryId = document.getElementById('rec-category')?.value;
   const subcategory = (document.getElementById('rec-subcategory')?.value || '').trim();
   const notify = document.getElementById('rec-notify')?.checked ?? true;
-  const lastPaidDate = document.getElementById('rec-last-paid')?.value || getLocalDateStr();
+  let lastPaidDate = cycleChoice === 'once' ? '' : (document.getElementById('rec-last-paid')?.value || getLocalDateStr());
 
   if (!name || amount <= 0 || !categoryId) {
     showAppAlert('Harap lengkapi nama tagihan, nominal, dan kategori!');
@@ -902,7 +1463,18 @@ function saveRecurringBill(e) {
   let dueMonth = 0;
   let cycleInterval = 1;
 
-  if (cycleChoice === 'yearly') {
+  if (cycleChoice === 'once') {
+    const onceDue = (document.getElementById('rec-next-due')?.value || '').trim();
+    if (!onceDue) {
+      showAppAlert('Harap tentukan tanggal jatuh tempo untuk reminder 1 kali saja!');
+      return;
+    }
+    validityDays = 0;
+    dueDay = 0;
+    dueMonth = 0;
+    cycleInterval = 1;
+    lastPaidDate = '';
+  } else if (cycleChoice === 'yearly') {
     dueDay = parseInt(document.getElementById('rec-yearly-day')?.value);
     dueMonth = parseInt(document.getElementById('rec-yearly-month')?.value);
     cycleInterval = parseInt(document.getElementById('rec-yearly-interval')?.value) || 1;
@@ -954,7 +1526,7 @@ function saveRecurringBill(e) {
 
   const billData = {
     name: toSmartTitleCase(name),
-    cycleType: cycleChoice, // 'days', 'monthly', atau 'yearly'
+    cycleType: cycleChoice, // 'once', 'days', 'monthly', atau 'yearly'
     cycleInterval: cycleInterval,
     amount: amount,
     validityDays: validityDays,
@@ -967,18 +1539,20 @@ function saveRecurringBill(e) {
     notify: notify
   };
 
-  if (id && id.trim() !== '') {
-    const idx = recurringBills.findIndex(r => String(r.id) === String(id));
+  let savedId = id && id.trim() !== '' ? String(id) : '';
+  if (savedId) {
+    const idx = recurringBills.findIndex(r => String(r.id) === savedId);
     if (idx !== -1) {
       recurringBills[idx] = {
         ...recurringBills[idx],
         ...billData,
-        id: String(id)
+        id: savedId
       };
     }
   } else {
+    savedId = 'rec-' + Date.now() + '-' + Math.random().toString().slice(2, 6);
     recurringBills.unshift({
-      id: 'rec-' + Date.now() + '-' + Math.random().toString().slice(2, 6),
+      id: savedId,
       ...billData
     });
   }
@@ -986,7 +1560,7 @@ function saveRecurringBill(e) {
   persistState(true);
   closeModal('recurring-bill-modal');
   renderRecurringBillsWidget();
-  checkDueRecurringNotifications();
+  checkDueRecurringNotifications(notify ? { forceBillId: savedId } : {});
   showAppAlert('Pengingat tagihan berhasil disimpan!');
 }
 
@@ -1057,11 +1631,68 @@ function applyHistoricalRecSuggestion(idx, autoValidity = 28) {
   setVal('rec-validity-days', autoValidity);
 }
 
-// ==================== PEMERIKSAAN NOTIFIKASI H-1 & H-0 (SELALU MUNCUL TIAP BUKA APLIKASI) ====================
-async function deliverReminderNotification(title, body, item, tone = 'amber') {
+// ==================== PEMERIKSAAN NOTIFIKASI H-1 & H-0 (BERKALA 1X PER HARI PER TAHAP) ====================
+const REC_NOTIF_LOG_KEY = 'vf_rec_notif_log';
+
+function loadRecurringNotifLog() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REC_NOTIF_LOG_KEY) || '{}');
+    return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveRecurringNotifLog(logObj) {
+  try {
+    const activeIds = new Set(recurringBills.map(r => String(r.id)));
+    const todayPrefix = getLocalDateStr() + '|';
+    const cleaned = {};
+    Object.keys(logObj || {}).forEach(id => {
+      const entry = logObj[id];
+      if (activeIds.has(String(id)) && entry && typeof entry.key === 'string' && entry.key.startsWith(todayPrefix)) {
+        cleaned[id] = entry;
+      }
+    });
+    localStorage.setItem(REC_NOTIF_LOG_KEY, JSON.stringify(cleaned));
+  } catch (e) {}
+}
+
+async function sendSystemNotification(title, body, tag, options = {}) {
+  const allowRenotify = Boolean(options && options.renotify);
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  let deliveredViaSW = false;
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          body,
+          icon: './icon-192.png',
+          badge: './badge-96.png',
+          tag,
+          renotify: allowRenotify
+        });
+        deliveredViaSW = true;
+      }
+    }
+    if (!deliveredViaSW) {
+      new Notification(title, {
+        body,
+        icon: './icon-192.png',
+        badge: './badge-96.png',
+        tag
+      });
+    }
+  } catch (err) {
+    console.warn('Notifikasi sistem tidak tersedia, pengingat tetap ditampilkan di aplikasi:', err);
+  }
+}
+
+async function deliverReminderNotification(title, body, item, tone = 'amber', options = {}) {
   const tag = `fintrack-rec-${item.id}`;
 
-  // 1. Selalu tampilkan pengingat visual in-app agar user langsung melihat saat membuka aplikasi
+  // 1. Tampilkan pengingat visual in-app
   showAppToast(title, body, {
     tone,
     duration: 15000,
@@ -1071,34 +1702,18 @@ async function deliverReminderNotification(title, body, item, tone = 'amber') {
   });
 
   // 2. Kirim juga notifikasi sistem (PC/HP) apabila izin notifikasi diaktifkan
-  if ('Notification' in window && Notification.permission === 'granted') {
-    let deliveredViaSW = false;
-    try {
-      if ('serviceWorker' in navigator) {
-        const reg = await navigator.serviceWorker.getRegistration();
-        if (reg && typeof reg.showNotification === 'function') {
-          await reg.showNotification(title, {
-            body,
-            icon: './icon-192.png',
-            badge: './icon-192.png',
-            tag,
-            renotify: true
-          });
-          deliveredViaSW = true;
-        }
-      }
-      if (!deliveredViaSW) {
-        new Notification(title, { body, icon: './icon.svg', tag });
-      }
-    } catch (err) {
-      console.warn('Notifikasi sistem tidak tersedia, pengingat tetap ditampilkan di aplikasi:', err);
-    }
-  }
+  await sendSystemNotification(title, body, tag, options);
 }
 
-async function checkDueRecurringNotifications() {
+async function checkDueRecurringNotifications(options = {}) {
+  const forceBillId = options && options.forceBillId ? String(options.forceBillId) : null;
+  const forceAll = Boolean(options && options.force);
+
   const today = new Date();
   today.setHours(0, 0, 0, 0);
+  const todayStr = getLocalDateStr(today);
+  const notifLog = loadRecurringNotifLog();
+  let logChanged = false;
 
   for (const item of recurringBills) {
     if (!item.notify) continue;
@@ -1115,22 +1730,134 @@ async function checkDueRecurringNotifications() {
     const nextDue = parseLocalDate(dueDateStr);
     const diffDays = Math.round((nextDue.getTime() - today.getTime()) / 86400000);
 
-    if (diffDays === 1) {
+    // Trigger untuk H-1 (diffDays === 1), H-0 (diffDays === 0), serta tagihan lewat jatuh tempo (diffDays < 0)
+    if (diffDays > 1) continue;
+
+    const stage = diffDays < 0 ? 'overdue' : (diffDays === 1 ? 'h1' : 'h0');
+    const notifKey = `${todayStr}|${dueDateStr}|${stage}`;
+    const itemId = String(item.id);
+    const isForced = forceAll || (forceBillId && forceBillId === itemId);
+
+    if (!isForced && notifLog[itemId] && notifLog[itemId].key === notifKey) {
+      continue;
+    }
+
+    // Catat lebih dulu sebelum await async notification agar pemanggilan paralel tidak memicu notif ganda
+    notifLog[itemId] = { key: notifKey, sentAt: Date.now() };
+    logChanged = true;
+
+    if (diffDays < 0) {
+      const overdueDays = Math.abs(diffDays);
+      await deliverReminderNotification(
+        'FinTrack: Tagihan Lewat Jatuh Tempo!',
+        `Tagihan "${item.name}" (${formatCurrency(item.amount)}) sudah lewat jatuh tempo ${overdueDays} hari! Segera lunasi.`,
+        item,
+        'rose',
+        { renotify: isForced }
+      );
+    } else if (diffDays === 1) {
       await deliverReminderNotification(
         'FinTrack: Pengingat Tagihan H-1',
         `Tagihan "${item.name}" (${formatCurrency(item.amount)}) akan jatuh tempo besok!`,
         item,
-        'amber'
+        'amber',
+        { renotify: isForced }
       );
-    } else if (diffDays === 0) {
+    } else {
       await deliverReminderNotification(
         'FinTrack: Tagihan Jatuh Tempo Hari Ini',
         `Tagihan "${item.name}" (${formatCurrency(item.amount)}) jatuh tempo hari ini! Segera lakukan pembayaran.`,
         item,
-        'rose'
+        'rose',
+        { renotify: isForced }
       );
     }
   }
+
+  if (logChanged || Object.keys(notifLog).length > 0) {
+    saveRecurringNotifLog(notifLog);
+  }
+}
+
+// ==================== NOTIFIKASI KHUSUS REKONSILIASI MINGGUAN (MINGGU >= 15.00 + TUNDA HARIAN) ====================
+const WEEKLY_RECONCILE_NOTIF_KEY = 'vf_reconcile_notif_last_date';
+const WEEKLY_RECONCILE_DEFERRED_KEY = 'vf_reconcile_notif_deferred_date';
+
+function clearWeeklyReconcileDeferred() {
+  try {
+    localStorage.removeItem(WEEKLY_RECONCILE_DEFERRED_KEY);
+  } catch (_) {}
+}
+
+function skipWeeklyReconcileToday(dateInput = new Date()) {
+  const targetStr = (typeof dateInput === 'string' && dateInput.length >= 10)
+    ? dateInput.slice(0, 10)
+    : getLocalDateStr(dateInput instanceof Date ? dateInput : new Date());
+  try {
+    localStorage.setItem(WEEKLY_RECONCILE_NOTIF_KEY, targetStr);
+    localStorage.setItem(WEEKLY_RECONCILE_DEFERRED_KEY, targetStr);
+  } catch (_) {}
+  if (typeof showAppToast === 'function') {
+    showAppToast(
+      'Rekonsiliasi Dilewati Hari Ini',
+      'Pengingat rekonsiliasi saldo akan muncul kembali besok.',
+      { tone: 'slate', duration: 3500, dedupeKey: 'weekly-reconcile-skipped' }
+    );
+  }
+}
+
+async function checkWeeklyReconcileNotification(options = {}) {
+  const now = (options && options.now instanceof Date) ? options.now : new Date();
+  const force = Boolean(options && options.force);
+  const todayStr = getLocalDateStr(now);
+
+  let lastNotifDate = '';
+  let deferredDate = '';
+  try {
+    lastNotifDate = localStorage.getItem(WEEKLY_RECONCILE_NOTIF_KEY) || '';
+    deferredDate = localStorage.getItem(WEEKLY_RECONCILE_DEFERRED_KEY) || '';
+  } catch (_) {}
+
+  const isSundayWindow = (now.getDay() === 0 && now.getHours() >= 15);
+  const isDeferredCarryOver = Boolean(deferredDate && deferredDate < todayStr);
+
+  // Trigger pada Minggu >= 15:00 ATAU hari berikutnya setelah user klik "Lewati"
+  if (!force && !isSundayWindow && !isDeferredCarryOver) {
+    return false;
+  }
+
+  try {
+    if (!force && lastNotifDate === todayStr) {
+      return false;
+    }
+    localStorage.setItem(WEEKLY_RECONCILE_NOTIF_KEY, todayStr);
+  } catch (_) {}
+
+  const isCarryOverOnly = isDeferredCarryOver && !isSundayWindow;
+  const title = isCarryOverOnly
+    ? 'FinTrack: Pengingat Ulang Rekonsiliasi Saldo'
+    : 'FinTrack: Waktunya Rekonsiliasi Saldo';
+  const body = isCarryOverOnly
+    ? 'Anda melewati rekonsiliasi kemarin. Yuk cocokkan saldo aplikasi dengan saldo asli di menu Pengaturan, atau klik Lewati untuk mengingatkan lagi besok.'
+    : 'Sudah hari Minggu sore! Yuk cocokkan saldo aplikasi dengan saldo asli dompet & rekening di menu Pengaturan.';
+
+  if (typeof showAppToast === 'function') {
+    showAppToast(title, body, {
+      tone: 'amber',
+      duration: 25000,
+      dedupeKey: `weekly-reconcile-${todayStr}`,
+      secondaryActionLabel: 'Lewati',
+      onSecondaryAction: () => skipWeeklyReconcileToday(now),
+      actionLabel: 'Buka Pengaturan',
+      onAction: () => {
+        clearWeeklyReconcileDeferred();
+        if (typeof switchTab === 'function') switchTab('settings');
+      }
+    });
+  }
+
+  await sendSystemNotification(title, body, `fintrack-weekly-reconcile-${todayStr}`, { renotify: force });
+  return true;
 }
 
 async function deleteRecurringBill(id) {
@@ -1146,6 +1873,11 @@ async function deleteRecurringBill(id) {
 function payRecurringBillQuick(id) {
   const item = recurringBills.find(r => String(r.id) === String(id));
   if (!item) return;
+
+  const calModalEl = document.getElementById('reminder-calendar-modal');
+  if (calModalEl && !calModalEl.classList.contains('hidden') && typeof closeModal === 'function') {
+    closeModal('reminder-calendar-modal');
+  }
 
   // 1. Buka modal Catat Transaksi tanpa memunculkan numpad otomatis karena nominal sudah terisi
   openTransactionModal(null, { skipAutoNumpad: true, reminderId: String(item.id) });
@@ -1179,6 +1911,9 @@ function payRecurringBillQuick(id) {
         subSelect.appendChild(opt);
         subSelect.value = item.subcategory;
       }
+    }
+    if (typeof syncTxCatSubcatDisplays === 'function') {
+      syncTxCatSubcatDisplays();
     }
     if (typeof updateTxCustomParameterFields === 'function') {
       updateTxCustomParameterFields();

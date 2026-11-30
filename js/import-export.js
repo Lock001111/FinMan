@@ -127,10 +127,21 @@ function getAccountDeltaForTx(tx, accountId) {
   return null;
 }
 
+function formatTxSplitParts(t) {
+  if (!t || t.type === 'transfer' || !Array.isArray(t.splits) || t.splits.length < 2) return null;
+  return t.splits.map(s => {
+    const c = resolveEffectiveTxCategory(t.type, s.categoryId);
+    const cName = c ? c.name : 'Kategori';
+    const sub = (s.subcategory || '').trim();
+    return `${cName}${sub ? ` (${sub})` : ''}: ${formatCurrency(s.amount || 0)}`;
+  });
+}
+
 function formatTxRow(t, layoutMode = 'standard') {
   const acc = accounts.find(a => a.id === t.accountId)?.name || 'Unknown';
   let accStr = acc;
-  let catStr = categories.find(c => c.id === t.categoryId)?.name || 'Unknown';
+  let catStr = resolveEffectiveTxCategory(t.type, t.categoryId)?.name || 'Unknown';
+  let subStr = t.subcategory || '';
   let typeStr = (t.type || 'expense').toUpperCase();
   const amt = parseFloat(t.amount) || 0;
   const fee = parseFloat(t.adminFee) || 0;
@@ -140,7 +151,17 @@ function formatTxRow(t, layoutMode = 'standard') {
     accStr = `${acc} -> ${toAcc}`;
     catStr = 'Transfer Antar Rekening';
     typeStr = 'TRANSFER';
+  } else {
+    const splitParts = formatTxSplitParts(t);
+    if (splitParts) {
+      catStr = `Split (${splitParts.length} Kategori)`;
+      subStr = splitParts.join(' | ');
+    }
   }
+
+  const tagList = normalizeTxTags(t.tags);
+  const tagNote = tagList.length > 0 ? `[Tags: ${tagList.map(tg => `#${tg}`).join(' ')}]` : '';
+  const fullNote = t.note ? (tagNote ? `${t.note} ${tagNote}` : t.note) : tagNote;
 
   let nominalVal = amt;
   if (layoutMode === 'per_account') {
@@ -157,17 +178,17 @@ function formatTxRow(t, layoutMode = 'standard') {
     row['Sumber Rekening'] = accStr;
   }
   row['Kategori'] = catStr;
-  row['Subkategori'] = t.subcategory || '';
+  row['Subkategori'] = subStr;
   row['Nominal (IDR)'] = nominalVal;
   row['Biaya Admin (IDR)'] = fee;
-  row['Catatan'] = t.note || '';
+  row['Catatan'] = fullNote;
   return row;
 }
 
 function formatPdfDetailRow(t, layoutMode = 'standard') {
   const acc = accounts.find(a => a.id === t.accountId)?.name || '-';
   let accText = acc;
-  let catText = categories.find(c => c.id === t.categoryId)?.name || '-';
+  let catText = resolveEffectiveTxCategory(t.type, t.categoryId)?.name || '-';
   let subcatText = t.subcategory || '-';
   let amtText = '';
 
@@ -183,16 +204,27 @@ function formatPdfDetailRow(t, layoutMode = 'standard') {
     if (fee > 0) {
       amtText += `\n(Admin: ${formatCurrency(fee)})`;
     }
-  } else if (t.type === 'income') {
-    amtText = '+' + formatCurrency(amt);
   } else {
-    amtText = '-' + formatCurrency(amt);
+    const splitParts = formatTxSplitParts(t);
+    if (splitParts) {
+      catText = `Split (${splitParts.length})`;
+      subcatText = splitParts.join('\n');
+    }
+    if (t.type === 'income') {
+      amtText = '+' + formatCurrency(amt);
+    } else {
+      amtText = '-' + formatCurrency(amt);
+    }
   }
 
+  const tagList = normalizeTxTags(t.tags);
+  const tagText = tagList.length > 0 ? tagList.map(tg => `#${tg}`).join(' ') : '';
+  const noteText = t.note ? (tagText ? `${t.note}\n${tagText}` : t.note) : (tagText || '-');
+
   if (layoutMode === 'per_account') {
-    return [t.date || '-', catText, subcatText, t.note || '-', amtText];
+    return [t.date || '-', catText, subcatText, noteText, amtText];
   }
-  return [t.date || '-', accText, catText, subcatText, t.note || '-', amtText];
+  return [t.date || '-', accText, catText, subcatText, noteText, amtText];
 }
 
 function sortTxsDescByDate(txList) {
@@ -1175,7 +1207,9 @@ function renderExportPreviewModal() {
       badgeEl.textContent = 'Daftar Kategori';
       badgeEl.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200';
     } else if (state.isAnalysisExport) {
-      badgeEl.textContent = state.scopeType === 'year' ? 'Analisa Tahunan' : 'Analisa Bulanan';
+      badgeEl.textContent = state.scopeType === 'year_12_months'
+        ? 'Tahunan Lengkap (12 Bln)'
+        : (state.scopeType === 'year' ? 'Analisa Tahunan' : 'Analisa Bulanan');
       badgeEl.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full border bg-indigo-50 text-indigo-700 border-indigo-200';
     } else {
       badgeEl.textContent = isPerAccount ? 'Format Rekening (+/-)' : 'Format Standar';
@@ -1799,7 +1833,7 @@ function onAnalysisExportScopeChange() {
   const monthWrap = document.getElementById('ana-export-month-wrap');
   const yearWrap = document.getElementById('ana-export-year-wrap');
 
-  if (scope === 'year') {
+  if (scope === 'year' || scope === 'year_12_months') {
     if (yearWrap) yearWrap.classList.remove('hidden');
     if (monthWrap) monthWrap.classList.add('hidden');
   } else {
@@ -1811,7 +1845,8 @@ function onAnalysisExportScopeChange() {
 function previewAnalysisDocumentExport() {
   const format = document.getElementById('ana-export-target-format')?.value || 'excel';
   const scope = document.querySelector('input[name="ana-export-scope"]:checked')?.value || 'month';
-  const filterPrefix = scope === 'year'
+  const isYearLike = (scope === 'year' || scope === 'year_12_months');
+  const filterPrefix = isYearLike
     ? (document.getElementById('ana-export-year-input')?.value || String(curYear)).trim()
     : (document.getElementById('ana-export-month-input')?.value || dashboardSelectedMonth).trim();
 
@@ -1833,8 +1868,60 @@ function previewAnalysisDocumentExport() {
   lucide.createIcons();
 }
 
+function appendGroupedCategoriesToAnalysisAoa(aoa, merges, bannerRows, headerRows, summaryRows, rowBannerFills, rowHeaderFills, mData) {
+  const appendSection = (sectionTitle, sectionBannerRgb, catHeaderRgb, catList, jenisLabel) => {
+    if (!catList || catList.length === 0) return;
+    aoa.push([]);
+    const secIdx = aoa.length;
+    aoa.push([sectionTitle, '', '', '', '']);
+    merges.push({ s: { r: secIdx, c: 0 }, e: { r: secIdx, c: 4 } });
+    bannerRows.add(secIdx);
+    rowBannerFills[secIdx] = sectionBannerRgb;
+
+    catList.forEach(cat => {
+      aoa.push([]);
+      const hdrIdx = aoa.length;
+      aoa.push([jenisLabel, `Kategori: ${cat.name}`, 'Subkategori', 'Frekuensi', 'Nominal (IDR)']);
+      headerRows.add(hdrIdx);
+      rowHeaderFills[hdrIdx] = catHeaderRgb;
+
+      if (cat.subcategories && cat.subcategories.length > 0) {
+        cat.subcategories.forEach(sub => {
+          aoa.push([jenisLabel, cat.name, sub.name, `${sub.count}x`, sub.total]);
+        });
+      } else {
+        aoa.push([jenisLabel, cat.name, 'Tanpa Subkategori', `${cat.count}x`, cat.total]);
+      }
+
+      const totalIdx = aoa.length;
+      aoa.push([`TOTAL KATEGORI: ${cat.name.toUpperCase()}`, '', '', `${cat.count}x (${cat.pct.toFixed(1)}%)`, cat.total]);
+      merges.push({ s: { r: totalIdx, c: 0 }, e: { r: totalIdx, c: 2 } });
+      summaryRows.add(totalIdx);
+    });
+  };
+
+  appendSection('A. KELOMPOK KATEGORI PENGELUARAN', '9F1239', 'E11D48', mData.expenseCategories, 'Pengeluaran');
+
+  if (mData.totalTransferAdminFee > 0) {
+    aoa.push([]);
+    const admHdrIdx = aoa.length;
+    aoa.push(['Pengeluaran', 'Kategori: Biaya Admin Transfer', 'Rincian', 'Frekuensi', 'Nominal (IDR)']);
+    headerRows.add(admHdrIdx);
+    rowHeaderFills[admHdrIdx] = 'D97706';
+    aoa.push(['Pengeluaran', 'Biaya Admin Transfer', 'Biaya Admin Pindah Dana', '-', mData.totalTransferAdminFee]);
+    const admTotIdx = aoa.length;
+    aoa.push(['TOTAL KATEGORI: BIAYA ADMIN TRANSFER', '', '', '-', mData.totalTransferAdminFee]);
+    merges.push({ s: { r: admTotIdx, c: 0 }, e: { r: admTotIdx, c: 2 } });
+    summaryRows.add(admTotIdx);
+  }
+
+  appendSection('B. KELOMPOK KATEGORI PEMASUKAN', '065F46', '059669', mData.incomeCategories, 'Pemasukan');
+}
+
 function buildAnalysisExcelPackage(scope, filterPrefix) {
-  const data = computeAnalysisReportData(scope, filterPrefix);
+  const isFull12Months = (scope === 'year_12_months');
+  const baseScope = isFull12Months ? 'year' : scope;
+  const data = computeAnalysisReportData(baseScope, filterPrefix);
   const workbook = XLSX.utils.book_new();
   const sheets = [];
 
@@ -1855,61 +1942,101 @@ function buildAnalysisExcelPackage(scope, filterPrefix) {
     });
   };
 
-  // Sheet 1: Ringkasan Analisa, Struktur Pengeluaran, Evaluasi Belanja & Cashflow, Dana Darurat (4 kolom seragam)
-  const s1Aoa = [
-    [`LAPORAN ANALISA KEUANGAN (${data.periodLabel})`, '', `${data.isYear ? 'Mode Tahunan' : 'Mode Bulanan'} • Dicetak: ${new Date().toLocaleDateString('id-ID')}`, ''],
-    [],
-    ['1. KESEHATAN FINANSIAL & ARUS KAS', 'Nilai', 'Keterangan', ''],
-    ['Total Transaksi Periode', data.txCount, `${data.txCount} transaksi tercatat`, ''],
-    ['Total Pemasukan', data.totalInflow, `Tetap: ${formatCurrency(data.fixedIncome)} | Dinamis: ${formatCurrency(data.dynamicIncome)}`, ''],
-    ['Total Pengeluaran (inc. Admin)', data.totalOutflow, `Biaya Admin Transfer: ${formatCurrency(data.totalTransferAdminFee)}`, ''],
-    ['Arus Kas Bersih (Net)', data.netCashFlow, data.netCashFlow >= 0 ? 'Surplus (Pemasukan melebihi pengeluaran)' : 'Defisit (Pengeluaran melebihi pemasukan)', ''],
-    ['Rasio Tabungan (%)', Number(data.savingRatio.toFixed(1)), data.savingStatus, ''],
-    [],
-    ['2. STRUKTUR PENGELUARAN', 'Nominal (IDR)', 'Persentase (%)', 'Keterangan'],
-    ['Pengeluaran Tetap (Fixed)', data.fixedExpense, Number(data.fixedPct.toFixed(1)), 'Sewa, listrik, internet, air, cicilan wajib'],
-    ['Pengeluaran Berkala (Periodic)', data.periodicExpense, Number(data.periodicPct.toFixed(1)), 'Langganan, asuransi, servis berkala'],
-    ['Pengeluaran Dinamis (Dynamic)', data.dynamicExpense, Number(data.dynamicPct.toFixed(1)), 'Makan, belanja, hiburan, biaya admin'],
-    [],
-    [data.isYear ? '3. EVALUASI BELANJA TAHUNAN' : '3. EVALUASI BELANJA HARIAN', 'Hasil', 'Keterangan', ''],
-    [data.isYear ? `Hari Bebas Belanja (${data.filterPrefix})` : 'Hari Bebas Belanja', data.evalStats.noSpendLabel, 'Hari tanpa transaksi pengeluaran', ''],
-    [data.isYear ? 'Bulan Terboros' : 'Hari Terboros', data.evalStats.peakLabel, `Puncak pengeluaran: ${formatCurrency(data.evalStats.peakAmount)}`, ''],
-    [data.isYear ? 'Rata-Rata / Bulan Aktif' : 'Rata-Rata / Hari Aktif', data.evalStats.avgActiveLabel, 'Rata-rata pengeluaran pada periode aktif', ''],
-    [],
-    [data.isYear ? '4. LAJU PENGELUARAN KUARTALAN' : '4. LAJU PENGELUARAN MINGGUAN', 'Pengeluaran (IDR)', 'Porsi (%)', ''],
-    ...data.cashflowBlocks.map(b => [b.label, b.total, Number(b.pct.toFixed(1)), '']),
-    [],
-    ['5. KETAHANAN DANA DARURAT', 'Nilai', 'Status', ''],
-    ['Total Saldo Likuid', data.totalLiquidAssets, 'Akumulasi saldo Bank, E-Wallet & Kas Tunai', ''],
-    ['Biaya Hidup Wajib / Bulan', Math.round(data.mandatoryMonthlyCost), data.isYear ? 'Rata-rata bulanan pengeluaran tetap + berkala' : 'Total pengeluaran tetap + berkala bulan ini', ''],
-    ['Ketahanan Dana Darurat (Bulan)', Number(data.survivalMonths.toFixed(1)), data.emergencyStatus, '']
-  ];
+  // Sheet 1: Ringkasan Analisa
+  const cmp = data.comparison || {};
+  const cmpRows = [];
+  if (!data.isYear) {
+    const m = cmp.mom;
+    cmpRows.push(['Perbandingan Bulan Sebelumnya (MoM)', cmp.momLabel || '-', m ? `Inflow: ${m.inflowPct >= 0 ? '+' : ''}${m.inflowPct.toFixed(1)}% | Outflow: ${m.outflowPct >= 0 ? '+' : ''}${m.outflowPct.toFixed(1)}%` : 'Belum ada data pembanding', m ? `Net: ${formatSignedCurrency(m.netDiff)} | Tabungan: ${m.savingDiffPts >= 0 ? '+' : ''}${m.savingDiffPts.toFixed(1)}% pts` : '']);
+  } else {
+    cmpRows.push(['Perbandingan Bulan Sebelumnya (MoM)', 'N/A (Tahunan)', isFull12Months ? 'Detail bulanan & MoM tersedia di sheet 01–12' : 'Tidak berlaku untuk laporan tahunan penuh', '']);
+  }
+  const y = cmp.yoy;
+  cmpRows.push(['Perbandingan Tahun Sebelumnya (YoY)', cmp.yoyLabel || '-', y ? `Inflow: ${y.inflowPct >= 0 ? '+' : ''}${y.inflowPct.toFixed(1)}% | Outflow: ${y.outflowPct >= 0 ? '+' : ''}${y.outflowPct.toFixed(1)}%` : 'Belum ada data pembanding', y ? `Net: ${formatSignedCurrency(y.netDiff)} | Tabungan: ${y.savingDiffPts >= 0 ? '+' : ''}${y.savingDiffPts.toFixed(1)}% pts` : '']);
 
-  // Merge kolom C & D pada setiap baris Seksi 1, 3, 4, 5 serta judul banner atas
+  const goalsSum = data.savingsGoalsSummary || { count: 0, totalTarget: 0, totalSaved: 0, overallPct: 0 };
+  const invSum = data.investmentSummary || { count: 0, totalCost: 0, totalCurrent: 0, gain: 0, gainPct: 0 };
+
+  const s1Aoa = [
+    [`LAPORAN ANALISA KEUANGAN (${data.periodLabel})`, '', `${isFull12Months ? 'Mode Tahunan Lengkap (12 Bulan)' : (data.isYear ? 'Mode Tahunan' : 'Mode Bulanan')} • Dicetak: ${new Date().toLocaleDateString('id-ID')}`, '']
+  ];
+  const s1HeaderRows = new Set();
   const s1Merges = [
     { s: { r: 0, c: 0 }, e: { r: 0, c: 1 } },
     { s: { r: 0, c: 2 }, e: { r: 0, c: 3 } }
   ];
-  const s1HeaderRows = new Set([2, 9, 14, 19, 21 + data.cashflowBlocks.length]);
-  for (let r = 2; r < s1Aoa.length; r++) {
-    if (s1Aoa[r].length === 0) continue;
-    // Seksi 2 (baris 9..12) memakai 4 kolom terpisah; seksi lainnya merge col 2..3
-    if (r < 9 || r > 12) {
-      s1Merges.push({ s: { r, c: 2 }, e: { r, c: 3 } });
-    }
-  }
+  const mergeC2D2Rows = [];
+
+  const pushMergedC2D2 = (row) => {
+    const rIdx = s1Aoa.length;
+    s1Aoa.push(row);
+    mergeC2D2Rows.push(rIdx);
+    return rIdx;
+  };
+
+  s1Aoa.push([]);
+  const sec1Hdr = pushMergedC2D2(['1. KESEHATAN FINANSIAL & ARUS KAS', 'Nilai', 'Keterangan', '']);
+  s1HeaderRows.add(sec1Hdr);
+  pushMergedC2D2(['Total Transaksi Periode', data.txCount, `${data.txCount} transaksi tercatat`, '']);
+  pushMergedC2D2(['Total Pemasukan', data.totalInflow, `Tetap: ${formatCurrency(data.fixedIncome)} | Dinamis: ${formatCurrency(data.dynamicIncome)}`, '']);
+  pushMergedC2D2(['Total Pengeluaran (inc. Admin)', data.totalOutflow, `Biaya Admin Transfer: ${formatCurrency(data.totalTransferAdminFee)}`, '']);
+  pushMergedC2D2(['Arus Kas Bersih (Net)', data.netCashFlow, data.netCashFlow >= 0 ? 'Surplus (Pemasukan melebihi pengeluaran)' : 'Defisit (Pengeluaran melebihi pemasukan)', '']);
+  pushMergedC2D2(['Rasio Tabungan (%)', Number(data.savingRatio.toFixed(1)), data.savingStatus, '']);
+
+  s1Aoa.push([]);
+  const sec2Hdr = s1Aoa.length;
+  s1HeaderRows.add(sec2Hdr);
+  s1Aoa.push(['2. STRUKTUR PENGELUARAN', 'Nominal (IDR)', 'Persentase (%)', 'Keterangan']);
+  s1Aoa.push(['Pengeluaran Tetap (Fixed)', data.fixedExpense, Number(data.fixedPct.toFixed(1)), 'Sewa, listrik, internet, air, cicilan wajib']);
+  s1Aoa.push(['Pengeluaran Berkala (Periodic)', data.periodicExpense, Number(data.periodicPct.toFixed(1)), 'Langganan, asuransi, servis berkala']);
+  const sec2LastRow = s1Aoa.length;
+  s1Aoa.push(['Pengeluaran Dinamis (Dynamic)', data.dynamicExpense, Number(data.dynamicPct.toFixed(1)), 'Makan, belanja, hiburan, biaya admin']);
+
+  s1Aoa.push([]);
+  const sec3Hdr = pushMergedC2D2([data.isYear ? '3. EVALUASI BELANJA TAHUNAN' : '3. EVALUASI BELANJA HARIAN', 'Hasil', 'Keterangan', '']);
+  s1HeaderRows.add(sec3Hdr);
+  pushMergedC2D2([data.isYear ? `Hari Bebas Belanja (${data.filterPrefix})` : 'Hari Bebas Belanja', data.evalStats.noSpendLabel, 'Hari tanpa transaksi pengeluaran', '']);
+  pushMergedC2D2([data.isYear ? 'Bulan Terboros' : 'Hari Terboros', data.evalStats.peakLabel, `Puncak pengeluaran: ${formatCurrency(data.evalStats.peakAmount)}`, '']);
+  pushMergedC2D2([data.isYear ? 'Rata-Rata / Bulan Aktif' : 'Rata-Rata / Hari Aktif', data.evalStats.avgActiveLabel, 'Rata-rata pengeluaran pada periode aktif', '']);
+
+  s1Aoa.push([]);
+  const sec4Hdr = pushMergedC2D2([data.isYear ? '4. LAJU PENGELUARAN KUARTALAN' : '4. LAJU PENGELUARAN MINGGUAN', 'Pengeluaran (IDR)', 'Porsi (%)', '']);
+  s1HeaderRows.add(sec4Hdr);
+  data.cashflowBlocks.forEach(b => pushMergedC2D2([b.label, b.total, Number(b.pct.toFixed(1)), '']));
+
+  s1Aoa.push([]);
+  const sec5Hdr = pushMergedC2D2(['5. KETAHANAN DANA DARURAT (LIKUID)', 'Nilai', 'Status', '']);
+  s1HeaderRows.add(sec5Hdr);
+  pushMergedC2D2(['Total Saldo Likuid', data.totalLiquidAssets, 'Akumulasi saldo Bank, E-Wallet & Kas Tunai', '']);
+  pushMergedC2D2(['Biaya Hidup Wajib / Bulan', Math.round(data.mandatoryMonthlyCost), data.isYear ? 'Rata-rata bulanan pengeluaran tetap + berkala' : 'Total pengeluaran tetap + berkala bulan ini', '']);
+  pushMergedC2D2(['Ketahanan Dana Darurat (Bulan)', Number(data.survivalMonths.toFixed(1)), data.emergencyStatus, '']);
+
+  s1Aoa.push([]);
+  const sec6Hdr = pushMergedC2D2(['6. PERBANDINGAN PERIODE (MoM & YoY)', 'Periode Pembanding', 'Ringkasan Perubahan', '']);
+  s1HeaderRows.add(sec6Hdr);
+  cmpRows.forEach(cr => pushMergedC2D2([cr[0], cr[1], `${cr[2]}${cr[3] ? ` • ${cr[3]}` : ''}`, '']));
+
+  s1Aoa.push([]);
+  const sec7Hdr = pushMergedC2D2(['7. IKHTISAR TARGET TABUNGAN & INVESTASI', 'Nilai / Total', 'Keterangan', '']);
+  s1HeaderRows.add(sec7Hdr);
+  pushMergedC2D2(['Total Terkumpul Target Tabungan', goalsSum.totalSaved, `${goalsSum.count} Target (Target Total: ${formatCurrency(goalsSum.totalTarget)} • ${goalsSum.overallPct.toFixed(1)}%)`, '']);
+  pushMergedC2D2(['Nilai Portofolio Aset Investasi', invSum.totalCurrent, `${invSum.count} Aset (Modal: ${formatCurrency(invSum.totalCost)} • Gain: ${invSum.gain >= 0 ? '+' : ''}${formatCurrency(invSum.gain)})`, '']);
+  pushMergedC2D2(['Total Kekayaan Bersih (Likuid + Investasi)', data.totalLiquidAssets + invSum.totalCurrent, `Likuid: ${formatCurrency(data.totalLiquidAssets)} + Non-Likuid: ${formatCurrency(invSum.totalCurrent)}`, '']);
+
+  mergeC2D2Rows.forEach(r => s1Merges.push({ s: { r, c: 2 }, e: { r, c: 3 } }));
+
   addStyledAnalysisSheet('Ringkasan Analisa', s1Aoa, {
     merges: s1Merges,
     bannerRows: new Set([0]),
     headerRows: s1HeaderRows,
     headerFill: '059669',
     bannerFill: '064E3B',
-    rightCols: (r, c, val) => (c === 1 && typeof val === 'number') || (c === 2 && r >= 10 && r <= 12 && typeof val === 'number'),
+    rightCols: (r, c, val) => (c === 1 && typeof val === 'number') || (c === 2 && r > sec2Hdr && r <= sec2LastRow && typeof val === 'number'),
     colCount: 4,
-    minColWidths: { 0: 32, 1: 22, 2: 24, 3: 28 }
+    minColWidths: { 0: 34, 1: 22, 2: 26, 3: 30 }
   });
 
-  // Sheet 2: Rincian Kategori / Arus Kas 12 Bulan (5 kolom seragam)
+  // Sheet 2: Rincian Kategori / Arus Kas 12 Bulan
   if (data.isYear) {
     const avgStartIdx = 4 + data.monthlyBreakdown12.length;
     const s2Aoa = [
@@ -1924,7 +2051,6 @@ function buildAnalysisExcelPackage(scope, filterPrefix) {
     const s2Merges = [
       { s: { r: 0, c: 0 }, e: { r: 0, c: 4 } }
     ];
-    // Merge col 3..4 pada bagian Rata-Rata Kategori per Bulan agar border tabel penuh 5 kolom
     for (let r = avgStartIdx; r < s2Aoa.length; r++) {
       if (s2Aoa[r].length > 0) {
         s2Merges.push({ s: { r, c: 3 }, e: { r, c: 4 } });
@@ -1945,7 +2071,6 @@ function buildAnalysisExcelPackage(scope, filterPrefix) {
       minColWidths: { 0: 26, 1: 18, 2: 20, 3: 20, 4: 22 }
     });
   } else {
-    // Sheet 2 Bulanan: Dikelompokkan & dipisah jelas per masing-masing kategori beserta Total Kategori
     const s2Aoa = [
       [`RINCIAN KATEGORI & SUBKATEGORI — ${data.periodLabel}`, '', '', '', '']
     ];
@@ -1956,53 +2081,7 @@ function buildAnalysisExcelPackage(scope, filterPrefix) {
     const s2RowBannerFills = {};
     const s2RowHeaderFills = {};
 
-    const appendCategoryGroupsSection = (sectionTitle, sectionBannerRgb, catHeaderRgb, catList, jenisLabel) => {
-      if (!catList || catList.length === 0) return;
-      s2Aoa.push([]);
-      const secIdx = s2Aoa.length;
-      s2Aoa.push([sectionTitle, '', '', '', '']);
-      s2Merges.push({ s: { r: secIdx, c: 0 }, e: { r: secIdx, c: 4 } });
-      s2BannerRows.add(secIdx);
-      s2RowBannerFills[secIdx] = sectionBannerRgb;
-
-      catList.forEach(cat => {
-        s2Aoa.push([]);
-        const hdrIdx = s2Aoa.length;
-        s2Aoa.push([jenisLabel, `Kategori: ${cat.name}`, 'Subkategori', 'Frekuensi', 'Nominal (IDR)']);
-        s2HeaderRows.add(hdrIdx);
-        s2RowHeaderFills[hdrIdx] = catHeaderRgb;
-
-        if (cat.subcategories && cat.subcategories.length > 0) {
-          cat.subcategories.forEach(sub => {
-            s2Aoa.push([jenisLabel, cat.name, sub.name, `${sub.count}x`, sub.total]);
-          });
-        } else {
-          s2Aoa.push([jenisLabel, cat.name, 'Tanpa Subkategori', `${cat.count}x`, cat.total]);
-        }
-
-        const totalIdx = s2Aoa.length;
-        s2Aoa.push([`TOTAL KATEGORI: ${cat.name.toUpperCase()}`, '', '', `${cat.count}x (${cat.pct.toFixed(1)}%)`, cat.total]);
-        s2Merges.push({ s: { r: totalIdx, c: 0 }, e: { r: totalIdx, c: 2 } });
-        s2SummaryRows.add(totalIdx);
-      });
-    };
-
-    appendCategoryGroupsSection('A. KELOMPOK KATEGORI PENGELUARAN', '9F1239', 'E11D48', data.expenseCategories, 'Pengeluaran');
-
-    if (data.totalTransferAdminFee > 0) {
-      s2Aoa.push([]);
-      const admHdrIdx = s2Aoa.length;
-      s2Aoa.push(['Pengeluaran', 'Kategori: Biaya Admin Transfer', 'Rincian', 'Frekuensi', 'Nominal (IDR)']);
-      s2HeaderRows.add(admHdrIdx);
-      s2RowHeaderFills[admHdrIdx] = 'D97706';
-      s2Aoa.push(['Pengeluaran', 'Biaya Admin Transfer', 'Biaya Admin Pindah Dana', '-', data.totalTransferAdminFee]);
-      const admTotIdx = s2Aoa.length;
-      s2Aoa.push(['TOTAL KATEGORI: BIAYA ADMIN TRANSFER', '', '', '-', data.totalTransferAdminFee]);
-      s2Merges.push({ s: { r: admTotIdx, c: 0 }, e: { r: admTotIdx, c: 2 } });
-      s2SummaryRows.add(admTotIdx);
-    }
-
-    appendCategoryGroupsSection('B. KELOMPOK KATEGORI PEMASUKAN', '065F46', '059669', data.incomeCategories, 'Pemasukan');
+    appendGroupedCategoriesToAnalysisAoa(s2Aoa, s2Merges, s2BannerRows, s2HeaderRows, s2SummaryRows, s2RowBannerFills, s2RowHeaderFills, data);
 
     if (s2Aoa.length === 1) {
       s2Aoa.push([]);
@@ -2027,7 +2106,7 @@ function buildAnalysisExcelPackage(scope, filterPrefix) {
     });
   }
 
-  // Sheet 3: Frekuensi Tertinggi (>1x), Top 5 Pengeluaran, Anomali Lonjakan (5 kolom penuh, header banner ter-merge)
+  // Sheet 3: Frekuensi Tertinggi (>1x), Top 5 Pengeluaran, Anomali Lonjakan
   const freqRows = data.topFrequencies.length > 0
     ? data.topFrequencies.map((f, idx) => [`#${idx + 1}`, f.name, `${f.count}x`, f.total, Math.round(f.avgTicket)])
     : [['-', 'Belum ada pengeluaran berulang (>1x) bersubkategori', '-', 0, 0]];
@@ -2072,8 +2151,167 @@ function buildAnalysisExcelPackage(scope, filterPrefix) {
     minColWidths: { 0: 14, 1: 24, 2: 18, 3: 30, 4: 24 }
   });
 
+  // Sheet 4: Ringkasan Tag Lintas Kategori, Target Tabungan & Portofolio Investasi
+  const tagRows = (data.tagBreakdown && data.tagBreakdown.length > 0)
+    ? data.tagBreakdown.map(t => [`#${t.name}`, `${t.count}x`, t.totalIn, t.totalOut, t.totalIn - t.totalOut])
+    : [['Belum ada #tag tercatat pada periode ini', '-', 0, 0, 0]];
+  const goalRows = (goalsSum.items && goalsSum.items.length > 0)
+    ? goalsSum.items.map(g => [g.name, g.deadlineDate || 'Tanpa Deadline', g.currentAmount, g.targetAmount, Number(g.pct.toFixed(1))])
+    : [['Belum ada target tabungan terdaftar', '-', 0, 0, 0]];
+  const invRows = (invSum.items && invSum.items.length > 0)
+    ? invSum.items.map(a => [a.name, `${a.assetType}${a.units ? ` (${a.units})` : ''}`, a.initialValue, a.currentValue, a.gain])
+    : [['Belum ada aset investasi / non-likuid', '-', 0, 0, 0]];
+
+  const s4Aoa = [
+    [`RINGKASAN TAG, TARGET TABUNGAN & INVESTASI — ${data.periodLabel}`, '', '', '', ''],
+    [],
+    ['A. RINGKASAN TAG / LABEL LINTAS KATEGORI', 'Frekuensi', 'Pemasukan (IDR)', 'Pengeluaran (IDR)', 'Arus Bersih (IDR)'],
+    ...tagRows,
+    [],
+    ['B. TARGET TABUNGAN (SINKING FUNDS)', 'Tenggat Waktu', 'Terkumpul (IDR)', 'Target (IDR)', 'Progres (%)'],
+    ...goalRows,
+    [],
+    ['C. PORTOFOLIO ASET INVESTASI & NON-LIKUID', 'Jenis / Unit', 'Modal Awal (IDR)', 'Nilai Saat Ini (IDR)', 'Gain / Loss (IDR)'],
+    ...invRows
+  ];
+  const s4HdrTags = 2;
+  const s4HdrGoals = 4 + tagRows.length;
+  const s4HdrInv = s4HdrGoals + 2 + goalRows.length;
+
+  addStyledAnalysisSheet('Tag & Kekayaan', s4Aoa, {
+    merges: [{ s: { r: 0, c: 0 }, e: { r: 0, c: 4 } }],
+    bannerRows: new Set([0]),
+    headerRows: new Set([s4HdrTags, s4HdrGoals, s4HdrInv]),
+    rowHeaderFills: {
+      [s4HdrTags]: '4F46E5',
+      [s4HdrGoals]: '059669',
+      [s4HdrInv]: '0F766E'
+    },
+    bannerFill: '3730A3',
+    rightCols: (r, c, val) => typeof val === 'number' && c >= 2,
+    centerCols: (r, c) => c === 1,
+    signedCols: (r, c) => (c === 4 && r > s4HdrTags && r < s4HdrGoals - 1) || (c === 4 && r > s4HdrInv),
+    colCount: 5,
+    minColWidths: { 0: 30, 1: 18, 2: 20, 3: 20, 4: 20 }
+  });
+
+  // Tambahan Sheet 12 Bulan Lengkap ('01 Januari' .. '12 Desember') jika memilih Tahunan Lengkap
+  const yearNum = parseInt(String(filterPrefix || curYear).split('-')[0], 10) || curYear;
+  if (isFull12Months) {
+    const monthlyFullDataList = [];
+    for (let m = 1; m <= 12; m++) {
+      const mKey = `${yearNum}-${String(m).padStart(2, '0')}`;
+      const mData = computeAnalysisReportData('month', mKey);
+      monthlyFullDataList.push(mData);
+
+      const sheetTitle = `${String(m).padStart(2, '0')} ${monthNamesID[m - 1]}`;
+      const mAoa = [
+        [`ANALISA LENGKAP BULAN ${mData.periodLabel.toUpperCase()}`, '', '', `${mData.txCount} Transaksi`, '']
+      ];
+      const mMerges = [
+        { s: { r: 0, c: 0 }, e: { r: 0, c: 2 } },
+        { s: { r: 0, c: 3 }, e: { r: 0, c: 4 } }
+      ];
+      const mBannerRows = new Set([0]);
+      const mHeaderRows = new Set();
+      const mSummaryRows = new Set();
+      const mRowBannerFills = { 0: '064E3B' };
+      const mRowHeaderFills = {};
+
+      const pushRowMerge24 = (row) => {
+        const idx = mAoa.length;
+        mAoa.push(row);
+        mMerges.push({ s: { r: idx, c: 2 }, e: { r: idx, c: 4 } });
+        return idx;
+      };
+
+      mAoa.push([]);
+      const kpiHdr = pushRowMerge24(['1. RINGKASAN ARUS KAS & DANA DARURAT', 'Nilai / Nominal', 'Keterangan', '', '']);
+      mHeaderRows.add(kpiHdr);
+      mRowHeaderFills[kpiHdr] = '059669';
+      pushRowMerge24(['Total Pemasukan', mData.totalInflow, `Tetap: ${formatCurrency(mData.fixedIncome)} | Dinamis: ${formatCurrency(mData.dynamicIncome)}`, '', '']);
+      pushRowMerge24(['Total Pengeluaran (inc. Admin)', mData.totalOutflow, `Biaya Admin Transfer: ${formatCurrency(mData.totalTransferAdminFee)}`, '', '']);
+      pushRowMerge24(['Arus Kas Bersih (Net)', mData.netCashFlow, mData.netCashFlow >= 0 ? 'Surplus' : 'Defisit', '', '']);
+      pushRowMerge24(['Rasio Tabungan (%)', Number(mData.savingRatio.toFixed(1)), mData.savingStatus, '', '']);
+      pushRowMerge24(['Ketahanan Dana Darurat (Bln)', Number(mData.survivalMonths.toFixed(1)), mData.emergencyStatus, '', '']);
+
+      mAoa.push([]);
+      const strHdr = mAoa.length;
+      mAoa.push(['2. STRUKTUR PENGELUARAN & EVALUASI HARIAN', 'Nominal (IDR)', 'Porsi (%)', 'Evaluasi / Periode', 'Keterangan']);
+      mHeaderRows.add(strHdr);
+      mRowHeaderFills[strHdr] = '4F46E5';
+      mAoa.push(['Pengeluaran Tetap (Fixed)', mData.fixedExpense, Number(mData.fixedPct.toFixed(1)), 'Hari Bebas Belanja', mData.evalStats.noSpendLabel]);
+      mAoa.push(['Pengeluaran Berkala (Periodic)', mData.periodicExpense, Number(mData.periodicPct.toFixed(1)), 'Hari Terboros', `${mData.evalStats.peakLabel} (${formatCurrency(mData.evalStats.peakAmount)})`]);
+      mAoa.push(['Pengeluaran Dinamis (Dynamic)', mData.dynamicExpense, Number(mData.dynamicPct.toFixed(1)), 'Rata-Rata Aktif', mData.evalStats.avgActiveLabel]);
+
+      mAoa.push([]);
+      const wkHdr = pushRowMerge24(['LAJU PENGELUARAN MINGGUAN', 'Nominal (IDR)', 'Porsi (%) & Keterangan', '', '']);
+      mHeaderRows.add(wkHdr);
+      mRowHeaderFills[wkHdr] = '334155';
+      mData.cashflowBlocks.forEach(b => {
+        pushRowMerge24([b.label, b.total, `${b.pct.toFixed(1)}% dari total pengeluaran bulan ini`, '', '']);
+      });
+
+      appendGroupedCategoriesToAnalysisAoa(mAoa, mMerges, mBannerRows, mHeaderRows, mSummaryRows, mRowBannerFills, mRowHeaderFills, mData);
+
+      if (mData.expenseCategories.length === 0 && mData.incomeCategories.length === 0 && mData.totalTransferAdminFee === 0) {
+        mAoa.push([]);
+        const emptyHdr = pushRowMerge24(['RINCIAN KATEGORI', 'Nominal', 'Keterangan', '', '']);
+        mHeaderRows.add(emptyHdr);
+        mRowHeaderFills[emptyHdr] = '64748B';
+        pushRowMerge24(['-', 0, 'Belum ada transaksi tercatat pada bulan ini', '', '']);
+      }
+
+      if (mData.topFrequencies.length > 0 || mData.top5Expenses.length > 0) {
+        mAoa.push([]);
+        const topBan = mAoa.length;
+        mAoa.push(['C. TOP 5 PENGELUARAN & KEBIASAAN BERULANG (>1x)', '', '', '', '']);
+        mMerges.push({ s: { r: topBan, c: 0 }, e: { r: topBan, c: 4 } });
+        mBannerRows.add(topBan);
+        mRowBannerFills[topBan] = '92400E';
+
+        if (mData.top5Expenses.length > 0) {
+          const t5Hdr = mAoa.length;
+          mAoa.push(['Peringkat', 'Tanggal', 'Kategori', 'Catatan', 'Nominal (IDR)']);
+          mHeaderRows.add(t5Hdr);
+          mRowHeaderFills[t5Hdr] = 'D97706';
+          mData.top5Expenses.forEach((e, i) => {
+            mAoa.push([`#${i + 1}`, e.date, e.category, e.note, e.amount]);
+          });
+        }
+        if (mData.topFrequencies.length > 0) {
+          mAoa.push([]);
+          const fHdr = mAoa.length;
+          mAoa.push(['Frekuensi', 'Subkategori', 'Jumlah Transaksi', 'Rata-Rata / Trx (IDR)', 'Total Nominal (IDR)']);
+          mHeaderRows.add(fHdr);
+          mRowHeaderFills[fHdr] = 'B45309';
+          mData.topFrequencies.forEach((f, i) => {
+            mAoa.push([`#${i + 1}`, f.name, `${f.count}x`, Math.round(f.avgTicket), f.total]);
+          });
+        }
+      }
+
+      addStyledAnalysisSheet(sheetTitle, mAoa, {
+        merges: mMerges,
+        bannerRows: mBannerRows,
+        headerRows: mHeaderRows,
+        summaryRows: mSummaryRows,
+        rowBannerFills: mRowBannerFills,
+        rowHeaderFills: mRowHeaderFills,
+        headerFill: '2563EB',
+        bannerFill: '1E3A8A',
+        rightCols: (r, c, val) => typeof val === 'number' && (c === 1 || c === 2 || c === 3 || c === 4),
+        centerCols: (r, c) => (c === 3 && mSummaryRows.has(r)),
+        colCount: 5,
+        minColWidths: { 0: 26, 1: 22, 2: 24, 3: 24, 4: 22 }
+      });
+    }
+    data.monthlyFullDataList = monthlyFullDataList;
+  }
+
   const safePeriodSlug = data.filterPrefix.replace(/[^a-zA-Z0-9_-]/g, '');
-  const filename = `FinTrack_Laporan_Analisa_${data.isYear ? 'Tahunan' : 'Bulanan'}_${safePeriodSlug}.xlsx`;
+  const scopeLabel = isFull12Months ? 'Tahunan_Lengkap' : (data.isYear ? 'Tahunan' : 'Bulanan');
+  const filename = `FinTrack_Laporan_Analisa_${scopeLabel}_${safePeriodSlug}.xlsx`;
 
   return {
     format: 'excel',
@@ -2090,11 +2328,13 @@ function buildAnalysisExcelPackage(scope, filterPrefix) {
 
 function buildAnalysisPdfPackage(scope, filterPrefix) {
   const { jsPDF } = window.jspdf;
-  const data = computeAnalysisReportData(scope, filterPrefix);
+  const isFull12Months = (scope === 'year_12_months');
+  const baseScope = isFull12Months ? 'year' : scope;
+  const data = computeAnalysisReportData(baseScope, filterPrefix);
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const accentRgb = [5, 150, 105];
 
-  const title = `Laporan Analisa Keuangan (${data.isYear ? 'Tahunan' : 'Bulanan'})`;
+  const title = `Laporan Analisa Keuangan (${isFull12Months ? 'Tahunan Lengkap 12 Bulan' : (data.isYear ? 'Tahunan' : 'Bulanan')})`;
   const subtitle = `Periode: ${data.periodLabel}  •  Dicetak: ${new Date().toLocaleDateString('id-ID', { dateStyle: 'full' })}`;
 
   let curY = drawPdfHeroHeader(doc, title, data.periodLabel, subtitle, accentRgb);
@@ -2129,11 +2369,53 @@ function buildAnalysisPdfPackage(scope, filterPrefix) {
   });
   curY = doc.lastAutoTable.finalY + 6;
 
-  // 2. Struktur Pengeluaran
+  // 1B. Perbandingan Periode (MoM & YoY)
+  const cmp = data.comparison || {};
+  const cmpBody = [];
+  if (!data.isYear) {
+    const m = cmp.mom;
+    cmpBody.push([
+      `MoM (${cmp.momLabel || '-'})`,
+      m ? `${m.inflowPct >= 0 ? '+' : ''}${m.inflowPct.toFixed(1)}%` : 'Belum ada data',
+      m ? `${m.outflowPct >= 0 ? '+' : ''}${m.outflowPct.toFixed(1)}%` : '-',
+      m ? `${m.savingDiffPts >= 0 ? '+' : ''}${m.savingDiffPts.toFixed(1)}% pts` : '-'
+    ]);
+  }
+  const yCmp = cmp.yoy;
+  cmpBody.push([
+    `YoY (${cmp.yoyLabel || '-'})`,
+    yCmp ? `${yCmp.inflowPct >= 0 ? '+' : ''}${yCmp.inflowPct.toFixed(1)}%` : 'Belum ada data',
+    yCmp ? `${yCmp.outflowPct >= 0 ? '+' : ''}${yCmp.outflowPct.toFixed(1)}%` : '-',
+    yCmp ? `${yCmp.savingDiffPts >= 0 ? '+' : ''}${yCmp.savingDiffPts.toFixed(1)}% pts` : '-'
+  ]);
+
   curY = drawPdfSectionIntro(
     doc,
     curY,
-    '2. Struktur Klasifikasi Pengeluaran',
+    '2. Perbandingan Kinerja Periode (MoM & YoY)',
+    'Membandingkan pergerakan pemasukan, pengeluaran, dan rasio tabungan terhadap bulan lalu (MoM) serta periode sama tahun lalu (YoY).',
+    [13, 148, 136],
+    30
+  );
+  doc.autoTable({
+    startY: curY,
+    margin: PDF_PAGE_MARGINS,
+    head: [['Pembanding', 'Pemasukan', 'Pengeluaran', 'Rasio Tabungan']],
+    body: cmpBody,
+    theme: 'grid',
+    rowPageBreak: 'avoid',
+    showHead: 'everyPage',
+    styles: { fontSize: 8, cellPadding: 2.2, lineColor: [226, 232, 240], lineWidth: 0.2 },
+    headStyles: { fillColor: [13, 148, 136], textColor: [255, 255, 255], fontStyle: 'bold' },
+    columnStyles: { 1: { halign: 'right', fontStyle: 'bold' }, 2: { halign: 'right', fontStyle: 'bold' }, 3: { halign: 'right', fontStyle: 'bold' } }
+  });
+  curY = doc.lastAutoTable.finalY + 6;
+
+  // 3. Struktur Pengeluaran
+  curY = drawPdfSectionIntro(
+    doc,
+    curY,
+    '3. Struktur Klasifikasi Pengeluaran',
     'Memetakan porsi pengeluaran antara kewajiban rutin (Tetap), pengeluaran terjadwal (Berkala), dan belanja konsumsi/gaya hidup (Dinamis).',
     [79, 70, 229],
     34
@@ -2157,7 +2439,7 @@ function buildAnalysisPdfPackage(scope, filterPrefix) {
   });
   curY = doc.lastAutoTable.finalY + 6;
 
-  // 3. Evaluasi Belanja & Cashflow Blocks
+  // 4. Evaluasi Belanja & Cashflow Blocks
   const evalRows = [
     [data.isYear ? 'Hari Bebas Belanja Setahun' : 'Hari Bebas Belanja', data.evalStats.noSpendLabel, 'Jumlah hari tanpa transaksi pengeluaran'],
     [data.isYear ? 'Bulan Terboros' : 'Hari Terboros', data.evalStats.peakLabel, `Puncak belanja tertinggi: ${formatCurrency(data.evalStats.peakAmount)}`],
@@ -2167,7 +2449,7 @@ function buildAnalysisPdfPackage(scope, filterPrefix) {
   curY = drawPdfSectionIntro(
     doc,
     curY,
-    data.isYear ? '3. Evaluasi Belanja Tahunan & Laju Kuartalan' : '3. Evaluasi Belanja Harian & Laju Mingguan',
+    data.isYear ? '4. Evaluasi Belanja Tahunan & Laju Kuartalan' : '4. Evaluasi Belanja Harian & Laju Mingguan',
     data.isYear
       ? 'Menunjukkan konsistensi hari tanpa belanja, bulan dengan pengeluaran puncak, serta distribusi arus keluar per kuartal (Q1–Q4).'
       : 'Menunjukkan hari bebas belanja, hari terboros, rata-rata pengeluaran per hari aktif, dan distribusi belanja per minggu.',
@@ -2189,12 +2471,12 @@ function buildAnalysisPdfPackage(scope, filterPrefix) {
   });
   curY = doc.lastAutoTable.finalY + 6;
 
-  // 4. Rincian Arus 12 Bulan (Tahunan) atau Kategori (Bulanan)
+  // 5. Rincian Arus 12 Bulan (Tahunan) atau Kategori (Bulanan)
   if (data.isYear) {
     curY = drawPdfSectionIntro(
       doc,
       curY,
-      '4. Rekapitulasi Arus Kas 12 Bulan',
+      '5. Rekapitulasi Arus Kas 12 Bulan',
       'Rincian performa pemasukan, pengeluaran, jumlah transaksi, serta surplus/defisit setiap bulan sepanjang tahun.',
       [37, 99, 235],
       94
@@ -2234,7 +2516,7 @@ function buildAnalysisPdfPackage(scope, filterPrefix) {
     curY = drawPdfSectionIntro(
       doc,
       curY,
-      '4. Rincian Arus Kas per Kategori',
+      '5. Rincian Arus Kas per Kategori',
       'Kontribusi setiap kategori pengeluaran dan pemasukan beserta frekuensi transaksi dan porsi persentasenya.',
       [37, 99, 235],
       Math.min(85, 14 + (catBody.length * 6.5))
@@ -2255,14 +2537,14 @@ function buildAnalysisPdfPackage(scope, filterPrefix) {
     curY = doc.lastAutoTable.finalY + 6;
   }
 
-  // 5. Frekuensi Tertinggi (>1x)
+  // 6. Frekuensi Tertinggi (>1x)
   const freqBody = data.topFrequencies.length > 0
     ? data.topFrequencies.map((f, i) => [`#${i + 1} ${f.name}`, `${f.count}x`, formatCurrency(f.total), formatCurrency(Math.round(f.avgTicket))])
     : [['Belum ada pengeluaran berulang (>1x) bersubkategori', '-', '-', '-']];
   curY = drawPdfSectionIntro(
     doc,
     curY,
-    data.isYear ? '5. Kebiasaan & Frekuensi Pengeluaran Tertinggi (>1x, Maks. 20)' : '5. Kebiasaan & Frekuensi Pengeluaran Tertinggi (>1x)',
+    data.isYear ? '6. Kebiasaan & Frekuensi Pengeluaran Tertinggi (>1x, Maks. 20)' : '6. Kebiasaan & Frekuensi Pengeluaran Tertinggi (>1x)',
     'Daftar subkategori pengeluaran yang paling sering berulang beserta total nominal dan rata-rata per transaksi.',
     [217, 119, 6],
     Math.min(90, 14 + (freqBody.length * 6.5))
@@ -2282,14 +2564,14 @@ function buildAnalysisPdfPackage(scope, filterPrefix) {
   });
   curY = doc.lastAutoTable.finalY + 6;
 
-  // 6. Top 5 Pengeluaran Terbesar
+  // 7. Top 5 Pengeluaran Terbesar
   const top5Body = data.top5Expenses.length > 0
     ? data.top5Expenses.map((e, i) => [`#${i + 1} ${e.note}`, e.date, e.category, formatCurrency(e.amount)])
     : [['Belum ada pengeluaran pada periode ini', '-', '-', '-']];
   curY = drawPdfSectionIntro(
     doc,
     curY,
-    '6. Peringkat Top 5 Pengeluaran Terbesar',
+    '7. Peringkat Top 5 Pengeluaran Terbesar',
     'Lima transaksi pengeluaran tunggal bernilai paling besar selama periode laporan untuk evaluasi prioritas belanja.',
     [225, 29, 72],
     14 + (top5Body.length * 6.5)
@@ -2309,14 +2591,14 @@ function buildAnalysisPdfPackage(scope, filterPrefix) {
   });
   curY = doc.lastAutoTable.finalY + 6;
 
-  // 7. Deteksi Lonjakan / Transaksi Abnormal
+  // 8. Deteksi Lonjakan / Transaksi Abnormal
   const abnBody = data.abnormalExpenses.length > 0
     ? data.abnormalExpenses.map(ab => [ab.date, ab.category, ab.note, `${ab.ratio.toFixed(1)}x (Rata2: ${formatCurrency(ab.avgCategory)})`, formatCurrency(ab.amount)])
     : [['-', '-', 'Tidak ditemukan lonjakan pengeluaran di atas 2.5x rata-rata kategori.', '-', '-']];
   curY = drawPdfSectionIntro(
     doc,
     curY,
-    '7. Deteksi Transaksi Lonjakan / Abnormal (>2.5x Rata-Rata)',
+    '8. Deteksi Transaksi Lonjakan / Abnormal (>2.5x Rata-Rata)',
     'Transaksi yang nilainya melonjak signifikan melampaui 2.5x rata-rata historis pada kategori terkait.',
     [124, 58, 237],
     Math.min(60, 14 + (abnBody.length * 6.5))
@@ -2334,6 +2616,173 @@ function buildAnalysisPdfPackage(scope, filterPrefix) {
     headStyles: { fillColor: [124, 58, 237], textColor: [255, 255, 255], fontStyle: 'bold' },
     columnStyles: { 4: { halign: 'right', fontStyle: 'bold' } }
   });
+  curY = doc.lastAutoTable.finalY + 6;
+
+  // 9. Ringkasan Tag Lintas Kategori (jika ada)
+  if (data.tagBreakdown && data.tagBreakdown.length > 0) {
+    const tagBody = data.tagBreakdown.map(t => [`#${t.name}`, `${t.count}x`, `+${formatCurrency(t.totalIn)}`, `-${formatCurrency(t.totalOut)}`]);
+    curY = drawPdfSectionIntro(
+      doc,
+      curY,
+      '9. Ringkasan Tag / Label Lintas Kategori',
+      'Akumulasi pemasukan dan pengeluaran berdasarkan label hashtag untuk memantau proyek atau acara khusus.',
+      [79, 70, 229],
+      Math.min(70, 14 + (tagBody.length * 6.5))
+    );
+    doc.autoTable({
+      startY: curY,
+      margin: PDF_PAGE_MARGINS,
+      head: [['Tag', 'Frek.', 'Pemasukan', 'Pengeluaran']],
+      body: tagBody,
+      theme: 'grid',
+      rowPageBreak: 'avoid',
+      showHead: 'everyPage',
+      styles: { fontSize: 7.5, cellPadding: 2, lineColor: [226, 232, 240], lineWidth: 0.2 },
+      headStyles: { fillColor: [79, 70, 229], textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: { 1: { halign: 'center' }, 2: { halign: 'right', textColor: [5, 150, 105] }, 3: { halign: 'right', textColor: [225, 29, 72] } }
+    });
+    curY = doc.lastAutoTable.finalY + 6;
+  }
+
+  // 10. Ikhtisar Target Tabungan & Portofolio Investasi
+  const goalsSum = data.savingsGoalsSummary || { count: 0, totalTarget: 0, totalSaved: 0, overallPct: 0, items: [] };
+  const invSum = data.investmentSummary || { count: 0, totalCost: 0, totalCurrent: 0, gain: 0, items: [] };
+  if (goalsSum.count > 0 || invSum.count > 0) {
+    const wealthRows = [
+      ['Target Tabungan', `${goalsSum.count} Target (${goalsSum.overallPct.toFixed(1)}%)`, formatCurrency(goalsSum.totalSaved), `Target: ${formatCurrency(goalsSum.totalTarget)}`],
+      ['Aset Investasi / Non-Likuid', `${invSum.count} Aset`, formatCurrency(invSum.totalCurrent), `Gain: ${invSum.gain >= 0 ? '+' : ''}${formatCurrency(invSum.gain)}`],
+      ['Total Kekayaan Bersih', 'Likuid + Investasi', formatCurrency(data.totalLiquidAssets + invSum.totalCurrent), `Likuid: ${formatCurrency(data.totalLiquidAssets)}`]
+    ];
+    curY = drawPdfSectionIntro(
+      doc,
+      curY,
+      data.tagBreakdown && data.tagBreakdown.length > 0 ? '10. Ikhtisar Target Tabungan & Portofolio Investasi' : '9. Ikhtisar Target Tabungan & Portofolio Investasi',
+      'Posisi akumulasi target tabungan, nilai aset non-likuid saat ini, serta total kekayaan bersih keseluruhan.',
+      [15, 118, 110],
+      36
+    );
+    doc.autoTable({
+      startY: curY,
+      margin: PDF_PAGE_MARGINS,
+      head: [['Komponen Kekayaan', 'Jumlah / Status', 'Nilai Terkini', 'Keterangan']],
+      body: wealthRows,
+      theme: 'grid',
+      rowPageBreak: 'avoid',
+      showHead: 'everyPage',
+      styles: { fontSize: 7.5, cellPadding: 2, lineColor: [226, 232, 240], lineWidth: 0.2 },
+      headStyles: { fillColor: [15, 118, 110], textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: { 2: { halign: 'right', fontStyle: 'bold' } }
+    });
+    curY = doc.lastAutoTable.finalY + 6;
+  }
+
+  // Lampiran Detail Analisa 12 Bulan (Januari – Desember) jika memilih Tahunan Lengkap
+  const yearNum = parseInt(String(filterPrefix || curYear).split('-')[0], 10) || curYear;
+  if (isFull12Months) {
+    const monthlyFullDataList = [];
+    for (let m = 1; m <= 12; m++) {
+      const mKey = `${yearNum}-${String(m).padStart(2, '0')}`;
+      const mData = computeAnalysisReportData('month', mKey);
+      monthlyFullDataList.push(mData);
+
+      doc.addPage();
+      const mSubtitle = `Bulan ${m} dari 12  •  ${mData.txCount} Transaksi  •  Arus Kas Bersih: ${formatSignedCurrency(mData.netCashFlow)}`;
+      let mY = drawPdfHeroHeader(doc, `Analisa Bulanan: ${mData.periodLabel}`, `Bulan ${String(m).padStart(2, '0')}/12`, mSubtitle, [37, 99, 235]);
+
+      doc.autoTable({
+        startY: mY,
+        margin: PDF_PAGE_MARGINS,
+        head: [['Ringkasan Bulan Ini', 'Nilai / Nominal', 'Detail / Struktur']],
+        body: [
+          ['Total Pemasukan', `+${formatCurrency(mData.totalInflow)}`, `Tetap: ${formatCurrency(mData.fixedIncome)} | Dinamis: ${formatCurrency(mData.dynamicIncome)}`],
+          ['Total Pengeluaran (inc. Admin)', `-${formatCurrency(mData.totalOutflow)}`, `Tetap ${mData.fixedPct.toFixed(0)}% • Berkala ${mData.periodicPct.toFixed(0)}% • Dinamis ${mData.dynamicPct.toFixed(0)}%`],
+          ['Arus Kas Bersih & Rasio Tabungan', `${formatSignedCurrency(mData.netCashFlow)} (${mData.savingRatio.toFixed(1)}%)`, `${mData.savingStatus} • Bebas Belanja: ${mData.evalStats.noSpendLabel}`]
+        ],
+        theme: 'grid',
+        rowPageBreak: 'avoid',
+        showHead: 'everyPage',
+        styles: { fontSize: 7.5, cellPadding: 2, lineColor: [226, 232, 240], lineWidth: 0.2 },
+        headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255], fontStyle: 'bold' },
+        columnStyles: { 1: { halign: 'right', fontStyle: 'bold' } }
+      });
+      mY = doc.lastAutoTable.finalY + 5;
+
+      const catRows = [];
+      const appendPdfGrouped = (list, label) => {
+        (list || []).forEach(c => {
+          if (c.subcategories && c.subcategories.length > 0) {
+            c.subcategories.forEach(s => {
+              catRows.push([label, c.name, s.name, `${s.count}x`, formatCurrency(s.total)]);
+            });
+          } else {
+            catRows.push([label, c.name, 'Tanpa Subkategori', `${c.count}x`, formatCurrency(c.total)]);
+          }
+          catRows.push([`TOTAL: ${c.name.toUpperCase()}`, '', '', `${c.count}x (${c.pct.toFixed(1)}%)`, formatCurrency(c.total)]);
+        });
+      };
+      appendPdfGrouped(mData.expenseCategories, 'Pengeluaran');
+      if (mData.totalTransferAdminFee > 0) {
+        catRows.push(['Pengeluaran', 'Biaya Admin Transfer', 'Pindah Dana', '-', formatCurrency(mData.totalTransferAdminFee)]);
+      }
+      appendPdfGrouped(mData.incomeCategories, 'Pemasukan');
+      if (catRows.length === 0) {
+        catRows.push(['-', 'Belum ada transaksi tercatat pada bulan ini.', '-', '-', '-']);
+      }
+
+      mY = drawPdfSectionIntro(
+        doc,
+        mY,
+        `Rincian Kategori & Subkategori (${mData.periodLabel})`,
+        'Rincian per kategori lengkap dengan subkategori serta total agregasi tiap kategori.',
+        [37, 99, 235],
+        Math.min(75, 14 + (catRows.length * 5.8))
+      );
+      doc.autoTable({
+        startY: mY,
+        margin: PDF_PAGE_MARGINS,
+        head: [['Jenis', 'Kategori', 'Subkategori', 'Frek.', 'Nominal']],
+        body: catRows,
+        theme: 'grid',
+        rowPageBreak: 'avoid',
+        showHead: 'everyPage',
+        styles: { fontSize: 7.2, cellPadding: 1.8, lineColor: [226, 232, 240], lineWidth: 0.2 },
+        headStyles: { fillColor: [30, 64, 175], textColor: [255, 255, 255], fontStyle: 'bold' },
+        columnStyles: { 3: { halign: 'center' }, 4: { halign: 'right', fontStyle: 'bold' } },
+        didParseCell: (hookData) => {
+          if (hookData.section === 'body' && String(hookData.row.raw[0] || '').startsWith('TOTAL: ')) {
+            hookData.cell.styles.fillColor = [241, 245, 249];
+            hookData.cell.styles.fontStyle = 'bold';
+            hookData.cell.styles.textColor = [15, 23, 42];
+          }
+        }
+      });
+      mY = doc.lastAutoTable.finalY + 5;
+
+      if (mData.top5Expenses.length > 0) {
+        mY = drawPdfSectionIntro(
+          doc,
+          mY,
+          `Top Pengeluaran (${mData.periodLabel})`,
+          'Pengeluaran terbesar selama bulan ini.',
+          [225, 29, 72],
+          Math.min(50, 12 + (mData.top5Expenses.length * 5.8))
+        );
+        doc.autoTable({
+          startY: mY,
+          margin: PDF_PAGE_MARGINS,
+          head: [['Keterangan', 'Tanggal', 'Kategori', 'Nominal']],
+          body: mData.top5Expenses.map((e, i) => [`#${i + 1} ${e.note}`, e.date, e.category, formatCurrency(e.amount)]),
+          theme: 'grid',
+          rowPageBreak: 'avoid',
+          showHead: 'everyPage',
+          styles: { fontSize: 7.2, cellPadding: 1.8, lineColor: [226, 232, 240], lineWidth: 0.2 },
+          headStyles: { fillColor: [225, 29, 72], textColor: [255, 255, 255], fontStyle: 'bold' },
+          columnStyles: { 3: { halign: 'right', fontStyle: 'bold' } }
+        });
+      }
+    }
+    data.monthlyFullDataList = monthlyFullDataList;
+  }
 
   // Terapkan Header lanjutan & Footer bernomor di setiap halaman A4
   applyPdfRunningHeaderAndFooter(doc, title, data.periodLabel, accentRgb);
@@ -2341,7 +2790,8 @@ function buildAnalysisPdfPackage(scope, filterPrefix) {
   const pdfBlob = doc.output('blob');
   const pdfBlobUrl = URL.createObjectURL(pdfBlob);
   const safePeriodSlug = data.filterPrefix.replace(/[^a-zA-Z0-9_-]/g, '');
-  const filename = `FinTrack_Laporan_Analisa_${data.isYear ? 'Tahunan' : 'Bulanan'}_${safePeriodSlug}.pdf`;
+  const scopeLabel = isFull12Months ? 'Tahunan_Lengkap' : (data.isYear ? 'Tahunan' : 'Bulanan');
+  const filename = `FinTrack_Laporan_Analisa_${scopeLabel}_${safePeriodSlug}.pdf`;
 
   return {
     format: 'pdf',
@@ -2367,6 +2817,9 @@ function getPreviewRowClassFromExcelHex(hex, fallbackCls) {
   if (hex === '92400E') return 'bg-amber-800 text-white font-bold';
   if (hex === '1E3A8A') return 'bg-blue-900 text-white font-bold';
   if (hex === '2563EB') return 'bg-blue-600 text-white font-bold';
+  if (hex === '3730A3') return 'bg-indigo-800 text-white font-bold';
+  if (hex === '4F46E5') return 'bg-indigo-600 text-white font-bold';
+  if (hex === '0F766E') return 'bg-teal-700 text-white font-bold';
   return fallbackCls;
 }
 
@@ -2454,6 +2907,10 @@ function renderAnalysisExportPreviewBody(state, tableWrap) {
   }
 
   // PDF HTML TABLE MIRROR FOR ANALISA
+  const cmp = a.comparison || {};
+  const goalsSum = a.savingsGoalsSummary || { count: 0, totalTarget: 0, totalSaved: 0, overallPct: 0 };
+  const invSum = a.investmentSummary || { count: 0, totalCost: 0, totalCurrent: 0, gain: 0 };
+
   tableWrap.innerHTML = `
     <div class="p-3 sm:p-4 space-y-4 bg-white">
       <div class="border-l-4 border-emerald-600 bg-slate-50 rounded-r-xl p-3">
@@ -2484,6 +2941,23 @@ function renderAnalysisExportPreviewBody(state, tableWrap) {
             <div class="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100">
               ${a.cashflowBlocks.map(b => `<div class="text-[11px] bg-slate-50 px-2 py-1 rounded border border-slate-200 flex justify-between"><span>${escapeHtml(b.label.split(' ')[0])} ${escapeHtml(b.label.split(' ')[1] || '')}</span><strong>${formatCurrency(b.total)}</strong></div>`).join('')}
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div class="border border-slate-200 rounded-xl overflow-hidden">
+          <div class="bg-teal-600 text-white text-[11px] font-bold px-3 py-2">Perbandingan Periode (MoM &amp; YoY)</div>
+          <div class="p-3 space-y-1.5 text-xs">
+            ${!a.isYear ? `<div class="flex justify-between"><span>MoM (${escapeHtml(cmp.momLabel || '-')}):</span><strong>${cmp.mom ? `In ${cmp.mom.inflowPct >= 0 ? '+' : ''}${cmp.mom.inflowPct.toFixed(1)}% • Out ${cmp.mom.outflowPct >= 0 ? '+' : ''}${cmp.mom.outflowPct.toFixed(1)}%` : 'Belum ada data'}</strong></div>` : ''}
+            <div class="flex justify-between"><span>YoY (${escapeHtml(cmp.yoyLabel || '-')}):</span><strong>${cmp.yoy ? `In ${cmp.yoy.inflowPct >= 0 ? '+' : ''}${cmp.yoy.inflowPct.toFixed(1)}% • Out ${cmp.yoy.outflowPct >= 0 ? '+' : ''}${cmp.yoy.outflowPct.toFixed(1)}%` : 'Belum ada data'}</strong></div>
+          </div>
+        </div>
+        <div class="border border-slate-200 rounded-xl overflow-hidden">
+          <div class="bg-emerald-700 text-white text-[11px] font-bold px-3 py-2">Target Tabungan &amp; Aset Investasi</div>
+          <div class="p-3 space-y-1.5 text-xs">
+            <div class="flex justify-between"><span>Target Tabungan (${goalsSum.count}):</span><strong>${formatCurrency(goalsSum.totalSaved)} (${goalsSum.overallPct.toFixed(1)}%)</strong></div>
+            <div class="flex justify-between"><span>Aset Investasi (${invSum.count}):</span><strong>${formatCurrency(invSum.totalCurrent)} (${invSum.gain >= 0 ? '+' : ''}${formatCurrency(invSum.gain)})</strong></div>
           </div>
         </div>
       </div>
@@ -2539,6 +3013,15 @@ function renderAnalysisExportPreviewBody(state, tableWrap) {
         </div>
       `}
 
+      ${a.tagBreakdown && a.tagBreakdown.length > 0 ? `
+        <div class="border border-slate-200 rounded-xl overflow-hidden">
+          <div class="bg-indigo-600 text-white text-[11px] font-bold px-3 py-2">Ringkasan Tag Lintas Kategori (${a.tagBreakdown.length} Tag)</div>
+          <div class="divide-y divide-slate-100 text-[11px]">
+            ${a.tagBreakdown.map(t => `<div class="px-3 py-1.5 flex justify-between"><span><strong>#${escapeHtml(t.name)}</strong> (${t.count}x)</span><span>Masuk: <strong class="text-emerald-700">+${formatCurrency(t.totalIn)}</strong> • Keluar: <strong class="text-rose-600">-${formatCurrency(t.totalOut)}</strong></span></div>`).join('')}
+          </div>
+        </div>
+      ` : ''}
+
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div class="border border-slate-200 rounded-xl overflow-hidden">
           <div class="bg-amber-600 text-white text-[11px] font-bold px-3 py-2">${a.isYear ? 'Frekuensi Tertinggi (&gt;1x, Maks. 20)' : 'Frekuensi Tertinggi (&gt;1x)'}</div>
@@ -2558,190 +3041,705 @@ function renderAnalysisExportPreviewBody(state, tableWrap) {
           </div>
         </div>
       </div>
+
+      ${Array.isArray(a.monthlyFullDataList) && a.monthlyFullDataList.length > 0 ? `
+        <div class="border border-blue-200 rounded-xl overflow-hidden">
+          <div class="bg-blue-800 text-white text-[11px] font-bold px-3 py-2">Lampiran Analisa Lengkap 12 Bulan (${escapeHtml(a.periodLabel)})</div>
+          <div class="p-3 space-y-3 bg-slate-50/50">
+            ${a.monthlyFullDataList.map((mData, mIdx) => `
+              <div class="border border-slate-200 rounded-xl bg-white overflow-hidden">
+                <div class="bg-slate-800 text-white px-3 py-1.5 flex items-center justify-between gap-2 flex-wrap text-[11px]">
+                  <span class="font-bold">${String(mIdx + 1).padStart(2, '0')}. ${escapeHtml(mData.periodLabel)} (${mData.txCount} Trx)</span>
+                  <div class="flex items-center gap-3 text-[10px]">
+                    <span class="text-emerald-300 font-semibold">Masuk: +${formatCurrency(mData.totalInflow)}</span>
+                    <span class="text-rose-300 font-semibold">Keluar: -${formatCurrency(mData.totalOutflow)}</span>
+                    <span class="font-bold text-white">Net: ${formatSignedCurrency(mData.netCashFlow)}</span>
+                  </div>
+                </div>
+                ${mData.txCount === 0
+                  ? `<div class="px-3 py-2 text-[11px] text-slate-400 italic">Tidak ada transaksi tercatat pada bulan ini.</div>`
+                  : `
+                    <div class="overflow-x-auto">
+                      <table class="w-full text-left text-[11px]">
+                        <thead class="bg-slate-50 text-slate-600 border-b">
+                          <tr>
+                            <th class="px-3 py-1">Jenis</th>
+                            <th class="px-3 py-1">Kategori</th>
+                            <th class="px-3 py-1 text-center">Frek.</th>
+                            <th class="px-3 py-1 text-right">Porsi</th>
+                            <th class="px-3 py-1 text-right">Total</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                          ${mData.expenseCategories.map(c => `<tr><td class="px-3 py-1 text-rose-600 font-semibold">Pengeluaran</td><td class="px-3 py-1 font-semibold">${escapeHtml(c.name)}</td><td class="px-3 py-1 text-center">${c.count}x</td><td class="px-3 py-1 text-right">${c.pct.toFixed(1)}%</td><td class="px-3 py-1 text-right font-bold">${formatCurrency(c.total)}</td></tr>`).join('')}
+                          ${mData.totalTransferAdminFee > 0 ? `<tr><td class="px-3 py-1 text-amber-600 font-semibold">Admin Transfer</td><td class="px-3 py-1 font-semibold">Biaya Admin Transfer</td><td class="px-3 py-1 text-center">-</td><td class="px-3 py-1 text-right">-</td><td class="px-3 py-1 text-right font-bold">${formatCurrency(mData.totalTransferAdminFee)}</td></tr>` : ''}
+                          ${mData.incomeCategories.map(c => `<tr><td class="px-3 py-1 text-emerald-700 font-semibold">Pemasukan</td><td class="px-3 py-1 font-semibold">${escapeHtml(c.name)}</td><td class="px-3 py-1 text-center">${c.count}x</td><td class="px-3 py-1 text-right">${c.pct.toFixed(1)}%</td><td class="px-3 py-1 text-right font-bold">${formatCurrency(c.total)}</td></tr>`).join('')}
+                        </tbody>
+                      </table>
+                    </div>
+                  `}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
     </div>
   `;
 }
 
-// ==================== 1. IMPOR TRANSAKSI: ANTI-DUPLIKAT & PRATINJAU ====================
+// ==================== 1. IMPOR TRANSAKSI: ANTI-DUPLIKAT, PEMETAAN EKSTERNAL & PRATINJAU ====================
 let pendingTxImportList = [];
 
-function importFromExcel(e) {
-  const file = e.target.files[0];
-  if (!file) return;
+function prepareTxImportPreview(candidateRows, totalSourceRows = candidateRows.length) {
+  const newRows = [];
+  let duplicateCount = 0;
+  const seenInImport = new Set();
 
-  const reader = new FileReader();
-  reader.onload = function(evt) {
-    try {
-      const data = new Uint8Array(evt.target.result);
-      const workbook = XLSX.read(data, { type: 'array' });
-      let rawRows = [];
+  (candidateRows || []).forEach(r => {
+    const dateStr = String(r.date || '').substring(0, 10);
+    const amount = Math.abs(parseFloat(r.amount)) || 0;
+    const adminFee = Math.abs(parseFloat(r.adminFee)) || 0;
+    const type = r.type || 'expense';
+    const accountId = r.accountId || '';
+    const toAccountId = r.toAccountId || null;
+    const categoryId = r.categoryId || '';
+    const subcategory = String(r.subcategory || '');
+    const note = String(r.note || '');
+    const tags = Array.isArray(r.tags) ? [...r.tags] : [];
 
-      workbook.SheetNames.forEach(sheetName => {
-        const worksheet = workbook.Sheets[sheetName];
-        const rows = XLSX.utils.sheet_to_json(worksheet);
-        rawRows = rawRows.concat(rows);
+    if (!dateStr || amount <= 0 || !accountId) return;
+
+    const isDuplicateLocal = transactions.some(t =>
+      t.date === dateStr &&
+      Math.abs((parseFloat(t.amount) || 0) - amount) < 0.01 &&
+      t.type === type &&
+      t.accountId === accountId &&
+      (t.note || '').trim().toLowerCase() === note.trim().toLowerCase() &&
+      (t.subcategory || '').trim().toLowerCase() === subcategory.trim().toLowerCase()
+    );
+
+    const txFingerprint = `${dateStr}_${amount}_${type}_${accountId}_${note.trim().toLowerCase()}_${subcategory.trim().toLowerCase()}`;
+    const isDuplicateInFile = seenInImport.has(txFingerprint);
+
+    if (isDuplicateLocal || isDuplicateInFile) {
+      duplicateCount++;
+    } else {
+      seenInImport.add(txFingerprint);
+      newRows.push({
+        id: r.id || ('tx-' + Date.now() + Math.random().toString().slice(2, 6)),
+        date: dateStr,
+        type,
+        accountId,
+        toAccountId,
+        categoryId,
+        subcategory,
+        tags,
+        amount,
+        adminFee,
+        note,
+        accName: r.accName || (accounts.find(a => a.id === accountId)?.name || 'Rekening'),
+        catName: r.catName || (type === 'transfer' ? 'Transfer' : (categories.find(c => c.id === categoryId)?.name || 'Kategori'))
       });
+    }
+  });
 
-      if (rawRows.length === 0) {
-        alert('File Excel kosong atau tidak memiliki data.');
-        return;
+  pendingTxImportList = newRows;
+
+  setText('preview-tx-total', totalSourceRows);
+  setText('preview-tx-valid', newRows.length);
+  setText('preview-tx-duplicate', duplicateCount);
+
+  const listEl = document.getElementById('preview-tx-list');
+  const confirmBtn = document.getElementById('btn-confirm-import-tx');
+  if (listEl) {
+    if (newRows.length === 0) {
+      listEl.innerHTML = `<div class="py-8 text-center text-slate-400 italic">Semua transaksi di file ini sudah ada (duplikat) dan akan dilewati.</div>`;
+      if (confirmBtn) confirmBtn.disabled = true;
+    } else {
+      if (confirmBtn) confirmBtn.disabled = false;
+      listEl.innerHTML = newRows.slice(0, 50).map(t => `
+        <div class="pt-2 pb-1 flex items-start justify-between gap-2">
+          <div class="space-y-0.5 truncate">
+            <span class="font-bold text-slate-800 block truncate">${escapeHtml(t.note || t.catName)}</span>
+            <span class="text-[10px] text-slate-400">${escapeHtml(t.date)} • ${escapeHtml(t.accName)} ${t.subcategory ? `• ${escapeHtml(t.subcategory)}` : ''}</span>
+          </div>
+          <span class="font-bold text-xs ${t.type === 'expense' ? 'text-rose-600' : (t.type === 'transfer' ? 'text-blue-600' : 'text-emerald-600')} shrink-0">
+            ${formatCurrency(t.amount)}
+          </span>
+        </div>
+      `).join('') + (newRows.length > 50 ? `<div class="text-center text-[10px] text-slate-400 pt-1">... dan ${newRows.length - 50} data baru lainnya.</div>` : '');
+    }
+  }
+
+  openModal('import-tx-preview-modal');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function isFinTrackNativeHeaderKeys(keys) {
+  const norm = (keys || []).map(k => String(k || '').trim().toLowerCase());
+  const hasDate = norm.includes('tanggal') || norm.includes('date');
+  const hasNominalIdr = norm.includes('nominal (idr)') || norm.includes('nominal') || norm.includes('amount');
+  const hasFinTrackTypeOrCat = norm.includes('tipe') || norm.includes('type') || norm.includes('kategori') || norm.includes('category') || norm.includes('sumber rekening');
+  return hasDate && hasNominalIdr && hasFinTrackTypeOrCat;
+}
+
+function matrixRowsToObjectRows(rowsMatrix) {
+  if (!Array.isArray(rowsMatrix) || rowsMatrix.length < 2) return [];
+  const headers = rowsMatrix[0].map(h => String(h ?? '').trim());
+  const out = [];
+  for (let i = 1; i < rowsMatrix.length; i++) {
+    const row = rowsMatrix[i];
+    if (!Array.isArray(row) || !row.some(c => String(c ?? '').trim() !== '')) continue;
+    const obj = {};
+    headers.forEach((h, idx) => {
+      if (h) obj[h] = row[idx] !== undefined ? row[idx] : '';
+    });
+    out.push(obj);
+  }
+  return out;
+}
+
+function parseFinTrackRawRowsToCandidates(rawRows) {
+  const fallbackAccounts = (typeof getActiveAccounts === 'function' && getActiveAccounts().length > 0)
+    ? getActiveAccounts()
+    : accounts;
+  const candidateRows = [];
+
+  (rawRows || []).forEach(r => {
+    const rawAmount = r['Nominal (IDR)'] !== undefined ? r['Nominal (IDR)'] : (r.Nominal !== undefined ? r.Nominal : r.Amount);
+    const rawDate = r['Tanggal'] || r.Date;
+    const rawDateUpper = String(rawDate || '').trim().toUpperCase();
+    if (rawDateUpper.startsWith('SALDO SAAT EKSPOR') || rawDateUpper.startsWith('TOTAL MUTASI')) {
+      return;
+    }
+
+    if (rawAmount !== undefined && rawAmount !== null && String(rawAmount).trim() !== '' && rawDate) {
+      const parsedDate = typeof parseFlexibleDate === 'function' ? parseFlexibleDate(rawDate) : '';
+      const dateStr = parsedDate || String(rawDate).substring(0, 10);
+      const parsedAmtNum = typeof parseFlexibleNumber === 'function' ? parseFlexibleNumber(rawAmount) : parseFloat(rawAmount);
+      const amount = Math.abs(Number.isFinite(parsedAmtNum) ? parsedAmtNum : (parseFloat(rawAmount) || 0));
+      const rawFee = r['Biaya Admin (IDR)'] || r['Biaya Admin'] || r.AdminFee || 0;
+      const parsedFeeNum = typeof parseFlexibleNumber === 'function' ? parseFlexibleNumber(rawFee) : parseFloat(rawFee);
+      const adminFee = Math.abs(Number.isFinite(parsedFeeNum) ? parsedFeeNum : (parseFloat(rawFee) || 0));
+      const rawType = String(r['Tipe'] || r.Type || '').toLowerCase();
+      let type = 'expense';
+      let toAccountId = null;
+
+      const accName = r['Sumber Rekening'] || r.Account || '';
+      let acc = accName ? accounts.find(a => a.name.toLowerCase() === String(accName).toLowerCase()) : null;
+
+      const getAccColNum = (colName) => {
+        const rawV = r[colName];
+        if (typeof rawV === 'number') return rawV;
+        if (typeof rawV === 'string' && rawV.trim() !== '' && typeof parseFlexibleNumber === 'function') {
+          const n = parseFlexibleNumber(rawV);
+          return Number.isFinite(n) ? n : NaN;
+        }
+        return NaN;
+      };
+
+      if (rawType.includes('transfer')) {
+        type = 'transfer';
+        if (String(accName).includes('->')) {
+          const parts = String(accName).split('->').map(s => s.trim());
+          const fromA = accounts.find(a => a.name.toLowerCase() === parts[0].toLowerCase());
+          const toA = accounts.find(a => a.name.toLowerCase() === parts[1].toLowerCase());
+          if (fromA) acc = fromA;
+          if (toA) toAccountId = toA.id;
+        } else {
+          for (const candidateAcc of accounts) {
+            const colVal = getAccColNum(candidateAcc.name);
+            if (Number.isFinite(colVal) && colVal < 0 && !acc) acc = candidateAcc;
+            if (Number.isFinite(colVal) && colVal > 0 && !toAccountId) toAccountId = candidateAcc.id;
+          }
+        }
+        if (!acc) acc = fallbackAccounts[0];
+        if (!toAccountId && acc) toAccountId = fallbackAccounts.find(a => a.id !== acc.id)?.id || acc.id;
+      } else if (rawType.includes('masuk') || rawType.includes('income')) {
+        type = 'income';
+        if (!acc) {
+          acc = accounts.find(candidateAcc => {
+            const v = getAccColNum(candidateAcc.name);
+            return Number.isFinite(v) && v > 0;
+          }) || fallbackAccounts[0];
+        }
+      } else {
+        if (!acc) {
+          acc = accounts.find(candidateAcc => {
+            const v = getAccColNum(candidateAcc.name);
+            return Number.isFinite(v) && v < 0;
+          }) || fallbackAccounts[0];
+        }
+      }
+      if (!acc) acc = fallbackAccounts[0];
+      if (!acc || !dateStr || amount <= 0) return;
+
+      const catName = String(r['Kategori'] || r.Category || 'Lain-lain').trim() || 'Lain-lain';
+      let catId = '';
+      if (type !== 'transfer') {
+        let cat = categories.find(c => c.name.toLowerCase() === catName.toLowerCase() && c.type === type);
+        if (!cat) {
+          cat = {
+            id: 'cat-' + Date.now() + Math.random().toString().slice(2, 6),
+            name: catName,
+            type,
+            expenseClass: (type === 'income' ? 'fixed' : 'dynamic'),
+            subcategories: []
+          };
+          categories.push(cat);
+        }
+        catId = cat.id;
       }
 
-      const newRows = [];
-      let duplicateCount = 0;
-      const seenInImport = new Set();
+      const subcategory = String(r['Subkategori'] || r.Subcategory || '').trim();
+      let note = String(r['Catatan'] || r.Description || '').trim();
+      const extractedTags = [];
+      const tagBlockMatch = note.match(/\[Tags:\s*([^\]]+)\]/i);
+      if (tagBlockMatch) {
+        tagBlockMatch[1].split(/\s+/).forEach(tok => {
+          const cleanTag = tok.replace(/^#/, '').trim();
+          if (cleanTag) extractedTags.push(cleanTag);
+        });
+        note = note.replace(tagBlockMatch[0], '').trim();
+      }
 
-      rawRows.forEach(r => {
-        const rawAmount = r['Nominal (IDR)'] !== undefined ? r['Nominal (IDR)'] : (r.Nominal !== undefined ? r.Nominal : r.Amount);
-        const rawDate = r['Tanggal'] || r.Date;
-        const rawDateUpper = String(rawDate || '').trim().toUpperCase();
-        if (rawDateUpper.startsWith('SALDO SAAT EKSPOR') || rawDateUpper.startsWith('TOTAL MUTASI')) {
+      candidateRows.push({
+        date: dateStr,
+        type,
+        accountId: acc.id,
+        toAccountId,
+        categoryId: catId,
+        subcategory,
+        tags: extractedTags,
+        amount,
+        adminFee,
+        note,
+        accName: acc.name,
+        catName
+      });
+    }
+  });
+
+  return candidateRows;
+}
+
+// ==================== IMPOR TERPADU TRANSAKSI (EXCEL FINTRACK & MUTASI CSV/EXCEL EKSTERNAL) ====================
+let externalImportState = {
+  filename: '',
+  rows: []
+};
+
+function openExternalMapperWithRows(rowsMatrix, filename = 'mutasi_eksternal') {
+  const cleanRows = (rowsMatrix || [])
+    .map(r => Array.isArray(r) ? r.map(c => (c === null || c === undefined ? '' : String(c).trim())) : [])
+    .filter(r => r.some(cell => cell !== ''));
+
+  if (cleanRows.length === 0) {
+    showAppAlert('File impor kosong atau tidak memiliki baris data.');
+    return;
+  }
+
+  externalImportState = {
+    filename: filename || 'mutasi_eksternal',
+    rows: cleanRows
+  };
+
+  const hasHeaderChk = document.getElementById('ext-has-header-chk');
+  if (hasHeaderChk) hasHeaderChk.checked = true;
+  setText('ext-mapper-filename', `Berkas: ${externalImportState.filename} (${cleanRows.length} baris terbaca)`);
+
+  renderExternalMapperUi();
+  openModal('external-import-mapper-modal');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function handleUnifiedTxImportFile(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+
+  const activeAccs = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
+  if (activeAccs.length === 0 && accounts.length === 0) {
+    showAppAlert('Belum ada rekening terdaftar. Tambahkan rekening terlebih dahulu sebelum mengimpor transaksi.');
+    event.target.value = '';
+    return;
+  }
+
+  const fileNameLower = String(file.name || '').toLowerCase();
+  const isCsv = fileNameLower.endsWith('.csv') || file.type === 'text/csv';
+  const reader = new FileReader();
+
+  if (isCsv) {
+    reader.onload = function(evt) {
+      try {
+        const parsed = parseCsvRows(String(evt.target.result || ''));
+        const rowsMatrix = parsed.rows || [];
+        if (rowsMatrix.length === 0) {
+          showAppAlert('File CSV kosong atau tidak memiliki data.');
+          return;
+        }
+        const headerKeys = rowsMatrix[0] || [];
+        if (isFinTrackNativeHeaderKeys(headerKeys)) {
+          const objRows = matrixRowsToObjectRows(rowsMatrix);
+          const candidateRows = parseFinTrackRawRowsToCandidates(objRows);
+          if (candidateRows.length > 0 || objRows.length > 0) {
+            prepareTxImportPreview(candidateRows, objRows.length);
+            return;
+          }
+        }
+        if (activeAccs.length === 0) {
+          showAppAlert('Semua rekening sedang diarsipkan. Aktifkan minimal satu rekening sebelum mengimpor mutasi eksternal.');
+          return;
+        }
+        openExternalMapperWithRows(rowsMatrix, file.name);
+      } catch (err) {
+        showAppAlert('Gagal membaca file CSV transaksi.');
+      }
+    };
+    reader.readAsText(file);
+  } else {
+    reader.onload = function(evt) {
+      try {
+        const data = new Uint8Array(evt.target.result);
+        const workbook = XLSX.read(data, { type: 'array' });
+        let rawObjectRows = [];
+        let firstMatrix = [];
+        let finTrackDetected = false;
+
+        workbook.SheetNames.forEach(sheetName => {
+          const ws = workbook.Sheets[sheetName];
+          const objRows = XLSX.utils.sheet_to_json(ws);
+          if (objRows.length > 0 && isFinTrackNativeHeaderKeys(Object.keys(objRows[0]))) {
+            finTrackDetected = true;
+          }
+          rawObjectRows = rawObjectRows.concat(objRows);
+          if (firstMatrix.length === 0) {
+            const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+            if (matrix && matrix.length > 0) firstMatrix = matrix;
+          }
+        });
+
+        if (finTrackDetected && rawObjectRows.length > 0) {
+          const candidateRows = parseFinTrackRawRowsToCandidates(rawObjectRows);
+          prepareTxImportPreview(candidateRows, rawObjectRows.length);
           return;
         }
 
-        if (rawAmount !== undefined && rawAmount !== null && String(rawAmount).trim() !== '' && rawDate) {
-          const dateStr = String(rawDate).substring(0, 10);
-          const amount = Math.abs(parseFloat(rawAmount)) || 0;
-          const rawFee = r['Biaya Admin (IDR)'] || r['Biaya Admin'] || r.AdminFee || 0;
-          const adminFee = Math.abs(parseFloat(rawFee)) || 0;
-          const rawType = String(r['Tipe'] || r.Type || '').toLowerCase();
-          let type = 'expense';
-          let toAccountId = null;
-
-          const accName = r['Sumber Rekening'] || r.Account || '';
-          let acc = accName ? accounts.find(a => a.name.toLowerCase() === String(accName).toLowerCase()) : null;
-
-          if (rawType.includes('transfer')) {
-            type = 'transfer';
-            if (String(accName).includes('->')) {
-              const parts = String(accName).split('->').map(s => s.trim());
-              const fromA = accounts.find(a => a.name.toLowerCase() === parts[0].toLowerCase());
-              const toA = accounts.find(a => a.name.toLowerCase() === parts[1].toLowerCase());
-              if (fromA) acc = fromA;
-              if (toA) toAccountId = toA.id;
-            } else {
-              // Versi 2 (tanpa kolom Sumber Rekening): deteksi rekening sumber (< 0) & tujuan (> 0) dari kolom rekening
-              for (const candidateAcc of accounts) {
-                const colVal = r[candidateAcc.name];
-                if (typeof colVal === 'number' && colVal < 0 && !acc) acc = candidateAcc;
-                if (typeof colVal === 'number' && colVal > 0 && !toAccountId) toAccountId = candidateAcc.id;
-              }
-            }
-            if (!acc) acc = accounts[0];
-            if (!toAccountId) toAccountId = accounts.find(a => a.id !== acc.id)?.id || acc.id;
-          } else if (rawType.includes('masuk') || rawType.includes('income')) {
-            type = 'income';
-            if (!acc) {
-              acc = accounts.find(candidateAcc => typeof r[candidateAcc.name] === 'number' && r[candidateAcc.name] > 0) || accounts[0];
-            }
-          } else {
-            if (!acc) {
-              acc = accounts.find(candidateAcc => typeof r[candidateAcc.name] === 'number' && r[candidateAcc.name] < 0) || accounts[0];
-            }
-          }
-          if (!acc) acc = accounts[0];
-
-          const catName = r['Kategori'] || r.Category || 'Lain-lain';
-          let catId = '';
-          if (type !== 'transfer') {
-            let cat = categories.find(c => c.name.toLowerCase() === String(catName).toLowerCase() && c.type === type);
-            if (!cat) {
-              cat = { 
-                id: 'cat-' + Date.now() + Math.random().toString().slice(2, 6), 
-                name: catName, 
-                type, 
-                expenseClass: (type === 'income' ? 'fixed' : 'dynamic'), 
-                subcategories: [] 
-              };
-              categories.push(cat);
-            }
-            catId = cat.id;
-          }
-
-          const subcategory = r['Subkategori'] || r.Subcategory || '';
-          const note = String(r['Catatan'] || r.Description || '');
-
-          // ==================== CEK DUPLIKAT TERHADAP DATABASE LOKAL ====================
-          const isDuplicateLocal = transactions.some(t => 
-            t.date === dateStr &&
-            Math.abs(t.amount - amount) < 0.01 &&
-            t.type === type &&
-            t.accountId === acc.id &&
-            (t.note || '').trim().toLowerCase() === note.trim().toLowerCase() &&
-            (t.subcategory || '').trim().toLowerCase() === subcategory.trim().toLowerCase()
-          );
-
-          // Cek duplikat di dalam file Excel itu sendiri
-          const txFingerprint = `${dateStr}_${amount}_${type}_${acc.id}_${note}_${subcategory}`;
-          const isDuplicateInFile = seenInImport.has(txFingerprint);
-
-          if (isDuplicateLocal || isDuplicateInFile) {
-            duplicateCount++;
-          } else {
-            seenInImport.add(txFingerprint);
-            newRows.push({
-              id: 'tx-' + Date.now() + Math.random().toString().slice(2, 6),
-              date: dateStr,
-              type,
-              accountId: acc.id,
-              toAccountId,
-              categoryId: catId,
-              subcategory,
-              amount,
-              adminFee,
-              note,
-              accName: acc.name,
-              catName
-            });
-          }
+        if (firstMatrix.length === 0) {
+          showAppAlert('File Excel kosong atau tidak memiliki data.');
+          return;
         }
-      });
+        if (activeAccs.length === 0) {
+          showAppAlert('Semua rekening sedang diarsipkan. Aktifkan minimal satu rekening sebelum mengimpor mutasi eksternal.');
+          return;
+        }
+        openExternalMapperWithRows(firstMatrix, file.name);
+      } catch (err) {
+        showAppAlert('Gagal membaca file Excel. Pastikan format file tidak rusak.');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
 
-      // Simpan data yang lolos verifikasi dan buka modal pratinjau konfirmasi
-      pendingTxImportList = newRows;
+  event.target.value = '';
+}
 
-      setText('preview-tx-total', rawRows.length);
-      setText('preview-tx-valid', newRows.length);
-      setText('preview-tx-duplicate', duplicateCount);
+function importFromExcel(e) {
+  handleUnifiedTxImportFile(e);
+}
 
-      const listEl = document.getElementById('preview-tx-list');
-      if (listEl) {
-        if (newRows.length === 0) {
-          listEl.innerHTML = `<div class="py-8 text-center text-slate-400 italic">Semua transaksi di file Excel ini sudah ada (duplikat) dan akan dilewati.</div>`;
-          document.getElementById('btn-confirm-import-tx').disabled = true;
+function handleExternalImportFile(event) {
+  handleUnifiedTxImportFile(event);
+}
+
+function renderExternalMapperUi() {
+  const rows = externalImportState.rows || [];
+  if (rows.length === 0) return;
+
+  const hasHeader = Boolean(document.getElementById('ext-has-header-chk')?.checked);
+  const headerRow = rows[0] || [];
+  const maxCols = Math.max(...rows.slice(0, 10).map(r => r.length), 1);
+
+  const cols = Array.from({ length: maxCols }, (_, idx) => {
+    const rawHeader = String(headerRow[idx] || '').trim();
+    const sampleVal = String((rows[hasHeader ? 1 : 0] || [])[idx] || '').trim();
+    const displayName = hasHeader
+      ? (rawHeader || `Kolom ${idx + 1}`)
+      : `Kolom ${idx + 1}${sampleVal ? ` ("${sampleVal.slice(0, 18)}")` : ''}`;
+    return { idx: String(idx), headerLower: rawHeader.toLowerCase(), label: displayName };
+  });
+
+  const guessColIdx = (patterns, excludeIdxs = []) => {
+    if (!hasHeader) return '';
+    for (const pat of patterns) {
+      const found = cols.find(c => !excludeIdxs.includes(c.idx) && pat.test(c.headerLower));
+      if (found) return found.idx;
+    }
+    return '';
+  };
+
+  const populateColSelect = (selectId, selectedIdx, placeholderLabel = '-- Tidak Dipilih --') => {
+    const el = document.getElementById(selectId);
+    if (!el) return;
+    el.innerHTML = `<option value="">${escapeHtml(placeholderLabel)}</option>` +
+      cols.map(c => `<option value="${c.idx}">${escapeHtml(c.label)}</option>`).join('');
+    if (selectedIdx !== '' && cols.some(c => c.idx === String(selectedIdx))) {
+      el.value = String(selectedIdx);
+    }
+  };
+
+  const gDate = guessColIdx([/^(tgl|tanggal|date|waktu|post.*date)/i, /tgl|tanggal|date/i]);
+  const gNote = guessColIdx([/ket|keterangan|uraian|desc|description|catatan|memo|narasi|berita|remark/i], [gDate]);
+  const gDebit = guessColIdx([/debit|debet|\bdb\b|keluar|pengeluaran|withdrawal/i], [gDate, gNote]);
+  const gCredit = guessColIdx([/kredit|credit|\bcr\b|masuk|pemasukan|deposit|setoran/i], [gDate, gNote, gDebit]);
+  const gAmount = guessColIdx([/nominal|amount|jumlah|nilai|mutasi|total/i], [gDate, gNote]);
+  const gType = guessColIdx([/tipe|type|jenis|dk|d\/k|arus/i], [gDate, gNote, gAmount]);
+  const gAcc = guessColIdx([/rekening|account|sumber|bank|dompet|wallet/i], [gDate, gNote]);
+  const gCat = guessColIdx([/kategori|category/i], [gDate, gNote]);
+
+  populateColSelect('ext-map-date', gDate || (cols[0]?.idx || ''), '-- Pilih Kolom Tanggal --');
+  populateColSelect('ext-map-note', gNote || (cols[1]?.idx || ''), '-- Tidak Dipilih --');
+  populateColSelect('ext-map-amount', gAmount, '-- Pilih Kolom Nominal --');
+  populateColSelect('ext-map-type', gType, '-- Otomatis (+/-) --');
+  populateColSelect('ext-map-debit', gDebit, '-- Kolom Debit/Keluar --');
+  populateColSelect('ext-map-credit', gCredit, '-- Kolom Kredit/Masuk --');
+  populateColSelect('ext-map-account', gAcc, '-- Gunakan Rekening Default --');
+  populateColSelect('ext-map-category', gCat, '-- Gunakan Kategori Default --');
+
+  const modeSelect = document.getElementById('ext-amount-mode');
+  if (modeSelect) {
+    modeSelect.value = (gDebit !== '' && gCredit !== '') ? 'split_dk' : 'single';
+  }
+
+  const activeAccs = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
+  const defAccEl = document.getElementById('ext-default-account');
+  if (defAccEl) {
+    defAccEl.innerHTML = activeAccs.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`).join('');
+    if (txPreferences.defaultAccountId && activeAccs.some(a => a.id === txPreferences.defaultAccountId)) {
+      defAccEl.value = txPreferences.defaultAccountId;
+    }
+  }
+
+  const expCats = categories.filter(c => c.type === 'expense').sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  const defCatEl = document.getElementById('ext-default-expense-cat');
+  if (defCatEl) {
+    defCatEl.innerHTML = (expCats.length > 0 ? expCats : categories)
+      .map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+  }
+
+  onExtAmountModeChange();
+}
+
+function onExtAmountModeChange() {
+  const mode = document.getElementById('ext-amount-mode')?.value || 'single';
+  const singleWrap = document.getElementById('ext-single-amount-wrap');
+  const dkWrap = document.getElementById('ext-dk-amount-wrap');
+  if (mode === 'split_dk') {
+    if (singleWrap) singleWrap.classList.add('hidden');
+    if (dkWrap) dkWrap.classList.remove('hidden');
+  } else {
+    if (singleWrap) singleWrap.classList.remove('hidden');
+    if (dkWrap) dkWrap.classList.add('hidden');
+  }
+  renderExternalMapperPreview();
+}
+
+function buildMappedExternalCandidates() {
+  const rows = externalImportState.rows || [];
+  const hasHeader = Boolean(document.getElementById('ext-has-header-chk')?.checked);
+  const startRow = hasHeader ? 1 : 0;
+  const dataRows = rows.slice(startRow);
+
+  const amountMode = document.getElementById('ext-amount-mode')?.value || 'single';
+  const dateIdx = document.getElementById('ext-map-date')?.value;
+  const noteIdx = document.getElementById('ext-map-note')?.value;
+  const amtIdx = document.getElementById('ext-map-amount')?.value;
+  const typeIdx = document.getElementById('ext-map-type')?.value;
+  const debitIdx = document.getElementById('ext-map-debit')?.value;
+  const creditIdx = document.getElementById('ext-map-credit')?.value;
+  const accIdx = document.getElementById('ext-map-account')?.value;
+  const catIdx = document.getElementById('ext-map-category')?.value;
+
+  const activeAccs = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
+  const defaultAccId = document.getElementById('ext-default-account')?.value || activeAccs[0]?.id || accounts[0]?.id || '';
+  const defaultExpCatId = document.getElementById('ext-default-expense-cat')?.value || categories.find(c => c.type === 'expense')?.id || '';
+  const defaultIncCat = categories.find(c => c.type === 'income');
+
+  let hasNegativeSignInSingle = false;
+  if (amountMode === 'single' && amtIdx !== '' && amtIdx !== undefined) {
+    const colNum = parseInt(amtIdx, 10);
+    hasNegativeSignInSingle = dataRows.some(r => {
+      const n = parseFlexibleNumber(r[colNum]);
+      return Number.isFinite(n) && n < 0;
+    });
+  }
+
+  const mapped = [];
+  dataRows.forEach(row => {
+    if (dateIdx === '' || dateIdx === undefined) return;
+    const rawDate = row[parseInt(dateIdx, 10)];
+    const dateStr = parseFlexibleDate(rawDate);
+    if (!dateStr) return;
+
+    let type = 'expense';
+    let amount = 0;
+
+    if (amountMode === 'split_dk') {
+      const dNum = (debitIdx !== '' && debitIdx !== undefined) ? parseFlexibleNumber(row[parseInt(debitIdx, 10)]) : NaN;
+      const cNum = (creditIdx !== '' && creditIdx !== undefined) ? parseFlexibleNumber(row[parseInt(creditIdx, 10)]) : NaN;
+      const debVal = Number.isFinite(dNum) ? Math.abs(dNum) : 0;
+      const credVal = Number.isFinite(cNum) ? Math.abs(cNum) : 0;
+      if (credVal > 0 && debVal === 0) {
+        type = 'income';
+        amount = credVal;
+      } else if (debVal > 0) {
+        type = 'expense';
+        amount = debVal;
+      } else if (credVal > 0) {
+        type = 'income';
+        amount = credVal;
+      } else {
+        return;
+      }
+    } else {
+      if (amtIdx === '' || amtIdx === undefined) return;
+      const rawAmtStr = String(row[parseInt(amtIdx, 10)] ?? '').trim();
+      const parsedNum = parseFlexibleNumber(rawAmtStr);
+      if (!Number.isFinite(parsedNum) || parsedNum === 0) return;
+      amount = Math.abs(parsedNum);
+
+      const rawTypeStr = (typeIdx !== '' && typeIdx !== undefined) ? String(row[parseInt(typeIdx, 10)] || '').trim().toLowerCase() : '';
+      if (rawTypeStr) {
+        if (/^(cr|kredit|credit|masuk|income|pemasukan|in|\+|setor)/i.test(rawTypeStr) || /kredit|credit|masuk|income|pemasukan/.test(rawTypeStr)) {
+          type = 'income';
+        } else if (/^(db|debit|debet|keluar|expense|pengeluaran|out|-|tarik)/i.test(rawTypeStr) || /debit|debet|keluar|expense|pengeluaran/.test(rawTypeStr)) {
+          type = 'expense';
         } else {
-          document.getElementById('btn-confirm-import-tx').disabled = false;
-          listEl.innerHTML = newRows.slice(0, 50).map(t => `
-            <div class="pt-2 pb-1 flex items-start justify-between gap-2">
-              <div class="space-y-0.5 truncate">
-                <span class="font-bold text-slate-800 block truncate">${escapeHtml(t.note || t.catName)}</span>
-                <span class="text-[10px] text-slate-400">${t.date} • ${escapeHtml(t.accName)} ${t.subcategory ? `• ${escapeHtml(t.subcategory)}` : ''}</span>
-              </div>
-              <span class="font-bold text-xs ${t.type === 'expense' ? 'text-rose-600' : (t.type === 'transfer' ? 'text-blue-600' : 'text-emerald-600')} shrink-0">
-                ${formatCurrency(t.amount)}
-              </span>
-            </div>
-          `).join('') + (newRows.length > 50 ? `<div class="text-center text-[10px] text-slate-400 pt-1">... dan ${newRows.length - 50} data baru lainnya.</div>` : '');
+          type = parsedNum < 0 ? 'expense' : (hasNegativeSignInSingle ? 'income' : 'expense');
+        }
+      } else {
+        if (parsedNum < 0) type = 'expense';
+        else if (rawAmtStr.startsWith('+') || hasNegativeSignInSingle) type = 'income';
+        else type = 'expense';
+      }
+    }
+
+    let resolvedAcc = accounts.find(a => a.id === defaultAccId) || activeAccs[0] || accounts[0];
+    if (accIdx !== '' && accIdx !== undefined) {
+      const rawAccName = String(row[parseInt(accIdx, 10)] || '').trim();
+      if (rawAccName) {
+        const matchAcc = accounts.find(a => a.name.toLowerCase() === rawAccName.toLowerCase()) ||
+          accounts.find(a => rawAccName.toLowerCase().includes(a.name.toLowerCase()));
+        if (matchAcc) resolvedAcc = matchAcc;
+      }
+    }
+    if (!resolvedAcc) return;
+
+    const note = (noteIdx !== '' && noteIdx !== undefined) ? String(row[parseInt(noteIdx, 10)] || '').trim() : '';
+
+    let resolvedCatId = type === 'income' ? (defaultIncCat?.id || '') : defaultExpCatId;
+    let resolvedCatName = categories.find(c => c.id === resolvedCatId)?.name || (type === 'income' ? 'Pemasukan Lainnya' : 'Pengeluaran Lainnya');
+    let newCategoryName = '';
+
+    if (catIdx !== '' && catIdx !== undefined) {
+      const rawCatName = String(row[parseInt(catIdx, 10)] || '').trim();
+      if (rawCatName) {
+        const matchCat = categories.find(c => c.type === type && c.name.toLowerCase() === rawCatName.toLowerCase());
+        if (matchCat) {
+          resolvedCatId = matchCat.id;
+          resolvedCatName = matchCat.name;
+        } else {
+          resolvedCatId = '';
+          resolvedCatName = rawCatName;
+          newCategoryName = rawCatName;
         }
       }
-
-      openModal('import-tx-preview-modal');
-      lucide.createIcons();
-    } catch (err) {
-      alert('Gagal memproses file Excel. Pastikan format kolom sesuai.');
     }
-    e.target.value = '';
-  };
-  reader.readAsArrayBuffer(file);
+
+    mapped.push({
+      date: dateStr,
+      type,
+      accountId: resolvedAcc.id,
+      toAccountId: null,
+      categoryId: resolvedCatId,
+      subcategory: '',
+      amount,
+      adminFee: 0,
+      note: note || resolvedCatName,
+      accName: resolvedAcc.name,
+      catName: resolvedCatName,
+      newCategoryName
+    });
+  });
+
+  return { dataRowsCount: dataRows.length, mapped };
 }
-	
-	function executeConfirmedTxImport() {
+
+function renderExternalMapperPreview() {
+  const bodyEl = document.getElementById('ext-mapper-preview-body');
+  const sumEl = document.getElementById('ext-mapper-valid-summary');
+  const { dataRowsCount, mapped } = buildMappedExternalCandidates();
+
+  if (sumEl) {
+    sumEl.textContent = `${mapped.length} dari ${dataRowsCount} baris siap diimpor`;
+  }
+  if (!bodyEl) return;
+
+  if (mapped.length === 0) {
+    bodyEl.innerHTML = `<tr><td colspan="6" class="px-3 py-5 text-center text-slate-400 italic">Belum ada baris valid. Periksa pemetaan kolom Tanggal & Nominal.</td></tr>`;
+    return;
+  }
+
+  bodyEl.innerHTML = mapped.slice(0, 5).map(item => `
+    <tr>
+      <td class="px-2.5 py-2 whitespace-nowrap font-medium text-slate-700">${escapeHtml(item.date)}</td>
+      <td class="px-2.5 py-2 whitespace-nowrap">
+        <span class="px-1.5 py-0.5 rounded font-bold text-[10px] ${item.type === 'income' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}">
+          ${item.type === 'income' ? 'Masuk' : 'Keluar'}
+        </span>
+      </td>
+      <td class="px-2.5 py-2 truncate max-w-[100px]">${escapeHtml(item.accName)}</td>
+      <td class="px-2.5 py-2 truncate max-w-[110px]">${escapeHtml(item.catName)}${item.newCategoryName ? ' <span class="text-[9px] text-indigo-600 font-bold">(Baru)</span>' : ''}</td>
+      <td class="px-2.5 py-2 truncate max-w-[140px]">${escapeHtml(item.note)}</td>
+      <td class="px-2.5 py-2 text-right font-bold whitespace-nowrap ${item.type === 'income' ? 'text-emerald-600' : 'text-rose-600'}">${formatCurrency(item.amount)}</td>
+    </tr>
+  `).join('');
+}
+
+function proceedExternalImportMapping() {
+  const { dataRowsCount, mapped } = buildMappedExternalCandidates();
+  if (mapped.length === 0) {
+    showAppAlert('Tidak ada baris valid yang dapat dipetakan. Pastikan kolom Tanggal dan Nominal sudah dipilih dengan benar.');
+    return;
+  }
+
+  mapped.forEach(item => {
+    if (!item.categoryId && item.newCategoryName) {
+      let existing = categories.find(c => c.type === item.type && c.name.toLowerCase() === item.newCategoryName.toLowerCase());
+      if (!existing) {
+        existing = {
+          id: 'cat-' + Date.now() + Math.random().toString().slice(2, 6),
+          name: item.newCategoryName,
+          type: item.type,
+          expenseClass: item.type === 'income' ? 'fixed' : 'dynamic',
+          subcategories: []
+        };
+        categories.push(existing);
+      }
+      item.categoryId = existing.id;
+      item.catName = existing.name;
+    }
+  });
+
+  closeModal('external-import-mapper-modal');
+  prepareTxImportPreview(mapped, dataRowsCount);
+}
+
+function executeConfirmedTxImport() {
   if (!pendingTxImportList || pendingTxImportList.length === 0) {
     closeModal('import-tx-preview-modal');
     return;
   }
 
-  // Masukkan hanya transaksi baru yang lolos sortir duplikat
   pendingTxImportList.forEach(t => {
     transactions.unshift({
       id: t.id,
@@ -2751,6 +3749,7 @@ function importFromExcel(e) {
       toAccountId: t.toAccountId,
       categoryId: t.categoryId,
       subcategory: t.subcategory,
+      tags: Array.isArray(t.tags) ? [...t.tags] : [],
       amount: t.amount,
       adminFee: t.adminFee,
       note: t.note
@@ -2763,7 +3762,7 @@ function importFromExcel(e) {
   persistState(true);
   renderAll();
   closeModal('import-tx-preview-modal');
-  alert(`Berhasil mengimpor ${count} transaksi baru. Seluruh data duplikat berhasil dilewati!`);
+  showAppAlert(`Berhasil mengimpor ${count} transaksi baru. Seluruh data duplikat berhasil dilewati!`, 'Impor Selesai');
 }
 
 function buildCategoryExcelPackage() {

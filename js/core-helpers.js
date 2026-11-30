@@ -37,7 +37,15 @@ function showAppToast(title, body, options = {}) {
   const stack = document.getElementById('app-toast-stack');
   if (!stack) return;
 
-  const { actionLabel = '', onAction = null, duration = 9000, tone = 'amber', dedupeKey = '' } = options;
+  const {
+    actionLabel = '',
+    onAction = null,
+    secondaryActionLabel = '',
+    onSecondaryAction = null,
+    duration = 9000,
+    tone = 'amber',
+    dedupeKey = ''
+  } = options;
   if (dedupeKey) {
     const existing = [...stack.querySelectorAll('[data-toast-key]')].find(el => el.dataset.toastKey === dedupeKey);
     if (existing) existing.remove();
@@ -47,7 +55,9 @@ function showAppToast(title, body, options = {}) {
     ? 'border-rose-300 bg-rose-50 text-rose-950'
     : tone === 'emerald'
       ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
-      : 'border-amber-300 bg-amber-50 text-amber-950';
+      : tone === 'slate'
+        ? 'border-slate-300 bg-slate-50 text-slate-900'
+        : 'border-amber-300 bg-amber-50 text-amber-950';
 
   const card = document.createElement('div');
   if (dedupeKey) card.dataset.toastKey = dedupeKey;
@@ -64,18 +74,33 @@ function showAppToast(title, body, options = {}) {
     </div>
   `;
 
-  if (actionLabel && typeof onAction === 'function') {
+  const hasPrimary = Boolean(actionLabel && typeof onAction === 'function');
+  const hasSecondary = Boolean(secondaryActionLabel && typeof onSecondaryAction === 'function');
+  if (hasPrimary || hasSecondary) {
     const btnWrap = document.createElement('div');
-    btnWrap.className = 'flex justify-end';
-    const actBtn = document.createElement('button');
-    actBtn.type = 'button';
-    actBtn.className = 'px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs transition';
-    actBtn.textContent = actionLabel;
-    actBtn.onclick = () => {
-      card.remove();
-      onAction();
-    };
-    btnWrap.appendChild(actBtn);
+    btnWrap.className = 'flex items-center justify-end gap-2 flex-wrap';
+    if (hasSecondary) {
+      const secBtn = document.createElement('button');
+      secBtn.type = 'button';
+      secBtn.className = 'px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-semibold transition';
+      secBtn.textContent = secondaryActionLabel;
+      secBtn.onclick = () => {
+        card.remove();
+        onSecondaryAction();
+      };
+      btnWrap.appendChild(secBtn);
+    }
+    if (hasPrimary) {
+      const actBtn = document.createElement('button');
+      actBtn.type = 'button';
+      actBtn.className = 'px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs transition';
+      actBtn.textContent = actionLabel;
+      actBtn.onclick = () => {
+        card.remove();
+        onAction();
+      };
+      btnWrap.appendChild(actBtn);
+    }
     card.appendChild(btnWrap);
   }
 
@@ -454,3 +479,370 @@ function handleCatSubsBlur(el) {
     el.value = formatSubcategoriesSmartTitleCase(el.value);
   }
 }
+
+// ==================== SHARED HELPERS FOR SPLITS, TAGS, BALANCES & WEALTH ====================
+function resolveEffectiveTxCategory(txType, catId) {
+  if (!catId || typeof categories === 'undefined') return null;
+  let cat = categories.find(c => c.id === catId);
+  if (cat && txType && txType !== 'transfer' && cat.type !== txType) {
+    const altCat = categories.find(c => c.name.toLowerCase() === cat.name.toLowerCase() && c.type === txType);
+    if (altCat) cat = altCat;
+  }
+  return cat || null;
+}
+
+function getTxCategoryEntries(tx) {
+  if (!tx || tx.type === 'transfer') return [];
+  if (Array.isArray(tx.splits) && tx.splits.length > 0) {
+    const validSplits = tx.splits
+      .map(s => ({
+        categoryId: s && s.categoryId ? String(s.categoryId) : '',
+        subcategory: s && s.subcategory ? String(s.subcategory).trim() : '',
+        amount: parseFloat(s && s.amount) || 0,
+        note: s && s.note ? String(s.note).trim() : ''
+      }))
+      .filter(s => s.categoryId && s.amount > 0);
+    if (validSplits.length > 0) return validSplits;
+  }
+  if (!tx.categoryId) return [];
+  return [{
+    categoryId: String(tx.categoryId),
+    subcategory: tx.subcategory ? String(tx.subcategory).trim() : '',
+    amount: parseFloat(tx.amount) || 0,
+    note: ''
+  }];
+}
+
+function normalizeTxTags(raw) {
+  const tokens = Array.isArray(raw)
+    ? raw.map(item => String(item ?? ''))
+    : String(raw ?? '').split(/[\s,;]+/);
+  const seen = new Set();
+  const result = [];
+  for (const token of tokens) {
+    const cleaned = token
+      .trim()
+      .replace(/^#+/, '')
+      .replace(/[^\p{L}\p{N}_-]+/gu, '');
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(cleaned);
+    if (result.length >= 12) break;
+  }
+  return result;
+}
+
+function collectAllUsedTags() {
+  const seen = new Map();
+  const addTag = (tag) => {
+    const clean = String(tag || '').trim().replace(/^#+/, '');
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) seen.set(key, clean);
+  };
+  if (typeof transactions !== 'undefined' && Array.isArray(transactions)) {
+    transactions.forEach(t => {
+      if (Array.isArray(t.tags)) t.tags.forEach(addTag);
+    });
+  }
+  if (typeof txTemplates !== 'undefined' && Array.isArray(txTemplates)) {
+    txTemplates.forEach(tpl => {
+      if (Array.isArray(tpl.tags)) tpl.tags.forEach(addTag);
+    });
+  }
+  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b, 'id'));
+}
+
+function getAccountCurrentBalance(accId) {
+  if (typeof accounts === 'undefined' || !Array.isArray(accounts)) return 0;
+  const acc = accounts.find(a => a.id === accId);
+  let bal = acc ? (parseFloat(acc.initialBalance) || 0) : 0;
+  if (typeof transactions === 'undefined' || !Array.isArray(transactions)) return bal;
+  transactions.forEach(tx => {
+    const amt = parseFloat(tx.amount) || 0;
+    const fee = parseFloat(tx.adminFee) || 0;
+    if (tx.type === 'income' && tx.accountId === accId) bal += amt;
+    else if (tx.type === 'expense' && tx.accountId === accId) bal -= amt;
+    else if (tx.type === 'transfer') {
+      if (tx.accountId === accId) bal -= (amt + fee);
+      if (tx.toAccountId === accId) bal += amt;
+    }
+  });
+  return bal;
+}
+
+function getLiquidNetWorth() {
+  if (typeof accounts === 'undefined' || !Array.isArray(accounts)) return 0;
+  return accounts.reduce((sum, a) => sum + getAccountCurrentBalance(a.id), 0);
+}
+
+function getTotalInvestmentAssetsValue() {
+  if (typeof investmentAssets === 'undefined' || !Array.isArray(investmentAssets)) return 0;
+  return investmentAssets.reduce((sum, asset) => sum + (parseFloat(asset.currentValue) || 0), 0);
+}
+
+// ==================== GLOBAL PRIVACY, ACTIVE ACCOUNTS, THEME, PARSERS & SPARKLINES ====================
+function isGlobalPrivacyActive() {
+  return typeof uiPrefs !== 'undefined' && Boolean(uiPrefs && uiPrefs.globalPrivacyMasked);
+}
+
+function isMaskActive(localHiddenFlag = false) {
+  return isGlobalPrivacyActive() || Boolean(localHiddenFlag);
+}
+
+function formatMoneyDisplay(val, localHiddenFlag = false, prefix = '') {
+  if (isMaskActive(localHiddenFlag)) return 'Rp ••••••';
+  return `${prefix}${formatCurrency(val)}`;
+}
+
+function getActiveAccounts(preserveAccountId = null) {
+  if (typeof accounts === 'undefined' || !Array.isArray(accounts)) return [];
+  return accounts.filter(a => !a.isArchived || (preserveAccountId && a.id === preserveAccountId));
+}
+
+function getChartThemeColors() {
+  const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+  return {
+    isDark,
+    textColor: isDark ? '#cbd5e1' : '#475569',
+    mutedTextColor: isDark ? '#94a3b8' : '#64748b',
+    gridColor: isDark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(148, 163, 184, 0.2)',
+    totalLineColor: isDark ? '#e2e8f0' : '#0f172a',
+    cardBorderColor: isDark ? '#1e293b' : '#ffffff'
+  };
+}
+
+function buildSparklineSvg(values, strokeColor = '#10b981') {
+  const nums = Array.isArray(values) ? values.map(v => Number(v) || 0) : [];
+  if (nums.length < 2) return '';
+  const w = 112;
+  const h = 26;
+  const padY = 3;
+  const minVal = Math.min(...nums);
+  const maxVal = Math.max(...nums);
+  const span = maxVal - minVal;
+  const points = nums.map((v, i) => {
+    const x = nums.length === 1 ? w / 2 : (i / (nums.length - 1)) * w;
+    const y = span === 0 ? h / 2 : (h - padY) - ((v - minVal) / span) * (h - padY * 2);
+    return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+  });
+  const polylinePoints = points.map(p => `${p[0]},${p[1]}`).join(' ');
+  const areaPath = `M 0,${h} L ` + points.map(p => `${p[0]},${p[1]}`).join(' L ') + ` L ${w},${h} Z`;
+  const lastPt = points[points.length - 1];
+  return `
+    <svg viewBox="0 0 ${w} ${h}" class="w-full h-7 overflow-visible" preserveAspectRatio="none" aria-hidden="true">
+      <path d="${areaPath}" fill="${strokeColor}" fill-opacity="0.12"></path>
+      <polyline fill="none" stroke="${strokeColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${polylinePoints}"></polyline>
+      <circle cx="${lastPt[0]}" cy="${lastPt[1]}" r="2.6" fill="${strokeColor}"></circle>
+    </svg>
+  `;
+}
+
+function detectCsvDelimiter(text) {
+  const sampleLines = String(text || '').split(/\r?\n/).filter(l => l.trim().length > 0).slice(0, 6);
+  const candidates = [',', ';', '\t'];
+  let bestDelim = ',';
+  let bestScore = -1;
+  candidates.forEach(delim => {
+    let counts = sampleLines.map(line => {
+      let inQuotes = false;
+      let count = 0;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') inQuotes = !inQuotes;
+        else if (ch === delim && !inQuotes) count++;
+      }
+      return count;
+    });
+    const minCount = counts.length ? Math.min(...counts) : 0;
+    const sumCount = counts.reduce((a, b) => a + b, 0);
+    const score = (minCount > 0 ? 100 : 0) + sumCount;
+    if (score > bestScore && sumCount > 0) {
+      bestScore = score;
+      bestDelim = delim;
+    }
+  });
+  return bestDelim;
+}
+
+function parseCsvRows(rawText) {
+  const text = String(rawText || '').replace(/^\uFEFF/, '');
+  const delim = detectCsvDelimiter(text);
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === delim) {
+        row.push(cell.trim());
+        cell = '';
+      } else if (ch === '\r' && next === '\n') {
+        row.push(cell.trim());
+        if (row.some(c => c !== '')) rows.push(row);
+        row = [];
+        cell = '';
+        i++;
+      } else if (ch === '\n' || ch === '\r') {
+        row.push(cell.trim());
+        if (row.some(c => c !== '')) rows.push(row);
+        row = [];
+        cell = '';
+      } else {
+        cell += ch;
+      }
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell.trim());
+    if (row.some(c => c !== '')) rows.push(row);
+  }
+  return { delimiter: delim, rows };
+}
+
+function parseFlexibleNumber(raw) {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+  let str = String(raw ?? '').trim();
+  if (!str) return NaN;
+  let negative = false;
+  if (/^\(.*\)$/.test(str)) {
+    negative = true;
+    str = str.slice(1, -1).trim();
+  }
+  if (str.startsWith('-')) {
+    negative = true;
+    str = str.slice(1).trim();
+  } else if (str.startsWith('+')) {
+    str = str.slice(1).trim();
+  }
+  str = str.replace(/rp|idr|\s+/gi, '');
+  str = str.replace(/[^0-9.,]/g, '');
+  if (!str) return NaN;
+
+  const lastComma = str.lastIndexOf(',');
+  const lastDot = str.lastIndexOf('.');
+  let normalized = str;
+
+  if (lastComma !== -1 && lastDot !== -1) {
+    if (lastComma > lastDot) {
+      normalized = str.replace(/\./g, '').replace(',', '.');
+    } else {
+      normalized = str.replace(/,/g, '');
+    }
+  } else if (lastComma !== -1) {
+    const afterComma = str.slice(lastComma + 1);
+    const commaCount = (str.match(/,/g) || []).length;
+    if (commaCount === 1 && afterComma.length <= 2) {
+      normalized = str.replace(',', '.');
+    } else {
+      normalized = str.replace(/,/g, '');
+    }
+  } else if (lastDot !== -1) {
+    const afterDot = str.slice(lastDot + 1);
+    const dotCount = (str.match(/\./g) || []).length;
+    if (dotCount === 1 && afterDot.length <= 2) {
+      normalized = str;
+    } else {
+      normalized = str.replace(/\./g, '');
+    }
+  }
+
+  const num = parseFloat(normalized);
+  if (isNaN(num)) return NaN;
+  return negative ? -num : num;
+}
+
+function parseFlexibleDate(raw) {
+  if (raw === null || raw === undefined || raw === '') return '';
+  if (raw instanceof Date && !isNaN(raw.getTime())) {
+    return getLocalDateStr(raw);
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 25569 && raw < 80000) {
+    const utcDays = Math.floor(raw - 25569);
+    const dt = new Date(utcDays * 86400 * 1000);
+    if (!isNaN(dt.getTime())) {
+      const y = dt.getUTCFullYear();
+      const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(dt.getUTCDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+  }
+
+  const str = String(raw).trim();
+  const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    const y = parseInt(isoMatch[1], 10);
+    const m = parseInt(isoMatch[2], 10);
+    const d = parseInt(isoMatch[3], 10);
+    if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  const dmyMatch = str.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
+  if (dmyMatch) {
+    let first = parseInt(dmyMatch[1], 10);
+    let second = parseInt(dmyMatch[2], 10);
+    let year = parseInt(dmyMatch[3], 10);
+    if (year < 100) year += 2000;
+    let day = first;
+    let month = second;
+    if (second > 12 && first <= 12) {
+      month = first;
+      day = second;
+    }
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  const monthMap = {
+    jan: 1, januari: 1, january: 1,
+    feb: 2, februari: 2, february: 2,
+    mar: 3, maret: 3, march: 3,
+    apr: 4, april: 4,
+    mei: 5, may: 5,
+    jun: 6, juni: 6, june: 6,
+    jul: 7, juli: 7, july: 7,
+    agu: 8, agt: 8, agustus: 8, aug: 8, august: 8,
+    sep: 9, sept: 9, september: 9,
+    okt: 10, oktober: 10, oct: 10, october: 10,
+    nov: 11, november: 11,
+    des: 12, desember: 12, dec: 12, december: 12
+  };
+  const namedMatch = str.match(/^(\d{1,2})[\s-]+([a-zA-Z]+)[\s,-]+(\d{2,4})/);
+  if (namedMatch) {
+    const day = parseInt(namedMatch[1], 10);
+    const mKey = namedMatch[2].toLowerCase();
+    let year = parseInt(namedMatch[3], 10);
+    if (year < 100) year += 2000;
+    const month = monthMap[mKey];
+    if (month && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return getLocalDateStr(parsed);
+  }
+  return '';
+}
+
+

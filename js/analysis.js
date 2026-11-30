@@ -13,17 +13,125 @@ function setAnalysisScope(scope) {
   const wrapY = document.getElementById('ana-year-wrap');
 
   if (scope === 'month') {
-    if (btnM) btnM.className = 'px-3 py-1 text-xs font-bold rounded bg-emerald-600 text-white transition';
-    if (btnY) btnY.className = 'px-3 py-1 text-xs font-bold rounded text-slate-600 hover:text-slate-900 transition';
+    if (btnM) btnM.className = 'px-2.5 sm:px-3 py-1 text-xs font-bold rounded bg-emerald-600 text-white transition whitespace-nowrap';
+    if (btnY) btnY.className = 'px-2.5 sm:px-3 py-1 text-xs font-bold rounded text-slate-600 hover:text-slate-900 transition whitespace-nowrap';
     if (wrapM) wrapM.classList.remove('hidden');
     if (wrapY) wrapY.classList.add('hidden');
   } else {
-    if (btnY) btnY.className = 'px-3 py-1 text-xs font-bold rounded bg-emerald-600 text-white transition';
-    if (btnM) btnM.className = 'px-3 py-1 text-xs font-bold rounded text-slate-600 hover:text-slate-900 transition';
+    if (btnY) btnY.className = 'px-2.5 sm:px-3 py-1 text-xs font-bold rounded bg-emerald-600 text-white transition whitespace-nowrap';
+    if (btnM) btnM.className = 'px-2.5 sm:px-3 py-1 text-xs font-bold rounded text-slate-600 hover:text-slate-900 transition whitespace-nowrap';
     if (wrapY) wrapY.classList.remove('hidden');
     if (wrapM) wrapM.classList.add('hidden');
   }
   renderAnalysisView();
+}
+
+function getPreviousPeriodPrefixes(scope, filterPrefix) {
+  if (scope === 'year') {
+    const y = parseInt(filterPrefix, 10) || curYear;
+    const prevY = y - 1;
+    return {
+      momPrefix: null,
+      momLabel: 'N/A',
+      yoyPrefix: String(prevY),
+      yoyLabel: `Tahun ${prevY}`
+    };
+  }
+  const parts = String(filterPrefix || '').split('-').map(Number);
+  const y = parts[0] || curYear;
+  const m = parts[1] || parseInt(curMonth, 10) || 1;
+  const prevMonthDate = new Date(y, m - 2, 1);
+  const momY = prevMonthDate.getFullYear();
+  const momM = prevMonthDate.getMonth() + 1;
+  const momPrefix = `${momY}-${String(momM).padStart(2, '0')}`;
+  const momLabel = `${monthShortID[momM - 1]} ${momY}`;
+  const yoyPrefix = `${y - 1}-${String(m).padStart(2, '0')}`;
+  const yoyLabel = `${monthShortID[m - 1]} ${y - 1}`;
+  return { momPrefix, momLabel, yoyPrefix, yoyLabel };
+}
+
+function computePeriodCashflowSummary(prefix) {
+  if (!prefix) return null;
+  const txs = transactions.filter(t => t.date && t.date.startsWith(prefix));
+  let totalInflow = 0;
+  let totalOutflow = 0;
+  const expCatSums = {};
+  const incCatSums = {};
+
+  txs.forEach(t => {
+    const amt = parseFloat(t.amount) || 0;
+    const fee = parseFloat(t.adminFee) || 0;
+    if (t.type === 'income') {
+      totalInflow += amt;
+      getTxCategoryEntries(t).forEach(en => {
+        const cat = resolveEffectiveTxCategory('income', en.categoryId);
+        const cid = cat ? cat.id : en.categoryId;
+        incCatSums[cid] = (incCatSums[cid] || 0) + en.amount;
+      });
+    } else if (t.type === 'expense') {
+      totalOutflow += amt;
+      getTxCategoryEntries(t).forEach(en => {
+        const cat = resolveEffectiveTxCategory('expense', en.categoryId);
+        const cid = cat ? cat.id : en.categoryId;
+        expCatSums[cid] = (expCatSums[cid] || 0) + en.amount;
+      });
+    } else if (t.type === 'transfer' && fee > 0) {
+      totalOutflow += fee;
+    }
+  });
+
+  const netCashFlow = totalInflow - totalOutflow;
+  const savingRatio = totalInflow > 0 ? ((netCashFlow / totalInflow) * 100) : 0;
+  return {
+    prefix,
+    txCount: txs.length,
+    totalInflow,
+    totalOutflow,
+    netCashFlow,
+    savingRatio,
+    expCatSums,
+    incCatSums
+  };
+}
+
+function formatCompareBadgeHtml(tagLabel, curVal, prevSummary, prevVal, opts = {}) {
+  const { isPctPoints = false, higherIsBetter = true, hidden = false } = opts;
+  if (!prevSummary) {
+    return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-400 font-semibold">${escapeHtml(tagLabel)}: N/A</span>`;
+  }
+  if (prevSummary.txCount === 0) {
+    return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-400 font-medium">${escapeHtml(tagLabel)}: Belum ada data</span>`;
+  }
+  if (hidden) {
+    return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-semibold">${escapeHtml(tagLabel)}: •••</span>`;
+  }
+
+  const diff = curVal - prevVal;
+  if (isPctPoints) {
+    const sign = diff > 0 ? '+' : '';
+    const isGood = diff >= 0;
+    const tone = Math.abs(diff) < 0.05
+      ? 'bg-slate-100 text-slate-600'
+      : (isGood ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70' : 'bg-rose-50 text-rose-700 border border-rose-200/70');
+    return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded ${tone} font-bold">${escapeHtml(tagLabel)}: ${sign}${diff.toFixed(1)}% pts</span>`;
+  }
+
+  let pctText = '';
+  if (Math.abs(prevVal) > 0) {
+    const pct = (diff / Math.abs(prevVal)) * 100;
+    pctText = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+  } else if (curVal !== 0) {
+    pctText = curVal > 0 ? '+100%' : '-100%';
+  } else {
+    pctText = '0%';
+  }
+
+  const isGood = higherIsBetter ? diff >= 0 : diff <= 0;
+  const tone = Math.abs(diff) < 1
+    ? 'bg-slate-100 text-slate-600'
+    : (isGood ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70' : 'bg-rose-50 text-rose-700 border border-rose-200/70');
+  const arrow = Math.abs(diff) < 1 ? '=' : (diff > 0 ? '↑' : '↓');
+  return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded ${tone} font-bold" title="Selisih: ${diff >= 0 ? '+' : '-'}${formatCurrency(Math.abs(diff))}">${escapeHtml(tagLabel)}: ${arrow} ${pctText}</span>`;
 }
 
 function renderAnalysisView() {
@@ -46,18 +154,39 @@ function renderAnalysisView() {
 
   periodTxs.forEach(t => {
     const amt = parseFloat(t.amount) || 0;
-    const cat = categories.find(c => c.id === t.categoryId);
-    const cls = cat?.expenseClass || 'dynamic';
-
     if (t.type === 'income') {
       totalInflow += amt;
-      if (cls === 'fixed') fixedIncome += amt;
-      else dynamicIncome += amt;
+      const entries = getTxCategoryEntries(t);
+      if (entries.length === 0) {
+        dynamicIncome += amt;
+      } else {
+        let allocated = 0;
+        entries.forEach(en => {
+          const cat = resolveEffectiveTxCategory('income', en.categoryId);
+          const cls = cat?.expenseClass || 'dynamic';
+          if (cls === 'fixed') fixedIncome += en.amount;
+          else dynamicIncome += en.amount;
+          allocated += en.amount;
+        });
+        if (amt > allocated) dynamicIncome += (amt - allocated);
+      }
     } else if (t.type === 'expense') {
       totalOutflow += amt;
-      if (cls === 'fixed') fixedExpense += amt;
-      else if (cls === 'periodic') periodicExpense += amt;
-      else dynamicExpense += amt;
+      const entries = getTxCategoryEntries(t);
+      if (entries.length === 0) {
+        dynamicExpense += amt;
+      } else {
+        let allocated = 0;
+        entries.forEach(en => {
+          const cat = resolveEffectiveTxCategory('expense', en.categoryId);
+          const cls = cat?.expenseClass || 'dynamic';
+          if (cls === 'fixed') fixedExpense += en.amount;
+          else if (cls === 'periodic') periodicExpense += en.amount;
+          else dynamicExpense += en.amount;
+          allocated += en.amount;
+        });
+        if (amt > allocated) dynamicExpense += (amt - allocated);
+      }
     } else if (t.type === 'transfer') {
       const fee = parseFloat(t.adminFee) || 0;
       if (fee > 0) {
@@ -69,10 +198,13 @@ function renderAnalysisView() {
 
   const netCashFlow = totalInflow - totalOutflow;
   const savingRatio = totalInflow > 0 ? ((netCashFlow / totalInflow) * 100) : 0;
+  const hideAnaIncome = isMaskActive(dashPrivacy.income);
+  const hideAnaExpense = isMaskActive(dashPrivacy.expense);
+  const hideBoth = isMaskActive(dashPrivacy.income || dashPrivacy.expense);
 
   const netEl = document.getElementById('ana-net-cashflow');
   if (netEl) {
-    if (dashPrivacy.income || dashPrivacy.expense) {
+    if (hideBoth) {
       netEl.textContent = 'Rp ••••••';
       netEl.className = 'text-2xl font-bold mt-2 text-slate-800';
     } else {
@@ -81,16 +213,16 @@ function renderAnalysisView() {
     }
   }
 
-  setText('ana-total-inflow', dashPrivacy.income ? 'Rp ••••••' : `+${formatCurrency(totalInflow)}`);
-  setText('ana-inflow-fixed-desc', dashPrivacy.income ? 'Tetap: Rp •••••• | Dinamis: Rp ••••••' : `Tetap: ${formatCurrency(fixedIncome)} | Dinamis: ${formatCurrency(dynamicIncome)}`);
-  setText('ana-total-outflow', dashPrivacy.expense ? 'Rp ••••••' : `-${formatCurrency(totalOutflow)}`);
+  setText('ana-total-inflow', hideAnaIncome ? 'Rp ••••••' : `+${formatCurrency(totalInflow)}`);
+  setText('ana-inflow-fixed-desc', hideAnaIncome ? 'Tetap: Rp •••••• | Dinamis: Rp ••••••' : `Tetap: ${formatCurrency(fixedIncome)} | Dinamis: ${formatCurrency(dynamicIncome)}`);
+  setText('ana-total-outflow', hideAnaExpense ? 'Rp ••••••' : `-${formatCurrency(totalOutflow)}`);
 
   const savingRatioEl = document.getElementById('ana-saving-ratio');
   const badgeEl = document.getElementById('ana-saving-badge');
   const descEl = document.getElementById('ana-saving-desc');
 
   if (savingRatioEl) {
-    savingRatioEl.textContent = (dashPrivacy.income || dashPrivacy.expense) ? '••%' : `${savingRatio.toFixed(1)}%`;
+    savingRatioEl.textContent = hideBoth ? '••%' : `${savingRatio.toFixed(1)}%`;
   }
   if (badgeEl && descEl) {
     if (savingRatio >= 30) {
@@ -116,15 +248,41 @@ function renderAnalysisView() {
     }
   }
 
+  // Perbandingan Periode (MoM & YoY)
+  const cmpPrefixes = getPreviousPeriodPrefixes(analysisScope, filterPrefix);
+  const momSummary = cmpPrefixes.momPrefix ? computePeriodCashflowSummary(cmpPrefixes.momPrefix) : null;
+  const yoySummary = cmpPrefixes.yoyPrefix ? computePeriodCashflowSummary(cmpPrefixes.yoyPrefix) : null;
+
+  const setCompareHtml = (id, html) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = html;
+  };
+  setCompareHtml('ana-saving-compare', [
+    analysisScope === 'month' ? formatCompareBadgeHtml('MoM', savingRatio, momSummary, momSummary?.savingRatio || 0, { isPctPoints: true, higherIsBetter: true, hidden: hideBoth }) : '',
+    formatCompareBadgeHtml('YoY', savingRatio, yoySummary, yoySummary?.savingRatio || 0, { isPctPoints: true, higherIsBetter: true, hidden: hideBoth })
+  ].filter(Boolean).join(''));
+  setCompareHtml('ana-net-compare', [
+    analysisScope === 'month' ? formatCompareBadgeHtml('MoM', netCashFlow, momSummary, momSummary?.netCashFlow || 0, { higherIsBetter: true, hidden: hideBoth }) : '',
+    formatCompareBadgeHtml('YoY', netCashFlow, yoySummary, yoySummary?.netCashFlow || 0, { higherIsBetter: true, hidden: hideBoth })
+  ].filter(Boolean).join(''));
+  setCompareHtml('ana-inflow-compare', [
+    analysisScope === 'month' ? formatCompareBadgeHtml('MoM', totalInflow, momSummary, momSummary?.totalInflow || 0, { higherIsBetter: true, hidden: hideAnaIncome }) : '',
+    formatCompareBadgeHtml('YoY', totalInflow, yoySummary, yoySummary?.totalInflow || 0, { higherIsBetter: true, hidden: hideAnaIncome })
+  ].filter(Boolean).join(''));
+  setCompareHtml('ana-outflow-compare', [
+    analysisScope === 'month' ? formatCompareBadgeHtml('MoM', totalOutflow, momSummary, momSummary?.totalOutflow || 0, { higherIsBetter: false, hidden: hideAnaExpense }) : '',
+    formatCompareBadgeHtml('YoY', totalOutflow, yoySummary, yoySummary?.totalOutflow || 0, { higherIsBetter: false, hidden: hideAnaExpense })
+  ].filter(Boolean).join(''));
+
   const fixedPct = totalOutflow > 0 ? ((fixedExpense / totalOutflow) * 100).toFixed(1) : 0;
   const periodicPct = totalOutflow > 0 ? ((periodicExpense / totalOutflow) * 100).toFixed(1) : 0;
   const dynamicPct = totalOutflow > 0 ? ((dynamicExpense / totalOutflow) * 100).toFixed(1) : 0;
 
-  setText('ana-fixed-exp', dashPrivacy.expense ? 'Rp ••••••' : formatCurrency(fixedExpense));
+  setText('ana-fixed-exp', hideAnaExpense ? 'Rp ••••••' : formatCurrency(fixedExpense));
   setText('ana-fixed-pct', `${fixedPct}% dari pengeluaran`);
-  setText('ana-periodic-exp', dashPrivacy.expense ? 'Rp ••••••' : formatCurrency(periodicExpense));
+  setText('ana-periodic-exp', hideAnaExpense ? 'Rp ••••••' : formatCurrency(periodicExpense));
   setText('ana-periodic-pct', `${periodicPct}% dari pengeluaran`);
-  setText('ana-dynamic-exp', dashPrivacy.expense ? 'Rp ••••••' : formatCurrency(dynamicExpense));
+  setText('ana-dynamic-exp', hideAnaExpense ? 'Rp ••••••' : formatCurrency(dynamicExpense));
   setText('ana-dynamic-pct', `${dynamicPct}% dari pengeluaran`);
 
   const setWidth = (id, pct) => { const el = document.getElementById(id); if (el) el.style.width = `${pct}%`; };
@@ -141,7 +299,10 @@ function renderAnalysisView() {
       rankContainer.innerHTML = `<div class="text-xs text-slate-400 py-6 text-center">Belum ada pengeluaran pada periode ini.</div>`;
     } else {
       rankContainer.innerHTML = rankedList.map((tx, idx) => {
-        const cat = categories.find(c => c.id === tx.categoryId)?.name || 'Kategori';
+        const isSplit = Array.isArray(tx.splits) && tx.splits.length >= 2;
+        const cat = isSplit
+          ? `Split (${tx.splits.length} Kategori)`
+          : (resolveEffectiveTxCategory('expense', tx.categoryId)?.name || 'Kategori');
         const pct = totalOutflow > 0 ? ((parseFloat(tx.amount) / totalOutflow) * 100).toFixed(1) : 0;
         return `
           <div class="flex items-center justify-between p-2.5 rounded-xl border border-slate-100 bg-slate-50/50">
@@ -153,7 +314,7 @@ function renderAnalysisView() {
               </div>
             </div>
             <div class="text-right">
-              <div class="text-sm font-bold text-rose-600">${formatCurrency(tx.amount)}</div>
+              <div class="text-sm font-bold text-rose-600">${hideAnaExpense ? 'Rp ••••••' : formatCurrency(tx.amount)}</div>
               <div class="text-[10px] text-slate-400 font-semibold">${pct}% total belanja</div>
             </div>
           </div>
@@ -162,51 +323,72 @@ function renderAnalysisView() {
     }
   }
 
+  const categoryTotalsAll = {};
+  const categoryCountsAll = {};
+  transactions.forEach(t => {
+    if (t.type !== 'expense') return;
+    getTxCategoryEntries(t).forEach(en => {
+      const cat = resolveEffectiveTxCategory('expense', en.categoryId);
+      const cid = cat ? cat.id : en.categoryId;
+      categoryTotalsAll[cid] = (categoryTotalsAll[cid] || 0) + en.amount;
+      categoryCountsAll[cid] = (categoryCountsAll[cid] || 0) + 1;
+    });
+  });
   const categoryAverages = {};
-  categories.filter(c => c.type === 'expense').forEach(c => {
-    const catTxs = transactions.filter(t => t.type === 'expense' && t.categoryId === c.id);
-    const catSum = catTxs.reduce((acc, t) => acc + (parseFloat(t.amount) || 0), 0);
-    categoryAverages[c.id] = catTxs.length > 0 ? (catSum / catTxs.length) : 0;
+  Object.keys(categoryTotalsAll).forEach(cid => {
+    categoryAverages[cid] = categoryCountsAll[cid] > 0 ? (categoryTotalsAll[cid] / categoryCountsAll[cid]) : 0;
   });
 
-  const abnormalTxs = expenseTxs.filter(tx => {
-    const avg = categoryAverages[tx.categoryId] || 0;
-    const amt = parseFloat(tx.amount) || 0;
-    return (avg > 0 && amt > (2.5 * avg) && amt >= 150000);
+  const abnormalEntries = [];
+  expenseTxs.forEach(tx => {
+    let bestMatch = null;
+    getTxCategoryEntries(tx).forEach(en => {
+      const cat = resolveEffectiveTxCategory('expense', en.categoryId);
+      const cid = cat ? cat.id : en.categoryId;
+      const avg = categoryAverages[cid] || 0;
+      if (avg > 0 && en.amount > (2.5 * avg) && en.amount >= 150000) {
+        const ratio = en.amount / avg;
+        if (!bestMatch || ratio > bestMatch.ratio) {
+          bestMatch = {
+            tx,
+            catName: cat?.name || 'Kategori',
+            amount: en.amount,
+            avg,
+            ratio
+          };
+        }
+      }
+    });
+    if (bestMatch) abnormalEntries.push(bestMatch);
   });
 
   const abnormalContainer = document.getElementById('analysis-abnormal-list');
   if (abnormalContainer) {
-    if (abnormalTxs.length === 0) {
+    if (abnormalEntries.length === 0) {
       abnormalContainer.innerHTML = `<div class="text-xs text-slate-400 py-6 text-center">Pengeluaran teratur. Tidak ada anomali lonjakan ekstrem.</div>`;
     } else {
-      abnormalContainer.innerHTML = abnormalTxs.map(tx => {
-        const cat = categories.find(c => c.id === tx.categoryId)?.name || 'Kategori';
-        const avg = categoryAverages[tx.categoryId] || 0;
-        const ratio = (parseFloat(tx.amount) / avg).toFixed(1);
-        return `
-          <div class="p-2.5 rounded-xl border border-rose-100 bg-rose-50/50 flex items-center justify-between">
-            <div>
-              <div class="text-xs font-bold text-rose-900">${escapeHtml(tx.note) || cat} (${tx.date})</div>
-              <div class="text-[11px] text-rose-700 font-medium">Melompat <strong>${ratio}x lebih besar</strong> dari rata-rata ${cat} (${formatCurrency(avg)})</div>
-            </div>
-            <div class="text-right">
-              <span class="text-xs font-bold text-rose-800">${formatCurrency(tx.amount)}</span>
-            </div>
+      abnormalContainer.innerHTML = abnormalEntries.map(({ tx, catName, amount, avg, ratio }) => `
+        <div class="p-2.5 rounded-xl border border-rose-100 bg-rose-50/50 flex items-center justify-between">
+          <div>
+            <div class="text-xs font-bold text-rose-900">${escapeHtml(tx.note) || escapeHtml(catName)} (${escapeHtml(tx.date)})</div>
+            <div class="text-[11px] text-rose-700 font-medium">Melompat <strong>${ratio.toFixed(1)}x lebih besar</strong> dari rata-rata ${escapeHtml(catName)} (${hideAnaExpense ? 'Rp ••••••' : formatCurrency(avg)})</div>
           </div>
-        `;
-      }).join('');
+          <div class="text-right">
+            <span class="text-xs font-bold text-rose-800">${hideAnaExpense ? 'Rp ••••••' : formatCurrency(amount)}</span>
+          </div>
+        </div>
+      `).join('');
     }
   }
 	  
-	  // ==================== KALKULATOR DANA DARURAT (IDE #5) ====================
+	  // ==================== KALKULATOR DANA DARURAT (IDE #5 — STRICTLY LIKUID) ====================
   let totalLiquidAssets = 0;
   accounts.forEach(a => {
     if (['Bank', 'E-Wallet', 'Cash'].includes(a.type)) {
       totalLiquidAssets += (parseFloat(a.initialBalance) || 0);
     }
   });
-  // Hitung mutasi aset likuid
+  // Hitung mutasi aset likuid (tidak menyertakan investmentAssets non-likuid)
   transactions.forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
@@ -222,8 +404,8 @@ function renderAnalysisView() {
   const mandatoryMonthlyCost = ((fixedExpense + periodicExpense) || totalOutflow || emergencyDivisor) / emergencyDivisor;
   const survivalMonths = Math.max(0, (totalLiquidAssets / mandatoryMonthlyCost)).toFixed(1);
 
-  setText('emg-fund-liquid', formatCurrency(totalLiquidAssets));
-  setText('emg-fund-cost', formatCurrency(mandatoryMonthlyCost));
+  setText('emg-fund-liquid', isGlobalPrivacyActive() ? 'Rp ••••••' : formatCurrency(totalLiquidAssets));
+  setText('emg-fund-cost', hideAnaExpense ? 'Rp ••••••' : formatCurrency(mandatoryMonthlyCost));
   setText('emg-fund-months', `${survivalMonths} Bulan`);
 
   const emgBadge = document.getElementById('emg-fund-badge');
@@ -253,12 +435,97 @@ function renderAnalysisView() {
     }
   }
 
+  // ==================== B2: CATATAN KEWAJIBAN TAGIHAN REMINDER BULAN BERJALAN ====================
+  const billsNoteEl = document.getElementById('ana-upcoming-bills-note');
+  if (billsNoteEl) {
+    const billSummary = (analysisScope === 'month' && typeof getCurrentMonthBillObligationSummary === 'function')
+      ? getCurrentMonthBillObligationSummary(filterPrefix)
+      : null;
+    if (billSummary && billSummary.count > 0) {
+      const hideAnaBills = isMaskActive(typeof isBillsHidden !== 'undefined' ? isBillsHidden : false);
+      billsNoteEl.classList.remove('hidden');
+      billsNoteEl.innerHTML = `
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="calendar-clock" class="w-4 h-4 text-amber-600 shrink-0"></i>
+          <span>Terdapat <strong>${billSummary.count} tagihan reminder</strong> jatuh tempo periode ini dengan total kewajiban <strong>${hideAnaBills ? 'Rp ••••••' : formatCurrency(billSummary.totalDue)}</strong>.</span>
+        </div>
+        <button type="button" onclick="openReminderCalendarShortcut()" class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] inline-flex items-center gap-1 transition shrink-0">
+          <i data-lucide="calendar-days" class="w-3.5 h-3.5"></i> Lihat Kalender Tagihan
+        </button>
+      `;
+    } else {
+      billsNoteEl.classList.add('hidden');
+      billsNoteEl.innerHTML = '';
+    }
+  }
+
   // ==================== RENDER KALENDER DOT & HABIT TRACKER ====================
   renderAnalysisCalendarDots(filterPrefix, periodTxs);
   renderAnalysisHabitTracker(periodTxs);
 
-  renderAnalysisSummaryBreakdown(filterPrefix, periodTxs);
+  renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary);
+  renderAnalysisTagSummary(filterPrefix, periodTxs);
   lucide.createIcons();
+}
+
+function renderAnalysisTagSummary(filterPrefix, periodTxs) {
+  const sectionEl = document.getElementById('ana-tags-section');
+  const listEl = document.getElementById('ana-tags-summary');
+  const badgeEl = document.getElementById('ana-tags-count-badge');
+  if (!sectionEl || !listEl) return;
+
+  const tagMap = new Map();
+  periodTxs.forEach(tx => {
+    const tags = normalizeTxTags(tx.tags);
+    if (tags.length === 0) return;
+    const amt = parseFloat(tx.amount) || 0;
+    const fee = parseFloat(tx.adminFee) || 0;
+    tags.forEach(tag => {
+      const key = tag.toLowerCase();
+      if (!tagMap.has(key)) {
+        tagMap.set(key, { name: tag, count: 0, totalIn: 0, totalOut: 0 });
+      }
+      const entry = tagMap.get(key);
+      entry.count++;
+      if (tx.type === 'income') entry.totalIn += amt;
+      else if (tx.type === 'expense') entry.totalOut += amt;
+      else if (tx.type === 'transfer' && fee > 0) entry.totalOut += fee;
+    });
+  });
+
+  const sortedTags = Array.from(tagMap.values()).sort((a, b) => (b.totalOut + b.totalIn) - (a.totalOut + a.totalIn) || b.count - a.count);
+  if (badgeEl) badgeEl.textContent = `${sortedTags.length} Tag`;
+
+  if (sortedTags.length === 0) {
+    sectionEl.classList.add('hidden');
+    listEl.innerHTML = '';
+    return;
+  }
+
+  sectionEl.classList.remove('hidden');
+  listEl.innerHTML = sortedTags.map(t => {
+    const paramStr = analysisScope === 'year'
+      ? `{ tag: '${escapeHtml(t.name)}', year: '${escapeHtml(filterPrefix)}' }`
+      : `{ tag: '${escapeHtml(t.name)}', month: '${escapeHtml(filterPrefix)}' }`;
+    return `
+      <div onclick="drillDownToTransactions(${paramStr})" class="p-3.5 rounded-xl border border-indigo-100 bg-indigo-50/40 hover:bg-indigo-50 cursor-pointer transition space-y-2">
+        <div class="flex items-center justify-between gap-2 min-w-0">
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-600 text-white text-xs font-bold min-w-0 max-w-[72%] truncate whitespace-nowrap">#${escapeHtml(t.name)}</span>
+          <span class="text-[11px] font-semibold text-indigo-800 whitespace-nowrap shrink-0">${t.count}x Trx</span>
+        </div>
+        <div class="flex items-center justify-between text-xs pt-1 border-t border-indigo-100/80">
+          <div>
+            <span class="text-[10px] text-slate-400 block">Keluar</span>
+            <strong class="text-rose-600">${formatMoneyDisplay(t.totalOut, dashPrivacy.expense)}</strong>
+          </div>
+          <div class="text-right">
+            <span class="text-[10px] text-slate-400 block">Masuk</span>
+            <strong class="text-emerald-700">${formatMoneyDisplay(t.totalIn, dashPrivacy.income)}</strong>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
 }
 
 function drillDownToAnalysisMonth(year, monthNum) {
@@ -305,7 +572,7 @@ function sortYearlyAnalysisCategories(by) {
   renderAnalysisView();
 }
 
-function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
+function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = null) {
   const container = document.getElementById('ana-breakdown-content');
   const titleEl = document.getElementById('ana-breakdown-title');
   const subEl = document.getElementById('ana-breakdown-subtitle');
@@ -319,7 +586,7 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
     const monthLabel = `${monthNamesID[selMonth - 1]} ${selYear}`;
 
     if (titleEl) titleEl.innerHTML = `<i data-lucide="pie-chart" class="w-4 h-4 text-emerald-600 inline mr-1"></i> Rincian Kategori & Subkategori (${monthLabel})`;
-    if (subEl) subEl.textContent = 'Klik baris kategori untuk melihat subkategori. Biaya admin transfer dihitung sebagai pengeluaran.';
+    if (subEl) subEl.textContent = 'Klik baris kategori untuk melihat subkategori. Biaya admin transfer & transaksi split dihitung akurat.';
     if (badgeEl) badgeEl.textContent = 'Mode Bulanan';
 
     const expCatSums = {};
@@ -348,34 +615,39 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
         return;
       }
 
-      let cat = categories.find(c => c.id === t.categoryId);
-      if (cat && cat.type !== t.type) {
-        const altCat = categories.find(c => c.name.toLowerCase() === cat.name.toLowerCase() && c.type === t.type);
-        if (altCat) cat = altCat;
-      }
-      const catId = cat ? cat.id : t.categoryId;
-      const subKey = (t.subcategory && t.subcategory.trim()) ? t.subcategory.trim() : 'Tanpa Subkategori';
+      if (t.type === 'expense') totalExp += amt;
+      else if (t.type === 'income') totalInc += amt;
 
-      if (t.type === 'expense') {
-        totalExp += amt;
-        expCatSums[catId] = (expCatSums[catId] || 0) + amt;
-        expCatCounts[catId] = (expCatCounts[catId] || 0) + 1;
+      const entries = getTxCategoryEntries(t);
+      const seenCatInTx = new Set();
 
-        if (!expSubSums[catId]) expSubSums[catId] = {};
-        if (!expSubCounts[catId]) expSubCounts[catId] = {};
-        expSubSums[catId][subKey] = (expSubSums[catId][subKey] || 0) + amt;
-        expSubCounts[catId][subKey] = (expSubCounts[catId][subKey] || 0) + 1;
+      entries.forEach(en => {
+        const cat = resolveEffectiveTxCategory(t.type, en.categoryId);
+        const catId = cat ? cat.id : en.categoryId;
+        const subKey = (en.subcategory && en.subcategory.trim()) ? en.subcategory.trim() : 'Tanpa Subkategori';
 
-      } else if (t.type === 'income') {
-        totalInc += amt;
-        incCatSums[catId] = (incCatSums[catId] || 0) + amt;
-        incCatCounts[catId] = (incCatCounts[catId] || 0) + 1;
-
-        if (!incSubSums[catId]) incSubSums[catId] = {};
-        if (!incSubCounts[catId]) incSubCounts[catId] = {};
-        incSubSums[catId][subKey] = (incSubSums[catId][subKey] || 0) + amt;
-        incSubCounts[catId][subKey] = (incSubCounts[catId][subKey] || 0) + 1;
-      }
+        if (t.type === 'expense') {
+          expCatSums[catId] = (expCatSums[catId] || 0) + en.amount;
+          if (!seenCatInTx.has(catId)) {
+            expCatCounts[catId] = (expCatCounts[catId] || 0) + 1;
+            seenCatInTx.add(catId);
+          }
+          if (!expSubSums[catId]) expSubSums[catId] = {};
+          if (!expSubCounts[catId]) expSubCounts[catId] = {};
+          expSubSums[catId][subKey] = (expSubSums[catId][subKey] || 0) + en.amount;
+          expSubCounts[catId][subKey] = (expSubCounts[catId][subKey] || 0) + 1;
+        } else if (t.type === 'income') {
+          incCatSums[catId] = (incCatSums[catId] || 0) + en.amount;
+          if (!seenCatInTx.has(catId)) {
+            incCatCounts[catId] = (incCatCounts[catId] || 0) + 1;
+            seenCatInTx.add(catId);
+          }
+          if (!incSubSums[catId]) incSubSums[catId] = {};
+          if (!incSubCounts[catId]) incSubCounts[catId] = {};
+          incSubSums[catId][subKey] = (incSubSums[catId][subKey] || 0) + en.amount;
+          incSubCounts[catId][subKey] = (incSubCounts[catId][subKey] || 0) + 1;
+        }
+      });
     });
 
     let expenseCats = categories.filter(c => c.type === 'expense' && (expCatSums[c.id] || 0) > 0);
@@ -401,6 +673,8 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
         return `<div class="py-4 text-center text-slate-400 italic text-xs">Belum ada transaksi ${isExpense ? 'pengeluaran' : 'pemasukan'} di bulan ini.</div>`;
       }
 
+      const prevCatMap = momSummary ? (isExpense ? momSummary.expCatSums : momSummary.incCatSums) : null;
+
       return cats.map(c => {
         const val = sumMap[c.id] || 0;
         const pct = totalAmount > 0 ? ((val / totalAmount) * 100).toFixed(1) : 0;
@@ -408,6 +682,18 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
         const subMap = subMapCollection[c.id] || {};
         const subKeys = Object.keys(subMap).sort((a, b) => subMap[b] - subMap[a]);
         const catCount = (isExpense ? expCatCounts[c.id] : incCatCounts[c.id]) || 0;
+
+        const hideCatVal = isMaskActive(dashPrivacy[isExpense ? 'expense' : 'income']);
+        let momBadgeHtml = '';
+        if (prevCatMap && !hideCatVal) {
+          const prevVal = prevCatMap[c.id] || 0;
+          if (prevVal > 0) {
+            const diffPct = ((val - prevVal) / prevVal) * 100;
+            const isFavorable = isExpense ? diffPct <= 0 : diffPct >= 0;
+            const badgeCls = isFavorable ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700';
+            momBadgeHtml = `<span class="ml-1 inline-block px-1.5 py-0.2 rounded text-[9px] font-bold ${badgeCls}">${diffPct >= 0 ? '+' : ''}${diffPct.toFixed(0)}% MoM</span>`;
+          }
+        }
 
         return `
           <div class="py-1.5 border-b border-slate-100 last:border-b-0">
@@ -418,11 +704,11 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
                 </span>
                 <div>
                   <span class="font-semibold text-slate-800 text-xs sm:text-sm">${escapeHtml(c.name)}</span>
-                  <span class="text-[10px] text-slate-400 block">${catCount}x transaksi • ${pct}% total</span>
+                  <span class="text-[10px] text-slate-400 block">${catCount}x transaksi • ${pct}% total${momBadgeHtml}</span>
                 </div>
               </div>
               <span class="font-bold text-xs sm:text-sm ${isExpense ? 'text-rose-600' : 'text-emerald-600'}">
-                ${dashPrivacy[isExpense ? 'expense' : 'income'] ? 'Rp ••••••' : formatCurrency(val)}
+                ${hideCatVal ? 'Rp ••••••' : formatCurrency(val)}
               </span>
             </div>
 
@@ -437,7 +723,7 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
                   return `
                     <div class="flex items-center justify-between text-[11px] py-0.5">
                       <span class="text-slate-600">${escapeHtml(subKey)} <span class="text-[10px] text-slate-400">(${subCount}x • ${subPct}%)</span></span>
-                      <span class="font-semibold text-slate-800">${dashPrivacy[isExpense ? 'expense' : 'income'] ? 'Rp ••••••' : formatCurrency(subVal)}</span>
+                      <span class="font-semibold text-slate-800">${hideCatVal ? 'Rp ••••••' : formatCurrency(subVal)}</span>
                     </div>
                   `;
                 }).join('') : `<div class="text-[11px] text-slate-400 italic">Belum ada transaksi di subkategori ini.</div>`}
@@ -466,7 +752,7 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
         <div class="space-y-2 border border-rose-100 bg-rose-50/20 p-3.5 rounded-xl">
           <div class="flex items-center justify-between text-xs font-bold text-rose-900 border-b border-rose-100 pb-2">
             <span>Kategori Pengeluaran</span>
-            <span>Total (${dashPrivacy.expense ? 'Rp ••••••' : formatCurrency(totalExp)})</span>
+            <span>Total (${formatMoneyDisplay(totalExp, dashPrivacy.expense)})</span>
           </div>
           <div class="text-xs">
             ${renderCategoryBlock(expenseCats, expCatSums, expSubSums, totalExp, true)}
@@ -482,7 +768,7 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
                   </div>
                 </div>
                 <span class="font-bold text-xs sm:text-sm text-rose-600">
-                  ${dashPrivacy.expense ? 'Rp ••••••' : formatCurrency(totalTransferAdminFee)}
+                  ${formatMoneyDisplay(totalTransferAdminFee, dashPrivacy.expense)}
                 </span>
               </div>
             ` : ''}
@@ -493,7 +779,7 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
         <div class="space-y-2 border border-emerald-100 bg-emerald-50/20 p-3.5 rounded-xl">
           <div class="flex items-center justify-between text-xs font-bold text-emerald-900 border-b border-emerald-100 pb-2">
             <span>Kategori Pemasukan</span>
-            <span>Total (${dashPrivacy.income ? 'Rp ••••••' : formatCurrency(totalInc)})</span>
+            <span>Total (${formatMoneyDisplay(totalInc, dashPrivacy.income)})</span>
           </div>
           <div class="text-xs">
             ${renderCategoryBlock(incomeCats, incCatSums, incSubSums, totalInc, false)}
@@ -528,13 +814,18 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
     const elapsed = getElapsedMonthsCount(targetYearNum);
     const divisor = Math.max(1, elapsed);
 
+    const yearCatTotals = {};
+    transactions.forEach(tx => {
+      if (!tx.date || !tx.date.startsWith(targetYear) || tx.type === 'transfer') return;
+      getTxCategoryEntries(tx).forEach(en => {
+        const cat = resolveEffectiveTxCategory(tx.type, en.categoryId);
+        const cid = cat ? cat.id : en.categoryId;
+        yearCatTotals[cid] = (yearCatTotals[cid] || 0) + en.amount;
+      });
+    });
+
     const catAverages = categories.map(c => {
-      const totalCatSpend = transactions.reduce((sum, tx) => {
-        if (tx.type === c.type && tx.categoryId === c.id && tx.date && tx.date.startsWith(targetYear)) {
-          return sum + (parseFloat(tx.amount) || 0);
-        }
-        return sum;
-      }, 0);
+      const totalCatSpend = yearCatTotals[c.id] || 0;
       const avgSpend = elapsed > 0 ? (totalCatSpend / divisor) : 0;
       return { id: c.id, name: c.name, type: c.type, total: totalCatSpend, avg: avgSpend };
     });
@@ -569,9 +860,9 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
                 <td class="px-3.5 py-2.5 font-bold text-slate-800 flex items-center gap-1.5">
                   <span class="group-hover:text-emerald-700">${r.mName}</span>
                 </td>
-                <td class="px-3.5 py-2.5 text-right text-emerald-600 font-semibold">${dashPrivacy.income ? 'Rp ••••••' : `+${formatCurrency(r.in)}`}</td>
-                <td class="px-3.5 py-2.5 text-right text-rose-600 font-semibold">${dashPrivacy.expense ? 'Rp ••••••' : `-${formatCurrency(r.out)}`}</td>
-                <td class="px-3.5 py-2.5 text-right font-bold ${r.net >= 0 ? 'text-slate-900' : 'text-rose-600'}">${(dashPrivacy.income || dashPrivacy.expense) ? 'Rp ••••••' : (r.net >= 0 ? '+' : '') + formatCurrency(r.net)}</td>
+                <td class="px-3.5 py-2.5 text-right text-emerald-600 font-semibold">${isMaskActive(dashPrivacy.income) ? 'Rp ••••••' : `+${formatCurrency(r.in)}`}</td>
+                <td class="px-3.5 py-2.5 text-right text-rose-600 font-semibold">${isMaskActive(dashPrivacy.expense) ? 'Rp ••••••' : `-${formatCurrency(r.out)}`}</td>
+                <td class="px-3.5 py-2.5 text-right font-bold ${r.net >= 0 ? 'text-slate-900' : 'text-rose-600'}">${isMaskActive(dashPrivacy.income || dashPrivacy.expense) ? 'Rp ••••••' : (r.net >= 0 ? '+' : '') + formatCurrency(r.net)}</td>
                 <td class="px-3.5 py-2.5 text-center">
                   <span class="text-[11px] font-semibold text-emerald-600 group-hover:underline flex items-center justify-center gap-0.5">
                     Buka <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
@@ -612,7 +903,7 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs) {
               </div>
               <div class="text-right">
                 <span class="text-xs font-bold ${c.type === 'income' ? 'text-emerald-600' : 'text-rose-600'} block">
-                  ${dashPrivacy[c.type === 'income' ? 'income' : 'expense'] ? 'Rp ••••••' : formatCurrency(c.avg)}
+                  ${formatMoneyDisplay(c.avg, dashPrivacy[c.type === 'income' ? 'income' : 'expense'])}
                 </span>
                 <span class="text-[9px] text-slate-400">per bulan</span>
               </div>
@@ -734,11 +1025,14 @@ function renderAnalysisCalendarDots(filterPrefix, periodTxs) {
     // Periksa apakah di tanggal ini terdapat transaksi dari item yang sedang disorot
     let isHighlightedDate = false;
     if (activeHighlightedHabitItem && data && data.txs.length > 0) {
+      const targetLower = activeHighlightedHabitItem.trim().toLowerCase();
       isHighlightedDate = data.txs.some(tx => {
-        const subMatch = (tx.subcategory || '').trim().toLowerCase() === activeHighlightedHabitItem.trim().toLowerCase();
-        const cat = categories.find(c => c.id === tx.categoryId);
-        const catMatch = cat && cat.name.trim().toLowerCase() === activeHighlightedHabitItem.trim().toLowerCase();
-        return subMatch || catMatch;
+        return getTxCategoryEntries(tx).some(en => {
+          const subMatch = (en.subcategory || '').trim().toLowerCase() === targetLower;
+          const cat = resolveEffectiveTxCategory(tx.type, en.categoryId);
+          const catMatch = cat && cat.name.trim().toLowerCase() === targetLower;
+          return subMatch || catMatch;
+        });
       });
     }
 
@@ -859,10 +1153,13 @@ function renderAnalysisMonthlyCalendar(filterPrefix, periodTxs) {
     if (activeHighlightedHabitItem && data && data.txs.length > 0) {
       const targetLower = activeHighlightedHabitItem.trim().toLowerCase();
       data.txs.forEach(tx => {
-        const subMatch = (tx.subcategory || '').trim().toLowerCase() === targetLower;
-        const cat = categories.find(c => c.id === tx.categoryId);
-        const catMatch = cat && cat.name.trim().toLowerCase() === targetLower;
-        if (subMatch || catMatch) {
+        const matched = getTxCategoryEntries(tx).some(en => {
+          const subMatch = (en.subcategory || '').trim().toLowerCase() === targetLower;
+          const cat = resolveEffectiveTxCategory(tx.type, en.categoryId);
+          const catMatch = cat && cat.name.trim().toLowerCase() === targetLower;
+          return subMatch || catMatch;
+        });
+        if (matched) {
           isHighlightedMonth = true;
           highlightedCount++;
         }
@@ -879,7 +1176,7 @@ function renderAnalysisMonthlyCalendar(filterPrefix, periodTxs) {
     }
 
     const net = data ? (data.inSum - data.outSum) : 0;
-    const netText = (dashPrivacy.income || dashPrivacy.expense)
+    const netText = isMaskActive(dashPrivacy.income || dashPrivacy.expense)
       ? 'Rp ••••••'
       : `${net >= 0 ? '+' : '-'}${formatCurrency(Math.abs(net))}`;
 
@@ -959,16 +1256,16 @@ function renderCalendarExtraAnalytics(filterPrefix, periodTxs) {
       const mParts = peakMonthKey.split('-').map(Number);
       const mLabel = `${monthNamesID[(mParts[1] || 1) - 1]} ${mParts[0] || year}`;
       setText('stat-peak-day', mLabel);
-      setText('stat-peak-amount', dashPrivacy.expense ? 'Puncak: Rp ••••••' : `Puncak: ${formatCurrency(peakMonthAmount)}`);
+      setText('stat-peak-amount', isMaskActive(dashPrivacy.expense) ? 'Puncak: Rp ••••••' : `Puncak: ${formatCurrency(peakMonthAmount)}`);
     } else {
       setText('stat-peak-day', 'Belum Ada');
-      setText('stat-peak-amount', 'Pengeluaran: Rp 0');
+      setText('stat-peak-amount', isMaskActive(dashPrivacy.expense) ? 'Pengeluaran: Rp ••••••' : 'Pengeluaran: Rp 0');
     }
 
     // 3. Rata-rata pengeluaran per bulan aktif
     const activeSpendMonthsCount = Object.keys(monthlyExpenseMap).length;
     const avgActiveMonthSpend = activeSpendMonthsCount > 0 ? Math.round(totalYearExpense / activeSpendMonthsCount) : 0;
-    setText('stat-avg-active-day', dashPrivacy.expense ? 'Rp ••••••' : `${formatCurrency(avgActiveMonthSpend)}/bln`);
+    setText('stat-avg-active-day', isMaskActive(dashPrivacy.expense) ? 'Rp ••••••' : `${formatCurrency(avgActiveMonthSpend)}/bln`);
     setText('stat-card3-desc', activeSpendMonthsCount > 0 ? `Khusus ${activeSpendMonthsCount} bulan ada pengeluaran` : 'Belum ada pengeluaran tercatat');
 
     // 4. Breakdown 4 Kuartal (Q1 - Q4)
@@ -999,7 +1296,7 @@ function renderCalendarExtraAnalytics(filterPrefix, periodTxs) {
             <span class="font-bold text-slate-800">${q.label}</span>
             <span class="text-[10px] text-slate-400 font-medium">${q.range}</span>
           </div>
-          <div class="text-xs sm:text-sm font-black text-slate-900">${dashPrivacy.expense ? 'Rp ••••••' : formatCurrency(q.total)}</div>
+          <div class="text-xs sm:text-sm font-black text-slate-900">${formatMoneyDisplay(q.total, dashPrivacy.expense)}</div>
           <div class="w-full bg-slate-200 h-1 rounded-full overflow-hidden">
             <div class="bg-emerald-600 h-full" style="width: ${pct}%"></div>
           </div>
@@ -1068,15 +1365,15 @@ function renderCalendarExtraAnalytics(filterPrefix, periodTxs) {
     const dObj = new Date(peakDateStr + 'T00:00:00');
     const dayName = dObj.toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' });
     setText('stat-peak-day', dayName);
-    setText('stat-peak-amount', dashPrivacy.expense ? 'Puncak: Rp ••••••' : `Puncak: ${formatCurrency(peakAmount)}`);
+    setText('stat-peak-amount', isMaskActive(dashPrivacy.expense) ? 'Puncak: Rp ••••••' : `Puncak: ${formatCurrency(peakAmount)}`);
   } else {
     setText('stat-peak-day', 'Belum Ada');
-    setText('stat-peak-amount', 'Pengeluaran: Rp 0');
+    setText('stat-peak-amount', isMaskActive(dashPrivacy.expense) ? 'Pengeluaran: Rp ••••••' : 'Pengeluaran: Rp 0');
   }
 
   // Rata-rata Belanja pada Hari Aktif
   const avgActiveSpend = activeSpendDaysCount > 0 ? Math.round(totalMonthExpense / activeSpendDaysCount) : 0;
-  setText('stat-avg-active-day', dashPrivacy.expense ? 'Rp ••••••' : formatCurrency(avgActiveSpend) + '/hari');
+  setText('stat-avg-active-day', isMaskActive(dashPrivacy.expense) ? 'Rp ••••••' : formatCurrency(avgActiveSpend) + '/hari');
 
   // ==================== IDE 3: PEMBAGIAN 4 MINGGU (WEEKLY BURN RATE) ====================
   const weeklyContainer = document.getElementById('stat-weekly-breakdown');
@@ -1106,7 +1403,7 @@ function renderCalendarExtraAnalytics(filterPrefix, periodTxs) {
           <span class="font-bold text-slate-800">${w.label}</span>
           <span class="text-[10px] text-slate-400 font-medium">${w.range}</span>
         </div>
-        <div class="text-xs sm:text-sm font-black text-slate-900">${dashPrivacy.expense ? 'Rp ••••••' : formatCurrency(w.total)}</div>
+        <div class="text-xs sm:text-sm font-black text-slate-900">${formatMoneyDisplay(w.total, dashPrivacy.expense)}</div>
         <div class="w-full bg-slate-200 h-1 rounded-full overflow-hidden">
           <div class="bg-emerald-600 h-full" style="width: ${pct}%"></div>
         </div>
@@ -1195,13 +1492,16 @@ function renderAnalysisHabitTracker(periodTxs) {
   const isYear = (analysisScope === 'year');
 
   const subcatStats = {};
-  periodTxs.filter(t => t.type === 'expense' && t.subcategory && t.subcategory.trim()).forEach(t => {
-    const sub = t.subcategory.trim();
-    if (!subcatStats[sub]) {
-      subcatStats[sub] = { count: 0, total: 0, catId: t.categoryId };
-    }
-    subcatStats[sub].count++;
-    subcatStats[sub].total += (parseFloat(t.amount) || 0);
+  periodTxs.filter(t => t.type === 'expense').forEach(t => {
+    getTxCategoryEntries(t).forEach(en => {
+      const sub = (en.subcategory || '').trim();
+      if (!sub) return;
+      if (!subcatStats[sub]) {
+        subcatStats[sub] = { count: 0, total: 0, catId: en.categoryId };
+      }
+      subcatStats[sub].count++;
+      subcatStats[sub].total += en.amount;
+    });
   });
 
   // Filter hanya yang frekuensinya lebih dari 1x (> 1); pada mode tahunan dibatasi maksimal 20 item tertinggi
@@ -1254,8 +1554,8 @@ function renderAnalysisHabitTracker(periodTxs) {
         </div>
 
         <div class="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
-          <span>Total: <strong>${formatCurrency(item.total)}</strong></span>
-          <span>Rata-rata: <strong>${formatCurrency(item.avgTicket)}</strong>/trx</span>
+          <span>Total: <strong>${formatMoneyDisplay(item.total, dashPrivacy.expense)}</strong></span>
+          <span>Rata-rata: <strong>${formatMoneyDisplay(item.avgTicket, dashPrivacy.expense)}</strong>/trx</span>
         </div>
 
         <div class="text-[10px] text-slate-400 flex items-center justify-between pt-0.5 border-t ${isSelected ? 'border-amber-200 text-amber-800 font-semibold' : 'border-slate-200/60'}">
@@ -1287,54 +1587,87 @@ function computeAnalysisReportData(scope, filterPrefix) {
   const dailyExpenseMap = {};
   const monthlyExpenseMap = {};
   const subcatFreqMap = {};
+  const tagMap = new Map();
 
   periodTxs.forEach(t => {
     const amt = parseFloat(t.amount) || 0;
     const fee = parseFloat(t.adminFee) || 0;
-    let cat = categories.find(c => c.id === t.categoryId);
-    if (cat && cat.type !== t.type && t.type !== 'transfer') {
-      const altCat = categories.find(c => c.name.toLowerCase() === cat.name.toLowerCase() && c.type === t.type);
-      if (altCat) cat = altCat;
-    }
-    const cls = cat?.expenseClass || 'dynamic';
-    const catId = cat ? cat.id : t.categoryId;
-    const subKey = (t.subcategory && t.subcategory.trim()) ? t.subcategory.trim() : 'Tanpa Subkategori';
+
+    normalizeTxTags(t.tags).forEach(tag => {
+      const k = tag.toLowerCase();
+      if (!tagMap.has(k)) tagMap.set(k, { name: tag, count: 0, totalIn: 0, totalOut: 0 });
+      const tg = tagMap.get(k);
+      tg.count++;
+      if (t.type === 'income') tg.totalIn += amt;
+      else if (t.type === 'expense') tg.totalOut += amt;
+      else if (t.type === 'transfer' && fee > 0) tg.totalOut += fee;
+    });
 
     if (t.type === 'income') {
       totalInflow += amt;
-      if (cls === 'fixed') fixedIncome += amt;
-      else dynamicIncome += amt;
+      const entries = getTxCategoryEntries(t);
+      let allocated = 0;
+      const seenCatInTx = new Set();
+      entries.forEach(en => {
+        const cat = resolveEffectiveTxCategory('income', en.categoryId);
+        const cls = cat?.expenseClass || 'dynamic';
+        const catId = cat ? cat.id : en.categoryId;
+        const subKey = (en.subcategory && en.subcategory.trim()) ? en.subcategory.trim() : 'Tanpa Subkategori';
 
-      incCatSums[catId] = (incCatSums[catId] || 0) + amt;
-      incCatCounts[catId] = (incCatCounts[catId] || 0) + 1;
-      if (!incSubSums[catId]) incSubSums[catId] = {};
-      if (!incSubCounts[catId]) incSubCounts[catId] = {};
-      incSubSums[catId][subKey] = (incSubSums[catId][subKey] || 0) + amt;
-      incSubCounts[catId][subKey] = (incSubCounts[catId][subKey] || 0) + 1;
+        if (cls === 'fixed') fixedIncome += en.amount;
+        else dynamicIncome += en.amount;
+        allocated += en.amount;
+
+        incCatSums[catId] = (incCatSums[catId] || 0) + en.amount;
+        if (!seenCatInTx.has(catId)) {
+          incCatCounts[catId] = (incCatCounts[catId] || 0) + 1;
+          seenCatInTx.add(catId);
+        }
+        if (!incSubSums[catId]) incSubSums[catId] = {};
+        if (!incSubCounts[catId]) incSubCounts[catId] = {};
+        incSubSums[catId][subKey] = (incSubSums[catId][subKey] || 0) + en.amount;
+        incSubCounts[catId][subKey] = (incSubCounts[catId][subKey] || 0) + 1;
+      });
+      if (amt > allocated) dynamicIncome += (amt - allocated);
     } else if (t.type === 'expense') {
       totalOutflow += amt;
-      if (cls === 'fixed') fixedExpense += amt;
-      else if (cls === 'periodic') periodicExpense += amt;
-      else dynamicExpense += amt;
+      const entries = getTxCategoryEntries(t);
+      let allocated = 0;
+      const seenCatInTx = new Set();
+      entries.forEach(en => {
+        const cat = resolveEffectiveTxCategory('expense', en.categoryId);
+        const cls = cat?.expenseClass || 'dynamic';
+        const catId = cat ? cat.id : en.categoryId;
+        const subKey = (en.subcategory && en.subcategory.trim()) ? en.subcategory.trim() : 'Tanpa Subkategori';
 
-      expCatSums[catId] = (expCatSums[catId] || 0) + amt;
-      expCatCounts[catId] = (expCatCounts[catId] || 0) + 1;
-      if (!expSubSums[catId]) expSubSums[catId] = {};
-      if (!expSubCounts[catId]) expSubCounts[catId] = {};
-      expSubSums[catId][subKey] = (expSubSums[catId][subKey] || 0) + amt;
-      expSubCounts[catId][subKey] = (expSubCounts[catId][subKey] || 0) + 1;
+        if (cls === 'fixed') fixedExpense += en.amount;
+        else if (cls === 'periodic') periodicExpense += en.amount;
+        else dynamicExpense += en.amount;
+        allocated += en.amount;
+
+        expCatSums[catId] = (expCatSums[catId] || 0) + en.amount;
+        if (!seenCatInTx.has(catId)) {
+          expCatCounts[catId] = (expCatCounts[catId] || 0) + 1;
+          seenCatInTx.add(catId);
+        }
+        if (!expSubSums[catId]) expSubSums[catId] = {};
+        if (!expSubCounts[catId]) expSubCounts[catId] = {};
+        expSubSums[catId][subKey] = (expSubSums[catId][subKey] || 0) + en.amount;
+        expSubCounts[catId][subKey] = (expSubCounts[catId][subKey] || 0) + 1;
+
+        if (en.subcategory && en.subcategory.trim()) {
+          const subTrim = en.subcategory.trim();
+          if (!subcatFreqMap[subTrim]) subcatFreqMap[subTrim] = { name: subTrim, count: 0, total: 0 };
+          subcatFreqMap[subTrim].count++;
+          subcatFreqMap[subTrim].total += en.amount;
+        }
+      });
+      if (amt > allocated) dynamicExpense += (amt - allocated);
 
       if (t.date) {
         dailyExpenseMap[t.date] = (dailyExpenseMap[t.date] || 0) + amt;
         const mKey = t.date.slice(0, 7);
         monthlyExpenseMap[mKey] = (monthlyExpenseMap[mKey] || 0) + amt;
-      }
-
-      if (t.subcategory && t.subcategory.trim()) {
-        const subTrim = t.subcategory.trim();
-        if (!subcatFreqMap[subTrim]) subcatFreqMap[subTrim] = { name: subTrim, count: 0, total: 0 };
-        subcatFreqMap[subTrim].count++;
-        subcatFreqMap[subTrim].total += amt;
       }
     } else if (t.type === 'transfer' && fee > 0) {
       totalOutflow += fee;
@@ -1357,7 +1690,36 @@ function computeAnalysisReportData(scope, filterPrefix) {
   else if (savingRatio >= 10) savingStatus = 'Cukup';
   else if (savingRatio >= 0) savingStatus = 'Waspada (<10%)';
 
-  // Dana Darurat
+  // Perbandingan MoM & YoY
+  const cmpPrefixes = getPreviousPeriodPrefixes(scope, filterPrefix);
+  const momSummary = cmpPrefixes.momPrefix ? computePeriodCashflowSummary(cmpPrefixes.momPrefix) : null;
+  const yoySummary = cmpPrefixes.yoyPrefix ? computePeriodCashflowSummary(cmpPrefixes.yoyPrefix) : null;
+  const buildCompareMetrics = (prev) => {
+    if (!prev || prev.txCount === 0) return null;
+    const calcPct = (c, p) => Math.abs(p) > 0 ? ((c - p) / Math.abs(p)) * 100 : (c !== 0 ? (c > 0 ? 100 : -100) : 0);
+    return {
+      prefix: prev.prefix,
+      totalInflow: prev.totalInflow,
+      totalOutflow: prev.totalOutflow,
+      netCashFlow: prev.netCashFlow,
+      savingRatio: prev.savingRatio,
+      inflowDiff: totalInflow - prev.totalInflow,
+      inflowPct: calcPct(totalInflow, prev.totalInflow),
+      outflowDiff: totalOutflow - prev.totalOutflow,
+      outflowPct: calcPct(totalOutflow, prev.totalOutflow),
+      netDiff: netCashFlow - prev.netCashFlow,
+      netPct: calcPct(netCashFlow, prev.netCashFlow),
+      savingDiffPts: savingRatio - prev.savingRatio
+    };
+  };
+  const comparison = {
+    momLabel: cmpPrefixes.momLabel,
+    yoyLabel: cmpPrefixes.yoyLabel,
+    mom: buildCompareMetrics(momSummary),
+    yoy: buildCompareMetrics(yoySummary)
+  };
+
+  // Dana Darurat (Strictly Likuid)
   let totalLiquidAssets = 0;
   accounts.forEach(a => {
     if (['Bank', 'E-Wallet', 'Cash'].includes(a.type)) totalLiquidAssets += (parseFloat(a.initialBalance) || 0);
@@ -1386,44 +1748,65 @@ function computeAnalysisReportData(scope, filterPrefix) {
     .sort((a, b) => b.count - a.count || b.total - a.total);
   if (isYear) topFrequencies = topFrequencies.slice(0, 20);
 
-  // Top 5 & Anomali
+  // Top 5 & Anomali (Split-aware)
   const expenseTxs = periodTxs.filter(t => t.type === 'expense');
   const top5Expenses = [...expenseTxs]
     .sort((a, b) => parseFloat(b.amount) - parseFloat(a.amount))
     .slice(0, 5)
-    .map(tx => ({
-      date: tx.date,
-      note: tx.note || categories.find(c => c.id === tx.categoryId)?.name || 'Kategori',
-      category: categories.find(c => c.id === tx.categoryId)?.name || 'Kategori',
-      amount: parseFloat(tx.amount) || 0,
-      pctOfOutflow: totalOutflow > 0 ? ((parseFloat(tx.amount) / totalOutflow) * 100) : 0
-    }));
-
-  const categoryAverages = {};
-  categories.filter(c => c.type === 'expense').forEach(c => {
-    const catTxs = transactions.filter(t => t.type === 'expense' && t.categoryId === c.id);
-    const catSum = catTxs.reduce((acc, t) => acc + (parseFloat(t.amount) || 0), 0);
-    categoryAverages[c.id] = catTxs.length > 0 ? (catSum / catTxs.length) : 0;
-  });
-
-  const abnormalExpenses = expenseTxs
-    .filter(tx => {
-      const avg = categoryAverages[tx.categoryId] || 0;
-      const amt = parseFloat(tx.amount) || 0;
-      return (avg > 0 && amt > (2.5 * avg) && amt >= 150000);
-    })
     .map(tx => {
-      const cat = categories.find(c => c.id === tx.categoryId)?.name || 'Kategori';
-      const avg = categoryAverages[tx.categoryId] || 0;
+      const isSplit = Array.isArray(tx.splits) && tx.splits.length >= 2;
+      const catLabel = isSplit
+        ? `Split (${tx.splits.length} Kategori)`
+        : (resolveEffectiveTxCategory('expense', tx.categoryId)?.name || 'Kategori');
       return {
         date: tx.date,
-        note: tx.note || cat,
-        category: cat,
+        note: tx.note || catLabel,
+        category: catLabel,
         amount: parseFloat(tx.amount) || 0,
-        avgCategory: avg,
-        ratio: avg > 0 ? (parseFloat(tx.amount) / avg) : 0
+        pctOfOutflow: totalOutflow > 0 ? ((parseFloat(tx.amount) / totalOutflow) * 100) : 0
       };
     });
+
+  const histCatTotals = {};
+  const histCatCounts = {};
+  transactions.forEach(t => {
+    if (t.type !== 'expense') return;
+    getTxCategoryEntries(t).forEach(en => {
+      const cat = resolveEffectiveTxCategory('expense', en.categoryId);
+      const cid = cat ? cat.id : en.categoryId;
+      histCatTotals[cid] = (histCatTotals[cid] || 0) + en.amount;
+      histCatCounts[cid] = (histCatCounts[cid] || 0) + 1;
+    });
+  });
+  const categoryAverages = {};
+  Object.keys(histCatTotals).forEach(cid => {
+    categoryAverages[cid] = histCatCounts[cid] > 0 ? (histCatTotals[cid] / histCatCounts[cid]) : 0;
+  });
+
+  const abnormalExpenses = [];
+  expenseTxs.forEach(tx => {
+    let best = null;
+    getTxCategoryEntries(tx).forEach(en => {
+      const cat = resolveEffectiveTxCategory('expense', en.categoryId);
+      const cid = cat ? cat.id : en.categoryId;
+      const avg = categoryAverages[cid] || 0;
+      if (avg > 0 && en.amount > (2.5 * avg) && en.amount >= 150000) {
+        const ratio = en.amount / avg;
+        if (!best || ratio > best.ratio) {
+          const catName = cat?.name || 'Kategori';
+          best = {
+            date: tx.date,
+            note: tx.note || catName,
+            category: catName,
+            amount: en.amount,
+            avgCategory: avg,
+            ratio
+          };
+        }
+      }
+    });
+    if (best) abnormalExpenses.push(best);
+  });
 
   // Evaluasi & Cashflow blocks (Mingguan vs Kuartalan)
   let periodLabel = '';
@@ -1486,11 +1869,18 @@ function computeAnalysisReportData(scope, filterPrefix) {
       monthlyBreakdown12.push({ monthName: monthNamesID[m - 1], txCount: mCount, inSum: mIn, outSum: mOut, net: mIn - mOut });
     }
 
+    const yearCatMap = {};
+    periodTxs.forEach(tx => {
+      if (tx.type === 'transfer') return;
+      getTxCategoryEntries(tx).forEach(en => {
+        const cat = resolveEffectiveTxCategory(tx.type, en.categoryId);
+        const cid = cat ? cat.id : en.categoryId;
+        yearCatMap[cid] = (yearCatMap[cid] || 0) + en.amount;
+      });
+    });
+
     yearlyCatAverages = categories.map(c => {
-      const totalCatSpend = periodTxs.reduce((sum, tx) => {
-        if (tx.type === c.type && tx.categoryId === c.id) return sum + (parseFloat(tx.amount) || 0);
-        return sum;
-      }, 0);
+      const totalCatSpend = yearCatMap[c.id] || 0;
       return { name: c.name, type: c.type, total: totalCatSpend, avgMonthly: totalCatSpend / elapsedMonths };
     }).filter(c => c.total > 0).sort((a, b) => b.total - a.total);
   } else {
@@ -1562,6 +1952,55 @@ function computeAnalysisReportData(scope, filterPrefix) {
     }))
     .sort((a, b) => b.total - a.total);
 
+  const tagBreakdown = Array.from(tagMap.values()).sort((a, b) => (b.totalOut + b.totalIn) - (a.totalOut + a.totalIn) || b.count - a.count);
+
+  const goalsList = (typeof savingsGoals !== 'undefined' && Array.isArray(savingsGoals)) ? savingsGoals : [];
+  const totalGoalsTarget = goalsList.reduce((s, g) => s + (parseFloat(g.targetAmount) || 0), 0);
+  const totalGoalsSaved = goalsList.reduce((s, g) => s + (parseFloat(g.currentAmount) || 0), 0);
+  const savingsGoalsSummary = {
+    count: goalsList.length,
+    totalTarget: totalGoalsTarget,
+    totalSaved: totalGoalsSaved,
+    overallPct: totalGoalsTarget > 0 ? Math.min(100, (totalGoalsSaved / totalGoalsTarget) * 100) : 0,
+    items: goalsList.map(g => {
+      const t = parseFloat(g.targetAmount) || 0;
+      const c = parseFloat(g.currentAmount) || 0;
+      return {
+        name: g.name,
+        targetAmount: t,
+        currentAmount: c,
+        pct: t > 0 ? Math.min(100, (c / t) * 100) : 0,
+        deadlineDate: g.deadlineDate || ''
+      };
+    })
+  };
+
+  const invList = (typeof investmentAssets !== 'undefined' && Array.isArray(investmentAssets)) ? investmentAssets : [];
+  const totalInvCost = invList.reduce((s, a) => s + (parseFloat(a.initialValue) || 0), 0);
+  const totalInvCur = invList.reduce((s, a) => s + (parseFloat(a.currentValue) || 0), 0);
+  const totalInvGain = totalInvCur - totalInvCost;
+  const investmentSummary = {
+    count: invList.length,
+    totalCost: totalInvCost,
+    totalCurrent: totalInvCur,
+    gain: totalInvGain,
+    gainPct: totalInvCost > 0 ? ((totalInvGain / totalInvCost) * 100) : 0,
+    items: invList.map(a => {
+      const iv = parseFloat(a.initialValue) || 0;
+      const cv = parseFloat(a.currentValue) || 0;
+      const g = cv - iv;
+      return {
+        name: a.name,
+        assetType: a.assetType || 'Lainnya',
+        units: a.units || '',
+        initialValue: iv,
+        currentValue: cv,
+        gain: g,
+        gainPct: iv > 0 ? ((g / iv) * 100) : 0
+      };
+    })
+  };
+
   return {
     scope,
     isYear,
@@ -1594,6 +2033,10 @@ function computeAnalysisReportData(scope, filterPrefix) {
     incomeCategories,
     topFrequencies,
     top5Expenses,
-    abnormalExpenses
+    abnormalExpenses,
+    comparison,
+    tagBreakdown,
+    savingsGoalsSummary,
+    investmentSummary
   };
 }

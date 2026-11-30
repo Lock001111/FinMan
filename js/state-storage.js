@@ -45,7 +45,8 @@ const defaultBackupConfig = {
 
 const defaultTxPreferences = {
   defaultAccountId: 'acc-3',
-  defaultCategoryId: 'cat-1'
+  defaultCategoryId: 'cat-1',
+  promptCustomParamOnQuickTpl: true
 };
 
 const defaultFsBackupConfig = {
@@ -56,8 +57,11 @@ const defaultFsBackupConfig = {
 };
 
 // --- APPLICATION STATE WITH SCHEMA VALIDATION & SANITIZATION ---
-let accounts, categories, transactions, budgets, backupConfig, backupSnapshots, isNetWorthHidden, txPreferences, fsBackupConfig;
+let accounts, categories, transactions, budgets, backupConfig, backupSnapshots, isNetWorthHidden, isBillsHidden, txPreferences, fsBackupConfig;
 let budgetHistory = [];
+let savingsGoals = [];
+let txTemplates = [];
+let investmentAssets = [];
 
 // State Privasi Dashboard
 let dashPrivacy = {
@@ -65,6 +69,60 @@ let dashPrivacy = {
   expense: false,
   savings: true
 };
+
+const defaultDashboardLayout = [
+  { id: 'metrics', label: 'Ringkasan Arus Kas (Masuk/Keluar/Selisih)', visible: true },
+  { id: 'daily_spend', label: 'Pengeluaran Hari Ini', visible: true },
+  { id: 'free_cash', label: 'Proyeksi Saldo & Kewajiban Tagihan', visible: true },
+  { id: 'quick_templates', label: 'Transaksi Cepat (Template)', visible: true },
+  { id: 'accounts_chart', label: 'Saldo Rekening & Grafik Pengeluaran', visible: true },
+  { id: 'goals_investments', label: 'Target Tabungan & Portofolio Investasi', visible: true },
+  { id: 'yearly_chart', label: 'Grafik Pemasukan vs Pengeluaran Tahunan', visible: true }
+];
+
+const defaultUiPrefs = {
+  darkMode: false,
+  accentTheme: 'emerald',
+  globalPrivacyMasked: false,
+  dashboardPieMode: 'donut',
+  dashboardLayout: defaultDashboardLayout
+};
+
+let uiPrefs = JSON.parse(JSON.stringify(defaultUiPrefs));
+
+function normalizeUiPrefs(raw) {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const validPieMode = (src.dashboardPieMode === 'compare_bar') ? 'compare_bar' : 'donut';
+  const rawLayout = Array.isArray(src.dashboardLayout) ? src.dashboardLayout : [];
+  const seen = new Set();
+  const normalizedLayout = [];
+
+  rawLayout.forEach(item => {
+    if (!item || typeof item !== 'object') return;
+    const def = defaultDashboardLayout.find(d => d.id === item.id);
+    if (!def || seen.has(def.id)) return;
+    seen.add(def.id);
+    normalizedLayout.push({
+      id: def.id,
+      label: def.label,
+      visible: item.visible !== false
+    });
+  });
+
+  defaultDashboardLayout.forEach(def => {
+    if (!seen.has(def.id)) {
+      normalizedLayout.push({ id: def.id, label: def.label, visible: true });
+    }
+  });
+
+  return {
+    darkMode: Boolean(src.darkMode),
+    accentTheme: 'emerald',
+    globalPrivacyMasked: Boolean(src.globalPrivacyMasked),
+    dashboardPieMode: validPieMode,
+    dashboardLayout: normalizedLayout
+  };
+}
 	
 	// ==================== INDEPENDENT SCROLL RETENTION PER MENU ====================
 // Default posisi scroll selalu di paling atas (0) saat pertama kali dibuka
@@ -120,7 +178,11 @@ function initSwipeNavigation() {
       return;
     }
 
-    // 5. Pengecualian area interaktif (grafik/canvas, input/textarea/select, tabel scroll horizontal)
+    // 5. Pengecualian area interaktif (grafik/canvas, input/textarea/select, tabel scroll horizontal, kartu swipe transaksi, nav bawah)
+    if (e.target && e.target.closest && e.target.closest('[data-tx-swipe-card], [data-no-tab-swipe], #mobile-bottom-nav, #mobile-fab-add, #tx-bulk-bar')) {
+      touchStartX = null;
+      return;
+    }
     let targetEl = e.target;
     while (targetEl && targetEl !== document.body) {
       const tag = targetEl.tagName;
@@ -198,6 +260,7 @@ let activeExpandedAnalysisCatId = null;
 
 let settingAccountSortBy = 'default';
 let settingAccountFilterType = 'ALL';
+let settingAccountFilterStatus = 'active';
 let settingCategorySortBy = 'default';
 let settingCategoryFilterType = 'ALL';
 let settingCategoryFilterClass = 'ALL';
@@ -227,7 +290,17 @@ const allModalIds = [
   'recurring-conflict-modal',
   'import-tx-preview-modal',
   'import-cat-preview-modal',
-  'custom-parameter-modal'
+  'custom-parameter-modal',
+  'savings-goal-modal',
+  'goal-action-modal',
+  'investment-asset-modal',
+  'tx-template-modal',
+  'reconcile-account-modal',
+  'dashboard-layout-modal',
+  'bulk-edit-tx-modal',
+  'external-import-mapper-modal',
+  'reminder-calendar-modal',
+  'quick-tpl-param-modal'
 ];
 
 // Data Siklus Tagihan Berulang Berbasis Masa Berlaku Hari
@@ -268,6 +341,7 @@ function sanitizeState() {
     if (a.isHidden === undefined) a.isHidden = true;
     if (a.showOnDashboard === undefined) a.showOnDashboard = true;
     if (a.initialBalance === undefined) a.initialBalance = 0;
+    a.isArchived = Boolean(a.isArchived);
   });
 
   try {
@@ -298,9 +372,35 @@ function sanitizeState() {
       if (!t.toAccountId || !accounts.some(a => a.id === t.toAccountId)) {
         t.toAccountId = accounts.find(a => a.id !== t.accountId)?.id || accounts[0].id;
       }
+      delete t.splits;
     } else {
+      if (Array.isArray(t.splits) && t.splits.length > 0) {
+        const cleanSplits = t.splits
+          .map(s => ({
+            categoryId: (s && s.categoryId && categories.some(c => c.id === s.categoryId)) ? s.categoryId : categories[0].id,
+            subcategory: s && s.subcategory ? String(s.subcategory).trim() : '',
+            amount: parseFloat(s && s.amount) || 0,
+            note: s && s.note ? String(s.note).trim() : ''
+          }))
+          .filter(s => s.amount > 0);
+        if (cleanSplits.length >= 2) {
+          t.splits = cleanSplits;
+          const primarySplit = [...cleanSplits].sort((a, b) => b.amount - a.amount)[0];
+          t.categoryId = primarySplit.categoryId;
+          t.subcategory = primarySplit.subcategory;
+        } else if (cleanSplits.length === 1) {
+          t.categoryId = cleanSplits[0].categoryId;
+          t.subcategory = cleanSplits[0].subcategory;
+          delete t.splits;
+        } else {
+          delete t.splits;
+        }
+      } else {
+        delete t.splits;
+      }
       if (!t.categoryId || !categories.some(c => c.id === t.categoryId)) t.categoryId = categories[0].id;
     }
+    t.tags = typeof normalizeTxTags === 'function' ? normalizeTxTags(t.tags) : (Array.isArray(t.tags) ? t.tags.filter(Boolean) : []);
   });
 
   try {
@@ -324,14 +424,40 @@ function sanitizeState() {
   } catch(e) { isNetWorthHidden = true; }
 
   try {
+    isBillsHidden = JSON.parse(localStorage.getItem('vf_bills_hidden')) ?? false;
+  } catch(e) { isBillsHidden = false; }
+
+  try {
     dashPrivacy = JSON.parse(localStorage.getItem('vf_dash_privacy')) || { income: true, expense: false, savings: true };
   } catch(e) { dashPrivacy = { income: true, expense: false, savings: true }; }
 
   try {
-    txPreferences = JSON.parse(localStorage.getItem('vf_tx_prefs')) || defaultTxPreferences;
-  } catch(e) { txPreferences = defaultTxPreferences; }
-  if (!accounts.some(a => a.id === txPreferences.defaultAccountId)) txPreferences.defaultAccountId = accounts[0].id;
-  if (!categories.some(c => c.id === txPreferences.defaultCategoryId)) txPreferences.defaultCategoryId = categories[0].id;
+    const rawPrefs = JSON.parse(localStorage.getItem('vf_tx_prefs'));
+    txPreferences = rawPrefs && typeof rawPrefs === 'object' ? { ...defaultTxPreferences, ...rawPrefs } : { ...defaultTxPreferences };
+  } catch(e) { txPreferences = { ...defaultTxPreferences }; }
+  if (txPreferences.promptCustomParamOnQuickTpl === undefined) {
+    txPreferences.promptCustomParamOnQuickTpl = true;
+  } else {
+    txPreferences.promptCustomParamOnQuickTpl = Boolean(txPreferences.promptCustomParamOnQuickTpl);
+  }
+  const activeAccList = accounts.filter(a => !a.isArchived);
+  const accFallbackPool = activeAccList.length > 0 ? activeAccList : accounts;
+  if (txPreferences.defaultAccountId === undefined) {
+    txPreferences.defaultAccountId = accFallbackPool[0]?.id || '';
+  } else if (txPreferences.defaultAccountId !== '' && !accFallbackPool.some(a => a.id === txPreferences.defaultAccountId)) {
+    txPreferences.defaultAccountId = '';
+  }
+  if (txPreferences.defaultCategoryId === undefined) {
+    txPreferences.defaultCategoryId = categories[0]?.id || '';
+  } else if (txPreferences.defaultCategoryId !== '' && !categories.some(c => c.id === txPreferences.defaultCategoryId)) {
+    txPreferences.defaultCategoryId = '';
+  }
+
+  try {
+    uiPrefs = normalizeUiPrefs(JSON.parse(localStorage.getItem('vf_ui_prefs')));
+  } catch (e) {
+    uiPrefs = normalizeUiPrefs(defaultUiPrefs);
+  }
 
   try {
     fsBackupConfig = JSON.parse(localStorage.getItem('vf_fs_backup_config')) || defaultFsBackupConfig;
@@ -349,13 +475,18 @@ function sanitizeState() {
       const cat = categories.find(c => c.id === r.categoryId);
       r.subcategory = (cat && cat.subcategories && cat.subcategories.length > 0) ? cat.subcategories[0] : '';
     }
-    if (!r.lastPaidDate) r.lastPaidDate = getLocalDateStr();
 
-    // Pastikan cycleType tersimpan benar ('days', 'monthly', atau 'yearly')
+    // Pastikan cycleType tersimpan benar ('days', 'monthly', 'yearly', atau 'once')
     if (!r.cycleType) {
       if (r.dueMonth && parseInt(r.dueMonth) > 0) r.cycleType = 'yearly';
       else if (r.dueDay && parseInt(r.dueDay) > 0) r.cycleType = 'monthly';
       else r.cycleType = 'days';
+    }
+
+    if (r.cycleType !== 'once' && !r.lastPaidDate) {
+      r.lastPaidDate = getLocalDateStr();
+    } else if (r.cycleType === 'once' && r.lastPaidDate === undefined) {
+      r.lastPaidDate = '';
     }
 
     const parsedInterval = parseInt(r.cycleInterval);
@@ -373,6 +504,13 @@ function sanitizeState() {
       r.dueMonth = 0;
       const parsedDay = parseInt(r.dueDay);
       r.dueDay = (!isNaN(parsedDay) && parsedDay >= 1 && parsedDay <= 31) ? parsedDay : 25;
+    } else if (r.cycleType === 'once') {
+      r.cycleType = 'once';
+      r.validityDays = 0;
+      r.dueDay = 0;
+      r.dueMonth = 0;
+      r.cycleInterval = 1;
+      r.customDueDate = (r.customDueDate && String(r.customDueDate).trim()) ? String(r.customDueDate).slice(0, 10) : (r.lastPaidDate || getLocalDateStr());
     } else {
       r.cycleType = 'days';
       const parsedDays = parseInt(r.validityDays);
@@ -393,6 +531,74 @@ function sanitizeState() {
     if (!cp.id) cp.id = 'param-' + Date.now() + '-' + idx;
     if (!Array.isArray(cp.parameters)) cp.parameters = [];
   });
+
+  try {
+    savingsGoals = JSON.parse(localStorage.getItem('vf_savings_goals')) || [];
+  } catch (e) { savingsGoals = []; }
+  if (!Array.isArray(savingsGoals)) savingsGoals = [];
+  savingsGoals = savingsGoals.filter(g => g && typeof g === 'object').map((g, idx) => ({
+    id: g.id || ('goal-' + Date.now() + '-' + idx),
+    name: String(g.name || 'Target Tabungan').trim(),
+    targetAmount: Math.max(0, parseFloat(g.targetAmount) || 0),
+    currentAmount: Math.max(0, parseFloat(g.currentAmount) || 0),
+    deadlineDate: g.deadlineDate ? String(g.deadlineDate).slice(0, 10) : '',
+    linkedAccountId: (g.linkedAccountId && accounts.some(a => a.id === g.linkedAccountId)) ? g.linkedAccountId : '',
+    notes: String(g.notes || '').trim(),
+    createdAt: g.createdAt || new Date().toISOString()
+  }));
+
+  try {
+    txTemplates = JSON.parse(localStorage.getItem('vf_tx_templates')) || [];
+  } catch (e) { txTemplates = []; }
+  if (!Array.isArray(txTemplates)) txTemplates = [];
+  txTemplates = txTemplates.filter(tpl => tpl && typeof tpl === 'object').map((tpl, idx) => {
+    const tType = (tpl.type === 'income' || tpl.type === 'expense' || tpl.type === 'transfer') ? tpl.type : 'expense';
+    const accId = (tpl.accountId && accounts.some(a => a.id === tpl.accountId)) ? tpl.accountId : accounts[0].id;
+    const toAccId = tType === 'transfer'
+      ? ((tpl.toAccountId && accounts.some(a => a.id === tpl.toAccountId)) ? tpl.toAccountId : (accounts.find(a => a.id !== accId)?.id || accounts[0].id))
+      : null;
+    const cleanSplits = (tType !== 'transfer' && Array.isArray(tpl.splits))
+      ? tpl.splits.map(s => ({
+          categoryId: (s && s.categoryId && categories.some(c => c.id === s.categoryId)) ? s.categoryId : categories[0].id,
+          subcategory: s && s.subcategory ? String(s.subcategory).trim() : '',
+          amount: Math.max(0, parseFloat(s && s.amount) || 0),
+          note: s && s.note ? String(s.note).trim() : ''
+        })).filter(s => s.amount > 0)
+      : [];
+    return {
+      id: tpl.id || ('tpl-' + Date.now() + '-' + idx),
+      name: String(tpl.name || 'Template Cepat').trim(),
+      type: tType,
+      accountId: accId,
+      toAccountId: toAccId,
+      categoryId: tType === 'transfer' ? '' : ((tpl.categoryId && categories.some(c => c.id === tpl.categoryId)) ? tpl.categoryId : categories[0].id),
+      subcategory: tType === 'transfer' ? '' : String(tpl.subcategory || '').trim(),
+      amount: Math.max(0, parseFloat(tpl.amount) || 0),
+      adminFee: tType === 'transfer' ? Math.max(0, parseFloat(tpl.adminFee) || 0) : 0,
+      tags: typeof normalizeTxTags === 'function' ? normalizeTxTags(tpl.tags) : (Array.isArray(tpl.tags) ? tpl.tags.filter(Boolean) : []),
+      note: String(tpl.note || '').trim(),
+      promptCustomParam: tpl.promptCustomParam !== undefined
+        ? Boolean(tpl.promptCustomParam)
+        : (txPreferences.promptCustomParamOnQuickTpl !== false),
+      splits: cleanSplits.length >= 2 ? cleanSplits : undefined
+    };
+  });
+
+  try {
+    investmentAssets = JSON.parse(localStorage.getItem('vf_investment_assets')) || [];
+  } catch (e) { investmentAssets = []; }
+  if (!Array.isArray(investmentAssets)) investmentAssets = [];
+  investmentAssets = investmentAssets.filter(a => a && typeof a === 'object').map((a, idx) => ({
+    id: a.id || ('inv-' + Date.now() + '-' + idx),
+    name: String(a.name || 'Aset Investasi').trim(),
+    assetType: String(a.assetType || 'Emas').trim(),
+    initialValue: Math.max(0, parseFloat(a.initialValue) || 0),
+    currentValue: Math.max(0, parseFloat(a.currentValue) || 0),
+    units: String(a.units || '').trim(),
+    linkedAccountId: (a.linkedAccountId && accounts.some(acc => acc.id === a.linkedAccountId)) ? a.linkedAccountId : '',
+    notes: String(a.notes || '').trim(),
+    updatedAt: a.updatedAt || new Date().toISOString()
+  }));
 }
 
 sanitizeState();
@@ -573,7 +779,7 @@ function toggleAccountPrivacy(accId) {
   const acc = accounts.find(a => a.id === accId);
   if (acc) {
     acc.isHidden = !acc.isHidden;
-    persistState(false);
+    persistState(true);
     renderDashboard();
     renderSettings();
   }
@@ -583,7 +789,7 @@ function toggleAccountDashboardVisibility(accId) {
   const acc = accounts.find(a => a.id === accId);
   if (acc) {
     acc.showOnDashboard = !(acc.showOnDashboard ?? true);
-    persistState(false);
+    persistState(true);
     renderDashboard();
     renderSettings();
   }
@@ -591,15 +797,24 @@ function toggleAccountDashboardVisibility(accId) {
 
 function toggleNetWorthPrivacyFromSettings() {
   isNetWorthHidden = !isNetWorthHidden;
-  localStorage.setItem('vf_nw_hidden', JSON.stringify(isNetWorthHidden));
+  persistState(true);
   renderDashboard();
+  renderSettings();
+}
+
+function toggleBillsPrivacyFromSettings() {
+  isBillsHidden = !isBillsHidden;
+  persistState(true);
+  renderDashboard();
+  if (typeof renderAnalysisView === 'function') renderAnalysisView();
+  if (typeof renderRecurringBillsWidget === 'function') renderRecurringBillsWidget();
   renderSettings();
 }
 
 function toggleDashCardPrivacy(type) {
   if (dashPrivacy[type] !== undefined) {
     dashPrivacy[type] = !dashPrivacy[type];
-    localStorage.setItem('vf_dash_privacy', JSON.stringify(dashPrivacy));
+    persistState(true);
     renderDashboard();
     renderTransactions();
     renderAnalysisView();
@@ -612,7 +827,7 @@ function updateDefaultTxPreferences() {
   if (accSel && catSel) {
     txPreferences.defaultAccountId = accSel.value;
     txPreferences.defaultCategoryId = catSel.value;
-    localStorage.setItem('vf_tx_prefs', JSON.stringify(txPreferences));
+    persistState(true);
   }
 }
 
@@ -626,11 +841,16 @@ function persistState(triggerAutoBackup = true) {
     localStorage.setItem('vf_budget_history', JSON.stringify(budgetHistory));
     localStorage.setItem('vf_backup_config', JSON.stringify(backupConfig));
     localStorage.setItem('vf_nw_hidden', JSON.stringify(isNetWorthHidden));
+    localStorage.setItem('vf_bills_hidden', JSON.stringify(isBillsHidden));
     localStorage.setItem('vf_dash_privacy', JSON.stringify(dashPrivacy));
     localStorage.setItem('vf_tx_prefs', JSON.stringify(txPreferences));
     localStorage.setItem('vf_fs_backup_config', JSON.stringify(fsBackupConfig));
     localStorage.setItem('vf_recurring_bills', JSON.stringify(recurringBills));
     localStorage.setItem('vf_custom_parameters', JSON.stringify(customParameters));
+    localStorage.setItem('vf_savings_goals', JSON.stringify(savingsGoals));
+    localStorage.setItem('vf_tx_templates', JSON.stringify(txTemplates));
+    localStorage.setItem('vf_investment_assets', JSON.stringify(investmentAssets));
+    localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs));
   };
 
   try {

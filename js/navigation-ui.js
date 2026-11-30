@@ -5,22 +5,41 @@ function populateDropdowns() {
   const txAccSelect = document.getElementById('tx-account');
   const prefAcc = document.getElementById('pref-default-account');
 
-  const sortedAccounts = [...accounts].sort((a, b) => a.name.localeCompare(b.name, 'id'));
-  const accOptions = accounts.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`).join('');
-  
-  // Dropdown rekening pada form transaksi baru
-  if (txAccSelect) txAccSelect.innerHTML = accOptions;
+  const allSortedAccounts = [...accounts].sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  const activeAccounts = typeof getActiveAccounts === 'function'
+    ? getActiveAccounts(txPreferences.defaultAccountId)
+    : accounts.filter(a => !a.isArchived);
+  const formAccounts = activeAccounts.length > 0 ? activeAccounts : accounts;
+  const activeAccOptions = formAccounts.map(a =>
+    `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})${a.isArchived ? ' [Diarsipkan]' : ''}</option>`
+  ).join('');
 
-  // Dropdown preferensi akun di pengaturan
-  if (prefAcc) {
-    prefAcc.innerHTML = accOptions;
-    prefAcc.value = accounts.some(a => a.id === txPreferences.defaultAccountId) ? txPreferences.defaultAccountId : (accounts[0]?.id || '');
+  // Dropdown rekening pada form transaksi baru (hanya rekening aktif, diawali opsi kosong)
+  if (txAccSelect) {
+    const activeOnly = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
+    const listForNewTx = activeOnly.length > 0 ? activeOnly : accounts;
+    txAccSelect.innerHTML = `<option value="">-- Pilih Rekening --</option>` + listForNewTx.map(a =>
+      `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`
+    ).join('');
   }
 
-  // 1. Masukkan opsi rekening ke data dropdown pencarian transaksi
+  // Dropdown preferensi akun di pengaturan (opsi pertama: Tidak Dipilih)
+  if (prefAcc) {
+    prefAcc.innerHTML = `<option value="">-- Tidak Dipilih (Pilih Manual) --</option>` + activeAccOptions;
+    const prefAccId = txPreferences.defaultAccountId;
+    const validPref = (prefAccId && formAccounts.some(a => a.id === prefAccId && !a.isArchived))
+      ? prefAccId
+      : '';
+    prefAcc.value = validPref;
+  }
+
+  // 1. Masukkan opsi rekening ke data dropdown pencarian transaksi (tetap tampilkan rekening arsip untuk riwayat)
   searchableFilterData['filter-account'] = [
     { value: 'ALL', label: 'Semua Rekening' },
-    ...sortedAccounts.map(a => ({ value: a.id, label: a.name }))
+    ...allSortedAccounts.map(a => ({
+      value: a.id,
+      label: a.isArchived ? `${a.name} (Diarsipkan)` : a.name
+    }))
   ];
   const curAcc = document.getElementById('filter-account')?.value || 'ALL';
   const accOpt = searchableFilterData['filter-account'].find(o => o.value === curAcc) || searchableFilterData['filter-account'][0];
@@ -30,9 +49,7 @@ function populateDropdowns() {
   // 2. Perbarui opsi Kategori & Subkategori transaksi riil
   updateDynamicTransactionFilters();
 
-  // =======================================================================
-  // 3. POIN NOMOR 2: PENGISIAN SEARCHABLE KATEGORI TREN
-  // =======================================================================
+  // 3. Pengisian searchable kategori tren
   const expenseCatsSorted = categories.filter(c => c.type === 'expense').sort((a, b) => a.name.localeCompare(b.name, 'id'));
   const trendCatOptions = [
     { value: 'ALL', label: 'Semua Kategori' },
@@ -51,14 +68,15 @@ function populateDropdowns() {
   if (labelTrendCat) labelTrendCat.textContent = optTrendCat.label;
 
   updateTrendSubcategoryDropdown();
-  // =======================================================================
 
-  // Dropdown preferensi kategori di menu Pengaturan
+  // Dropdown preferensi kategori di menu Pengaturan (opsi pertama: Tidak Dipilih)
   const prefCat = document.getElementById('pref-default-category');
   if (prefCat) {
     const sortedAllCats = [...categories].sort((a, b) => a.name.localeCompare(b.name, 'id'));
-    prefCat.innerHTML = sortedAllCats.map(c => `<option value="${c.id}">${escapeHtml(c.name)} (${c.type === 'income' ? 'Pemasukan' : 'Pengeluaran'})</option>`).join('');
-    prefCat.value = categories.some(c => c.id === txPreferences.defaultCategoryId) ? txPreferences.defaultCategoryId : (categories[0]?.id || '');
+    prefCat.innerHTML = `<option value="">-- Tidak Dipilih (Pilih Manual) --</option>` + sortedAllCats.map(c => `<option value="${c.id}">${escapeHtml(c.name)} (${c.type === 'income' ? 'Pemasukan' : 'Pengeluaran'})</option>`).join('');
+    prefCat.value = (txPreferences.defaultCategoryId && categories.some(c => c.id === txPreferences.defaultCategoryId))
+      ? txPreferences.defaultCategoryId
+      : '';
   }
 
   // Dropdown kategori di modal Limit Anggaran
@@ -67,11 +85,15 @@ function populateDropdowns() {
     budgetCatSelect.innerHTML = expenseCatsSorted.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
   }
 
-  // Dropdown sumber dana di menu Tren
+  // Dropdown sumber dana di menu Tren (tetap sertakan rekening arsip agar tren historis utuh)
   const trendSourceSelect = document.getElementById('trend-source-select');
   if (trendSourceSelect) {
-    trendSourceSelect.innerHTML = `<option value="ALL">Semua Rekening (Tampilkan Semua)</option>` + 
-      sortedAccounts.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`).join('');
+    const prevVal = trendSourceSelect.value || 'ALL';
+    trendSourceSelect.innerHTML = `<option value="ALL">Semua Rekening (Tampilkan Semua)</option>` +
+      allSortedAccounts.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})${a.isArchived ? ' [Diarsipkan]' : ''}</option>`).join('');
+    if ([...trendSourceSelect.options].some(o => o.value === prevVal)) {
+      trendSourceSelect.value = prevVal;
+    }
   }
 
   onTxTypeChange();
@@ -83,6 +105,9 @@ function onTxTypeChange() {
   const type = typeRadio.value;
 
   const catSubcatWrap = document.getElementById('tx-cat-subcat-wrap');
+  const splitToggleWrap = document.getElementById('tx-split-toggle-wrap');
+  const splitsWrap = document.getElementById('tx-splits-wrap');
+  const splitChk = document.getElementById('tx-is-split-chk');
   const destWrap = document.getElementById('tx-transfer-dest-wrap');
   const accLabel = document.getElementById('tx-account-label');
   const toAccSelect = document.getElementById('tx-to-account');
@@ -90,28 +115,48 @@ function onTxTypeChange() {
 
   if (type === 'transfer') {
     if (catSubcatWrap) catSubcatWrap.classList.add('hidden');
+    if (splitToggleWrap) splitToggleWrap.classList.add('hidden');
+    if (splitsWrap) splitsWrap.classList.add('hidden');
+    if (splitChk) splitChk.checked = false;
     if (destWrap) destWrap.classList.remove('hidden');
     if (accLabel) accLabel.textContent = 'Rekening Asal (Dari)';
 
     if (toAccSelect && txAccSelect) {
       const fromAccId = txAccSelect.value;
-      toAccSelect.innerHTML = accounts.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`).join('');
-      const altAcc = accounts.find(a => a.id !== fromAccId);
-      if (altAcc) toAccSelect.value = altAcc.id;
+      const activeAccs = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
+      const listForTransfer = activeAccs.length > 0 ? activeAccs : accounts;
+      toAccSelect.innerHTML = `<option value="">-- Pilih Rekening Tujuan --</option>` + listForTransfer.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`).join('');
+      if (fromAccId) {
+        const altAcc = listForTransfer.find(a => a.id !== fromAccId);
+        if (altAcc) toAccSelect.value = altAcc.id;
+      }
     }
   } else {
-    if (catSubcatWrap) catSubcatWrap.classList.remove('hidden');
+    if (splitToggleWrap) splitToggleWrap.classList.remove('hidden');
     if (destWrap) destWrap.classList.add('hidden');
     if (accLabel) accLabel.textContent = 'Sumber Dana';
+
+    const isSplitActive = Boolean(splitChk && splitChk.checked);
+    if (catSubcatWrap) catSubcatWrap.classList.toggle('hidden', isSplitActive);
+    if (splitsWrap) splitsWrap.classList.toggle('hidden', !isSplitActive);
 
     const txCatSelect = document.getElementById('tx-category');
     if (txCatSelect) {
       const filtered = categories
         .filter(c => c.type === type)
         .sort((a, b) => a.name.localeCompare(b.name, 'id'));
-      txCatSelect.innerHTML = filtered.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+      txCatSelect.innerHTML = `<option value="">-- Pilih Kategori --</option>` + filtered.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
     }
     populateSubcategoriesDropdown();
+    if (isSplitActive && typeof refreshTxSplitRowsForType === 'function') {
+      refreshTxSplitRowsForType(type);
+    }
+    if (typeof syncTxCatSubcatDisplays === 'function') {
+      syncTxCatSubcatDisplays();
+    }
+  }
+  if (typeof applyTxParamPanelState === 'function') {
+    applyTxParamPanelState();
   }
 }
 
@@ -126,7 +171,10 @@ function populateSubcategoriesDropdown() {
   } else {
     subSelect.innerHTML = `<option value="">Tanpa Subkategori</option>`;
   }
-	  updateTxCustomParameterFields();
+  if (typeof syncTxCatSubcatDisplays === 'function') {
+    syncTxCatSubcatDisplays();
+  }
+  updateTxCustomParameterFields();
 }
 
 function toggleMobileMenu() {
@@ -155,11 +203,48 @@ function closeMobileMenu() {
   }
 }
 
+function syncNavTabActiveClasses(activeTab) {
+  const tabs = ['dashboard', 'transactions', 'analysis', 'budgets', 'trends', 'settings'];
+  tabs.forEach(t => {
+    const isActive = t === activeTab;
+    const viewEl = document.getElementById(`view-${t}`);
+    const btnEl = document.getElementById(`tab-${t}`);
+    const mobBtnEl = document.getElementById(`mob-tab-${t}`);
+    const mobBottomEl = document.getElementById(`mob-bottom-${t}`);
+
+    if (viewEl) viewEl.classList.toggle('hidden', !isActive);
+
+    if (btnEl) {
+      btnEl.classList.toggle('ft-nav-active', isActive);
+      btnEl.classList.toggle('text-emerald-700', isActive);
+      btnEl.classList.toggle('bg-emerald-50', isActive);
+      btnEl.classList.toggle('text-slate-600', !isActive);
+    }
+    if (mobBtnEl) {
+      mobBtnEl.classList.toggle('ft-nav-active', isActive);
+      mobBtnEl.classList.toggle('text-emerald-700', isActive);
+      mobBtnEl.classList.toggle('bg-emerald-50', isActive);
+      mobBtnEl.classList.toggle('text-slate-600', !isActive);
+    }
+    if (mobBottomEl) {
+      mobBottomEl.classList.toggle('ft-bottom-active', isActive);
+      mobBottomEl.classList.toggle('font-bold', isActive);
+      mobBottomEl.classList.toggle('text-emerald-700', isActive);
+      mobBottomEl.classList.toggle('font-semibold', !isActive);
+      mobBottomEl.classList.toggle('text-slate-500', !isActive);
+      const pill = mobBottomEl.querySelector('.mob-bottom-pill');
+      if (pill) {
+        pill.classList.toggle('bg-emerald-100', isActive);
+      }
+    }
+  });
+}
+
 function switchTab(tabName, isBackNavigation = false) {
   if (!tabName) tabName = 'dashboard';
   if (currentActiveTab === tabName && !isBackNavigation) return;
-	  
-	  // AUTO-RESET: Jika sedang meninggalkan menu Transaksi yang dibuka dari grafik, bersihkan filter
+
+  // AUTO-RESET: Jika sedang meninggalkan menu Transaksi yang dibuka dari grafik, bersihkan filter
   if (isDrillDownFilter && currentActiveTab === 'transactions' && tabName !== 'transactions') {
     resetDrillDownFilter();
   }
@@ -178,43 +263,10 @@ function switchTab(tabName, isBackNavigation = false) {
   }
 
   currentActiveTab = tabName;
-
-  const tabs = ['dashboard', 'transactions', 'analysis', 'budgets', 'trends', 'settings'];
-  tabs.forEach(t => {
-    const viewEl = document.getElementById(`view-${t}`);
-    const btnEl = document.getElementById(`tab-${t}`);
-    const mobBtnEl = document.getElementById(`mob-tab-${t}`);
-
-    if (viewEl) viewEl.classList.add('hidden');
-
-    if (btnEl) {
-      btnEl.classList.remove('text-emerald-700', 'bg-emerald-50');
-      btnEl.classList.add('text-slate-600');
-    }
-    if (mobBtnEl) {
-      mobBtnEl.classList.remove('text-emerald-700', 'bg-emerald-50');
-      mobBtnEl.classList.add('text-slate-600');
-    }
-  });
-
-  const activeView = document.getElementById(`view-${tabName}`);
-  const activeBtn = document.getElementById(`tab-${tabName}`);
-  const activeMobBtn = document.getElementById(`mob-tab-${tabName}`);
-
-  if (activeView) activeView.classList.remove('hidden');
-
-  if (activeBtn) {
-    activeBtn.classList.add('text-emerald-700', 'bg-emerald-50');
-    activeBtn.classList.remove('text-slate-600');
-  }
-  if (activeMobBtn) {
-    activeMobBtn.classList.add('text-emerald-700', 'bg-emerald-50');
-    activeMobBtn.classList.remove('text-slate-600');
-  }
-
+  syncNavTabActiveClasses(tabName);
   closeMobileMenu();
 
-  // Render dan sinkronisasi tab transaksi
+  // Render dan sinkronisasi tab tujuan
   if (tabName === 'transactions') {
     renderTransactions();
     if (navigator.onLine && isGdriveSessionActive()) {
@@ -236,6 +288,9 @@ function switchTab(tabName, isBackNavigation = false) {
     renderDashboard();
     renderDashboardYearlyChart();
   }
+  if (tabName === 'settings') {
+    renderSettings();
+  }
   lucide.createIcons();
 
   // 2. Kembalikan posisi scroll menu tujuan (instan tanpa animasi jump)
@@ -245,4 +300,96 @@ function switchTab(tabName, isBackNavigation = false) {
     window.scrollTo(0, targetScroll);
   });
 }
+
+// ==================== DARK MODE & PRIVASI GLOBAL (A1 & A3) ====================
+function applyThemeSettings() {
+  if (typeof uiPrefs === 'undefined') return;
+  const root = document.documentElement;
+  const isDark = Boolean(uiPrefs.darkMode);
+
+  root.classList.toggle('dark', isDark);
+  root.setAttribute('data-accent', 'emerald');
+
+  // Sinkronkan tema Chart.js global
+  if (typeof Chart !== 'undefined' && Chart.defaults) {
+    const chartPalette = typeof getChartThemeColors === 'function'
+      ? getChartThemeColors()
+      : { textColor: isDark ? '#cbd5e1' : '#64748b', gridColor: isDark ? 'rgba(148,163,184,0.16)' : '#e2e8f0' };
+    Chart.defaults.color = chartPalette.textColor || chartPalette.text || (isDark ? '#cbd5e1' : '#64748b');
+    Chart.defaults.borderColor = chartPalette.gridColor || chartPalette.grid || (isDark ? 'rgba(148,163,184,0.16)' : '#e2e8f0');
+  }
+
+  // Tombol Dark Mode di Header
+  const headerDarkBtn = document.getElementById('btn-header-darkmode');
+  const headerDarkIcon = document.getElementById('icon-header-darkmode');
+  if (headerDarkBtn) {
+    headerDarkBtn.title = isDark ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap';
+    headerDarkBtn.setAttribute('data-tooltip', isDark ? 'Mode Gelap Aktif (Klik untuk Mode Terang)' : 'Aktifkan Mode Gelap');
+  }
+  if (headerDarkIcon) {
+    headerDarkIcon.setAttribute('data-lucide', isDark ? 'sun' : 'moon');
+  }
+
+  // Update theme-color meta tag
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', isDark ? '#0f172a' : '#059669');
+  }
+
+  updateGlobalPrivacyUI();
+}
+
+function toggleDarkMode() {
+  uiPrefs.darkMode = !uiPrefs.darkMode;
+  try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
+  applyThemeSettings();
+
+  if (typeof renderDashboard === 'function') renderDashboard();
+  if (typeof renderDashboardYearlyChart === 'function') renderDashboardYearlyChart();
+  if (currentActiveTab === 'analysis' && typeof renderAnalysisView === 'function') renderAnalysisView();
+  if (currentActiveTab === 'trends') {
+    if (typeof renderSourceTrendChart === 'function') renderSourceTrendChart();
+    if (typeof renderTrendsChart === 'function') renderTrendsChart();
+    if (typeof renderClassTrendChart === 'function') renderClassTrendChart();
+  }
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function updateGlobalPrivacyUI() {
+  const isMasked = typeof isGlobalPrivacyActive === 'function' ? isGlobalPrivacyActive() : Boolean(uiPrefs?.globalPrivacyMasked);
+  const btn = document.getElementById('btn-global-privacy');
+  const icon = document.getElementById('icon-global-privacy');
+  if (btn) {
+    btn.className = isMasked
+      ? 'w-9 h-9 inline-flex items-center justify-center rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-700 transition shadow-sm shrink-0'
+      : 'w-9 h-9 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition shadow-sm shrink-0';
+    btn.setAttribute('data-tooltip', isMasked ? 'Privasi Global Aktif (Klik untuk tampilkan nominal)' : 'Sembunyikan seluruh nominal di layar');
+  }
+  if (icon) {
+    icon.setAttribute('data-lucide', isMasked ? 'eye-off' : 'eye');
+  }
+}
+
+function toggleGlobalPrivacy() {
+  uiPrefs.globalPrivacyMasked = !uiPrefs.globalPrivacyMasked;
+  try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
+  updateGlobalPrivacyUI();
+
+  if (typeof renderAll === 'function') renderAll();
+  if (currentActiveTab === 'trends') {
+    if (typeof renderSourceTrendChart === 'function') renderSourceTrendChart();
+    if (typeof renderTrendsChart === 'function') renderTrendsChart();
+    if (typeof renderClassTrendChart === 'function') renderClassTrendChart();
+  }
+  if (typeof showAppToast === 'function') {
+    showAppToast(
+      uiPrefs.globalPrivacyMasked ? 'Mode Privasi Global Aktif' : 'Mode Privasi Global Dinonaktifkan',
+      uiPrefs.globalPrivacyMasked
+        ? 'Seluruh angka saldo dan transaksi di layar kini disamarkan.'
+        : 'Nominal kembali ditampilkan sesuai pengaturan masing-masing kartu.',
+      { tone: uiPrefs.globalPrivacyMasked ? 'amber' : 'emerald', duration: 2500, dedupeKey: 'global-privacy' }
+    );
+  }
+}
+
 	

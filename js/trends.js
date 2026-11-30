@@ -95,6 +95,9 @@ function renderSourceTrendChart() {
     });
   });
 
+  const chartTheme = typeof getChartThemeColors === 'function' ? getChartThemeColors() : { textColor: '#475569', gridColor: 'rgba(148,163,184,0.2)', totalLineColor: '#0f172a' };
+  const hideSrcMoney = isGlobalPrivacyActive();
+
   if (sourceId === 'ALL' && targetAccounts.length > 1) {
     const totalBalances = timeKeys.map((_, mIdx) => {
       if (mIdx + 1 > elapsed) return null;
@@ -104,8 +107,8 @@ function renderSourceTrendChart() {
     datasets.push({
       label: 'Total Seluruh Saldo',
       data: totalBalances,
-      borderColor: '#0f172a',
-      backgroundColor: '#0f172a',
+      borderColor: chartTheme.totalLineColor,
+      backgroundColor: chartTheme.totalLineColor,
       borderDash: [5, 5],
       borderWidth: 2,
       pointRadius: 2,
@@ -132,17 +135,25 @@ function renderSourceTrendChart() {
       plugins: {
         legend: { 
           position: 'bottom',
-          labels: { boxWidth: 10, padding: 8, font: { size: 10 } }
+          labels: { boxWidth: 10, padding: 8, font: { size: 10 }, color: chartTheme.textColor }
         },
         tooltip: {
           callbacks: {
-            label: (item) => ` ${item.dataset.label}: ${formatCurrency(item.raw)}`
+            label: (item) => ` ${item.dataset.label}: ${hideSrcMoney ? 'Rp ••••••' : formatCurrency(item.raw)}`
           }
         }
       },
       scales: {
+        x: {
+          ticks: { color: chartTheme.textColor },
+          grid: { color: chartTheme.gridColor }
+        },
         y: {
-          ticks: { callback: (val) => 'Rp ' + Number(val).toLocaleString('id-ID') }
+          ticks: {
+            color: chartTheme.textColor,
+            callback: (val) => hideSrcMoney ? 'Rp •••' : 'Rp ' + Number(val).toLocaleString('id-ID')
+          },
+          grid: { color: chartTheme.gridColor }
         }
       }
     }
@@ -186,19 +197,28 @@ function renderClassTrendChart() {
 
   transactions.forEach(tx => {
     if (!tx.date || !tx.date.startsWith(String(year))) return;
-    const d = new Date(tx.date);
-    const m = d.getMonth();
+    const m = parseLocalDate(tx.date).getMonth();
     if (m < 0 || m >= 12) return;
 
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
 
     if (tx.type === 'expense') {
-      const cat = categories.find(c => c.id === tx.categoryId);
-      const cls = cat?.expenseClass || 'dynamic';
-      if (cls === 'fixed') fixedSpend[m] += amt;
-      else if (cls === 'periodic') periodicSpend[m] += amt;
-      else dynamicSpend[m] += amt;
+      const entries = getTxCategoryEntries(tx);
+      if (entries.length === 0) {
+        dynamicSpend[m] += amt;
+      } else {
+        let allocated = 0;
+        entries.forEach(en => {
+          const cat = resolveEffectiveTxCategory('expense', en.categoryId);
+          const cls = cat?.expenseClass || 'dynamic';
+          if (cls === 'fixed') fixedSpend[m] += en.amount;
+          else if (cls === 'periodic') periodicSpend[m] += en.amount;
+          else dynamicSpend[m] += en.amount;
+          allocated += en.amount;
+        });
+        if (amt > allocated) dynamicSpend[m] += (amt - allocated);
+      }
     } else if (tx.type === 'transfer' && fee > 0) {
       dynamicSpend[m] += fee;
     }
@@ -216,6 +236,8 @@ function renderClassTrendChart() {
   if (classTrendChartInstance) classTrendChartInstance.destroy();
 
   const isStackedBar = (trendClassChartType === 'bar');
+  const chartTheme = typeof getChartThemeColors === 'function' ? getChartThemeColors() : { textColor: '#475569', gridColor: 'rgba(148,163,184,0.2)' };
+  const hideExpMoney = isMaskActive(dashPrivacy.expense);
 
   classTrendChartInstance = new Chart(ctx, {
     type: isStackedBar ? 'bar' : 'line',
@@ -258,20 +280,28 @@ function renderClassTrendChart() {
       plugins: {
         legend: { 
           position: 'bottom',
-          labels: { boxWidth: 10, padding: 8, font: { size: 10 } }
+          labels: { boxWidth: 10, padding: 8, font: { size: 10 }, color: chartTheme.textColor }
         },
         tooltip: {
           callbacks: {
-            label: (item) => ` ${item.dataset.label}: ${formatCurrency(item.raw)}`
+            label: (item) => ` ${item.dataset.label}: ${hideExpMoney ? 'Rp ••••••' : formatCurrency(item.raw)}`
           }
         }
       },
       scales: {
-        x: { stacked: isStackedBar },
+        x: {
+          stacked: isStackedBar,
+          ticks: { color: chartTheme.textColor },
+          grid: { color: chartTheme.gridColor }
+        },
         y: {
           stacked: isStackedBar,
           beginAtZero: true,
-          ticks: { callback: (val) => 'Rp ' + Number(val).toLocaleString('id-ID') }
+          ticks: {
+            color: chartTheme.textColor,
+            callback: (val) => hideExpMoney ? 'Rp •••' : 'Rp ' + Number(val).toLocaleString('id-ID')
+          },
+          grid: { color: chartTheme.gridColor }
         }
       }
     }
@@ -409,11 +439,13 @@ function renderStandardTrendsChart() {
     });
 
     transactions.forEach(tx => {
-      if (tx.type === 'expense' && tx.subcategory && tx.subcategory.trim()) {
-        if (catFilter === 'ALL' || tx.categoryId === catFilter) {
-          subSet.add(tx.subcategory.trim());
+      if (tx.type !== 'expense') return;
+      getTxCategoryEntries(tx).forEach(en => {
+        const sub = (en.subcategory || '').trim();
+        if (sub && (catFilter === 'ALL' || en.categoryId === catFilter)) {
+          subSet.add(sub);
         }
-      }
+      });
     });
 
     let subList = Array.from(subSet).sort((a, b) => a.localeCompare(b, 'id'));
@@ -434,17 +466,14 @@ function renderStandardTrendsChart() {
       if (trendScope === 'year' && (idx + 1) > elapsed) return null;
 
       return transactions.reduce((sum, tx) => {
-        if (tx.type === 'expense' && tx.date) {
-          const matchesTime = tx.date.startsWith(timeKey);
-          if (matchesTime) {
-            if (trendEntity === 'category' && tx.categoryId === item.key) {
-              return sum + (parseFloat(tx.amount) || 0);
-            } else if (trendEntity === 'subcategory' && (tx.subcategory || '').trim() === item.key) {
-              if (catFilter === 'ALL' || tx.categoryId === catFilter) {
-                return sum + (parseFloat(tx.amount) || 0);
-              }
+        if (tx.type === 'expense' && tx.date && tx.date.startsWith(timeKey)) {
+          getTxCategoryEntries(tx).forEach(en => {
+            if (trendEntity === 'category') {
+              if (en.categoryId === item.key) sum += en.amount;
+            } else if ((en.subcategory || '').trim() === item.key) {
+              if (catFilter === 'ALL' || en.categoryId === catFilter) sum += en.amount;
             }
-          }
+          });
         }
         return sum;
       }, 0);
@@ -480,18 +509,22 @@ function renderStandardTrendsChart() {
       let avgVal = 0;
       if (trendEntity === 'subcategory' && subFilter !== 'ALL') {
         const totalSub = transactions.reduce((sum, tx) => {
-          if (tx.type === 'expense' && (tx.subcategory || '').trim() === subFilter && tx.date && tx.date.startsWith(year)) {
-            if (catFilter === 'ALL' || tx.categoryId === catFilter) {
-              return sum + (parseFloat(tx.amount) || 0);
-            }
+          if (tx.type === 'expense' && tx.date && tx.date.startsWith(year)) {
+            getTxCategoryEntries(tx).forEach(en => {
+              if ((en.subcategory || '').trim() === subFilter && (catFilter === 'ALL' || en.categoryId === catFilter)) {
+                sum += en.amount;
+              }
+            });
           }
           return sum;
         }, 0);
         avgVal = elapsed > 0 ? (totalSub / divisor) : 0;
       } else if (catFilter !== 'ALL') {
         const totalCat = transactions.reduce((sum, tx) => {
-          if (tx.type === 'expense' && tx.categoryId === catFilter && tx.date && tx.date.startsWith(year)) {
-            return sum + (parseFloat(tx.amount) || 0);
+          if (tx.type === 'expense' && tx.date && tx.date.startsWith(year)) {
+            getTxCategoryEntries(tx).forEach(en => {
+              if (en.categoryId === catFilter) sum += en.amount;
+            });
           }
           return sum;
         }, 0);
@@ -507,9 +540,10 @@ function renderStandardTrendsChart() {
       }
 
       const avgData = Array.from({ length: 12 }, (_, i) => (i + 1 <= elapsed ? avgVal : null));
+      const avgText = isMaskActive(dashPrivacy.expense) ? 'Rp ••••••' : formatCurrency(avgVal);
 
       datasets.push({
-        label: `Rata-rata (${formatCurrency(avgVal)}/bln)`,
+        label: `Rata-rata (${avgText}/bln)`,
         data: avgData,
         borderColor: '#f59e0b',
         borderDash: [5, 5],
@@ -670,19 +704,28 @@ function renderStandardTrendsChart() {
           labels: { 
             boxWidth: 10,
             padding: 8,
-            font: { size: 10 }
+            font: { size: 10 },
+            color: (typeof getChartThemeColors === 'function' ? getChartThemeColors().textColor : '#475569')
           }
         },
         tooltip: {
           callbacks: {
-            label: (item) => ` ${item.dataset.label}: ${formatCurrency(item.raw)}`
+            label: (item) => ` ${item.dataset.label}: ${isMaskActive(dashPrivacy.expense) ? 'Rp ••••••' : formatCurrency(item.raw)}`
           }
         }
       },
       scales: {
+        x: {
+          ticks: { color: (typeof getChartThemeColors === 'function' ? getChartThemeColors().textColor : '#475569') },
+          grid: { color: (typeof getChartThemeColors === 'function' ? getChartThemeColors().gridColor : 'rgba(148,163,184,0.2)') }
+        },
         y: {
           beginAtZero: true,
-          ticks: { callback: (val) => 'Rp ' + Number(val).toLocaleString('id-ID') }
+          ticks: {
+            color: (typeof getChartThemeColors === 'function' ? getChartThemeColors().textColor : '#475569'),
+            callback: (val) => isMaskActive(dashPrivacy.expense) ? 'Rp •••' : 'Rp ' + Number(val).toLocaleString('id-ID')
+          },
+          grid: { color: (typeof getChartThemeColors === 'function' ? getChartThemeColors().gridColor : 'rgba(148,163,184,0.2)') }
         }
       }
     }
@@ -719,7 +762,12 @@ function renderComparisonChart() {
   } else {
     const subSet = new Set();
     categories.filter(c => c.type === 'expense').forEach(c => (c.subcategories || []).forEach(s => subSet.add(s)));
-    transactions.forEach(t => { if (t.type === 'expense' && t.subcategory) subSet.add(t.subcategory); });
+    transactions.forEach(t => {
+      if (t.type !== 'expense') return;
+      getTxCategoryEntries(t).forEach(en => {
+        if (en.subcategory && en.subcategory.trim()) subSet.add(en.subcategory.trim());
+      });
+    });
     items = Array.from(subSet).map(s => ({ id: s, name: s }));
   }
 
@@ -737,13 +785,17 @@ function renderComparisonChart() {
       if (tx.type === 'expense' && tx.date) {
         const matchesP1 = p1Key && tx.date.startsWith(p1Key);
         const matchesP2 = p2Key && tx.date.startsWith(p2Key);
-        const matchesEntity = (compareEntity === 'category') ? (tx.categoryId === item.id) : (tx.subcategory === item.id);
+        if (!matchesP1 && !matchesP2) return;
 
-        if (matchesEntity) {
-          const amt = parseFloat(tx.amount) || 0;
-          if (matchesP1) sum1 += amt;
-          if (matchesP2) sum2 += amt;
-        }
+        getTxCategoryEntries(tx).forEach(en => {
+          const matchesEntity = (compareEntity === 'category')
+            ? (en.categoryId === item.id)
+            : ((en.subcategory || '').trim() === item.id);
+          if (matchesEntity) {
+            if (matchesP1) sum1 += en.amount;
+            if (matchesP2) sum2 += en.amount;
+          }
+        });
       }
     });
 
@@ -757,8 +809,11 @@ function renderComparisonChart() {
     totalP2 += sum2;
   });
 
-  setText('cmp-p1-total', formatCurrency(totalP1));
-  setText('cmp-p2-total', formatCurrency(totalP2));
+  const hideCmpMoney = isMaskActive(dashPrivacy.expense);
+  const chartTheme = typeof getChartThemeColors === 'function' ? getChartThemeColors() : { textColor: '#475569', gridColor: 'rgba(148,163,184,0.2)' };
+
+  setText('cmp-p1-total', hideCmpMoney ? 'Rp ••••••' : formatCurrency(totalP1));
+  setText('cmp-p2-total', hideCmpMoney ? 'Rp ••••••' : formatCurrency(totalP2));
 
   const diff = totalP2 - totalP1;
   const pct = totalP1 > 0 ? ((diff / totalP1) * 100).toFixed(1) : (totalP2 > 0 ? 100 : 0);
@@ -770,7 +825,7 @@ function renderComparisonChart() {
     banner.innerHTML = `
       <div class="flex items-center gap-1.5">
         <i data-lucide="${isHigher ? 'trending-up' : 'trending-down'}" class="w-4 h-4"></i>
-        <span>Pengeluaran di ${p2Label} ${isHigher ? 'lebih TINGGI' : 'lebih HEMAT'} ${Math.abs(pct)}% (${formatCurrency(Math.abs(diff))}) dibandingkan ${p1Label}</span>
+        <span>Pengeluaran di ${p2Label} ${isHigher ? 'lebih TINGGI' : 'lebih HEMAT'} ${Math.abs(pct)}% (${hideCmpMoney ? 'Rp ••••••' : formatCurrency(Math.abs(diff))}) dibandingkan ${p1Label}</span>
       </div>
       <span class="text-[11px] px-2 py-0.5 rounded ${isHigher ? 'bg-rose-200 text-rose-900' : 'bg-emerald-200 text-emerald-900'}">${isHigher ? 'Boros' : 'Efisien'}</span>
     `;
@@ -801,17 +856,28 @@ function renderComparisonChart() {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
-        legend: { position: 'bottom' },
+        legend: {
+          position: 'bottom',
+          labels: { color: chartTheme.textColor }
+        },
         tooltip: {
           callbacks: {
-            label: (item) => ` ${item.dataset.label}: ${formatCurrency(item.raw)}`
+            label: (item) => ` ${item.dataset.label}: ${hideCmpMoney ? 'Rp ••••••' : formatCurrency(item.raw)}`
           }
         }
       },
       scales: {
+        x: {
+          ticks: { color: chartTheme.textColor },
+          grid: { color: chartTheme.gridColor }
+        },
         y: {
           beginAtZero: true,
-          ticks: { callback: (val) => 'Rp ' + Number(val).toLocaleString('id-ID') }
+          ticks: {
+            color: chartTheme.textColor,
+            callback: (val) => hideCmpMoney ? 'Rp •••' : 'Rp ' + Number(val).toLocaleString('id-ID')
+          },
+          grid: { color: chartTheme.gridColor }
         }
       }
     }
@@ -905,11 +971,13 @@ function updateTrendSubcategoryDropdown() {
   });
 
   transactions.forEach(tx => {
-    if (tx.type === 'expense' && tx.subcategory && tx.subcategory.trim()) {
-      if (catFilter === 'ALL' || tx.categoryId === catFilter) {
-        subSet.add(tx.subcategory.trim());
+    if (tx.type !== 'expense') return;
+    getTxCategoryEntries(tx).forEach(en => {
+      const sub = (en.subcategory || '').trim();
+      if (sub && (catFilter === 'ALL' || en.categoryId === catFilter)) {
+        subSet.add(sub);
       }
-    }
+    });
   });
 
   const sortedSubs = Array.from(subSet).sort((a, b) => a.localeCompare(b, 'id'));

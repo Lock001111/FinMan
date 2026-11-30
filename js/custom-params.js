@@ -350,46 +350,72 @@ function stripBulletParameters(text) {
     .trim();
 }
 
+function getCustomParamConfigForTx(catId, subcat) {
+  const cleanCat = String(catId || '').trim();
+  const cleanSub = String(subcat || '').trim().toLowerCase();
+  if (!cleanCat || !cleanSub || !Array.isArray(customParameters)) return null;
+  const config = customParameters.find(cp =>
+    String(cp.categoryId) === cleanCat &&
+    String(cp.subcategory || '').trim().toLowerCase() === cleanSub
+  );
+  return (config && Array.isArray(config.parameters) && config.parameters.length > 0) ? config : null;
+}
+
 function toggleTxCustomParamsPanel() {
-  isTxParamParamPanelOpen = !isTxParamPanelOpen;
-  isTxParamPanelOpen = isTxParamParamPanelOpen;
+  isTxParamPanelOpen = !isTxParamPanelOpen;
   applyTxParamPanelState();
 }
 
 function applyTxParamPanelState() {
   const modalCard = document.getElementById('tx-modal-card');
+  const col1 = document.getElementById('tx-col-1');
+  const col2 = document.getElementById('tx-col-2');
+  const tagNoteGroup = document.getElementById('tx-tag-note-group');
   const panel = document.getElementById('tx-custom-params-panel');
   const icon = document.getElementById('icon-tx-param-chevron');
   const toggleBtn = document.getElementById('btn-tx-param-toggle');
+  const splitChk = document.getElementById('tx-is-split-chk');
+  const txType = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
+  const splitActive = Boolean(splitChk && splitChk.checked && txType !== 'transfer');
   const isMobile = window.innerWidth < 768;
 
   if (!panel || !modalCard) return;
 
-  if (isTxParamPanelOpen) {
+  if (tagNoteGroup) {
+    if (splitActive && col1 && tagNoteGroup.parentNode !== col1) {
+      col1.appendChild(tagNoteGroup);
+    } else if (!splitActive && col2 && tagNoteGroup.parentNode !== col2) {
+      col2.appendChild(tagNoteGroup);
+    }
+  }
+
+  if (splitActive) {
+    panel.classList.add('hidden');
+    if (toggleBtn) toggleBtn.classList.add('hidden');
+    modalCard.classList.remove('md:max-w-4xl');
+    modalCard.classList.add('max-w-md', 'md:max-w-2xl');
+    if (icon) icon.setAttribute('data-lucide', isMobile ? 'chevron-down' : 'chevron-right');
+  } else if (isTxParamPanelOpen) {
     panel.classList.remove('hidden');
     if (toggleBtn) toggleBtn.classList.remove('animate-pulse');
 
     if (isMobile) {
       // DI HP: Panel membuka ke bawah
-      modalCard.classList.remove('md:max-w-3xl');
+      modalCard.classList.remove('md:max-w-2xl', 'md:max-w-4xl');
       modalCard.classList.add('max-w-md');
       if (icon) icon.setAttribute('data-lucide', 'chevron-up');
     } else {
-      // DI PC: Pop-up melebar ke samping kanan
-      modalCard.classList.remove('max-w-md');
-      modalCard.classList.add('md:max-w-3xl');
+      // DI PC: Kolom ke-3 muncul khusus hanya saat kategori memiliki parameter kustom
+      modalCard.classList.remove('max-w-md', 'md:max-w-2xl');
+      modalCard.classList.add('md:max-w-4xl');
       if (icon) icon.setAttribute('data-lucide', 'chevron-left');
     }
   } else {
     panel.classList.add('hidden');
-    modalCard.classList.remove('md:max-w-3xl');
-    modalCard.classList.add('max-w-md');
+    modalCard.classList.remove('md:max-w-4xl');
+    modalCard.classList.add('max-w-md', 'md:max-w-2xl');
 
-    if (isMobile) {
-      if (icon) icon.setAttribute('data-lucide', 'chevron-down');
-    } else {
-      if (icon) icon.setAttribute('data-lucide', 'chevron-right');
-    }
+    if (icon) icon.setAttribute('data-lucide', isMobile ? 'chevron-down' : 'chevron-right');
   }
   lucide.createIcons();
 }
@@ -438,8 +464,8 @@ function updateTxCustomParameterFields(existingParamValues = {}) {
             ${escapeHtml(pName)} ${pUnit ? `<span class="text-slate-400 font-normal">(${escapeHtml(pUnit)})</span>` : ''}
           </label>
           <div class="relative">
-            <input type="text" data-param-name="${escapeHtml(pName)}" data-param-unit="${escapeHtml(pUnit)}" value="${escapeHtml(val)}" placeholder="Isi ${escapeHtml(pName)}..." class="tx-param-field-val w-full ${pUnit ? 'pr-9' : 'pr-3'} pl-3 py-2 border border-slate-300 rounded-xl text-xs outline-none focus:ring-2 focus:ring-indigo-500 bg-white font-medium shadow-2xs" />
-            ${pUnit ? `<span class="absolute right-3 top-2 text-[11px] text-slate-400 font-bold pointer-events-none">${escapeHtml(pUnit)}</span>` : ''}
+            <input type="text" data-param-name="${escapeHtml(pName)}" data-param-unit="${escapeHtml(pUnit)}" value="${escapeHtml(val)}" placeholder="Isi ${escapeHtml(pName)}..." class="tx-param-field-val w-full h-9 ${pUnit ? 'pr-9' : 'pr-3'} pl-2.5 border border-slate-300 rounded-lg text-xs outline-none focus:ring-2 focus:ring-indigo-500 bg-white font-medium shadow-2xs" />
+            ${pUnit ? `<span class="absolute right-2.5 top-2.5 text-[11px] text-slate-400 font-bold pointer-events-none">${escapeHtml(pUnit)}</span>` : ''}
           </div>
         </div>
       `;

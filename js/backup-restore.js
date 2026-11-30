@@ -18,8 +18,13 @@ function buildBackupPayload() {
 		  customParameters: customParameters,
       backupConfig: backupConfig,
       isNetWorthHidden: isNetWorthHidden,
+      isBillsHidden: isBillsHidden,
       dashPrivacy: dashPrivacy,
-      txPreferences: txPreferences
+      txPreferences: txPreferences,
+      savingsGoals: savingsGoals,
+      txTemplates: txTemplates,
+      investmentAssets: investmentAssets,
+      uiPrefs: uiPrefs
     }
   };
 }
@@ -183,8 +188,11 @@ function executeRestore() {
   transactions = pendingRestoreData.data.transactions || [];
   budgets = pendingRestoreData.data.budgets || {};
   budgetHistory = pendingRestoreData.data.budgetHistory || [];
-	  recurringBills = pendingRestoreData.data.recurringBills || defaultRecurringBills;
+  recurringBills = pendingRestoreData.data.recurringBills || defaultRecurringBills;
   customParameters = pendingRestoreData.data.customParameters || defaultCustomParameters;
+  savingsGoals = Array.isArray(pendingRestoreData.data.savingsGoals) ? pendingRestoreData.data.savingsGoals : [];
+  txTemplates = Array.isArray(pendingRestoreData.data.txTemplates) ? pendingRestoreData.data.txTemplates : [];
+  investmentAssets = Array.isArray(pendingRestoreData.data.investmentAssets) ? pendingRestoreData.data.investmentAssets : [];
 	  
   if (pendingRestoreData.data.backupConfig) {
     backupConfig = Object.assign({}, defaultBackupConfig, pendingRestoreData.data.backupConfig);
@@ -192,11 +200,17 @@ function executeRestore() {
   if (pendingRestoreData.data.isNetWorthHidden !== undefined) {
     isNetWorthHidden = pendingRestoreData.data.isNetWorthHidden;
   }
+  if (pendingRestoreData.data.isBillsHidden !== undefined) {
+    isBillsHidden = pendingRestoreData.data.isBillsHidden;
+  }
   if (pendingRestoreData.data.dashPrivacy !== undefined) {
     dashPrivacy = Object.assign({ income: true, expense: false, savings: true }, pendingRestoreData.data.dashPrivacy);
   }
   if (pendingRestoreData.data.txPreferences !== undefined) {
-    txPreferences = pendingRestoreData.data.txPreferences;
+    txPreferences = Object.assign({}, defaultTxPreferences, pendingRestoreData.data.txPreferences);
+  }
+  if (pendingRestoreData.data.uiPrefs !== undefined) {
+    uiPrefs = normalizeUiPrefs(pendingRestoreData.data.uiPrefs);
   }
 
   createSnapshot('Dipulihkan dari File', false);
@@ -214,6 +228,7 @@ function executeRestore() {
   // =========================================================================
 
   initPickers();
+  if (typeof applyThemeSettings === 'function') applyThemeSettings();
   renderAll();
   alert('Data rekening, transaksi, kategori, dan pengaturan berhasil dipulihkan!');
 
@@ -255,7 +270,7 @@ function renderBackupSettingsView() {
       <td class="px-4 py-2.5 text-slate-500">${s.txCount} Transaksi, ${s.accCount} Rekening</td>
       <td class="px-4 py-2.5 text-center whitespace-nowrap">
         <div class="inline-flex items-center justify-center gap-1.5">
-          <button type="button" onclick="restoreFromSnapshotId('${s.id}')" data-tooltip="Pulihkan data dari cadangan ini" aria-label="Pulihkan data dari cadangan ini" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition shrink-0">
+          <button type="button" onclick="restoreFromSnapshotId('${s.id}')" data-tooltip="Pulihkan data dari cadangan ini" aria-label="Pulihkan data dari cadangan ini" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 transition shrink-0">
             <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
           </button>
           <button type="button" onclick="downloadSnapshotById('${s.id}')" data-tooltip="Unduh file .backup" aria-label="Unduh file .backup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition shrink-0">

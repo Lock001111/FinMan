@@ -1,5 +1,5 @@
 // UBAH NOMOR VERSI INI SETIAP KALI ANDA MEMPERBARUI KODE UNTUK MEMICU NOTIFIKASI UPDATE
-const APP_VERSION = 'v1.2.6';
+const APP_VERSION = 'v1.3.0';
 const CACHE_NAME = `fintrack-${APP_VERSION}`;
 
 // DAFTAR LENGKAP BERKAS INTI & PUSTAKA CDN YANG DIKUNCI KE PENYIMPANAN OFFLINE
@@ -10,6 +10,7 @@ const ASSETS_TO_CACHE = [
   './icon.svg',
   './icon-192.png',
   './icon-512.png',
+  './badge-96.png',
   // Modul JavaScript Aplikasi
   './js/core-helpers.js',
   './js/state-storage.js',
@@ -22,6 +23,7 @@ const ASSETS_TO_CACHE = [
   './js/settings-accounts.js',
   './js/reminders.js',
   './js/custom-params.js',
+  './js/goals-assets.js',
   './js/backup-restore.js',
   './js/navigation-ui.js',
   './js/cloud-sync.js',

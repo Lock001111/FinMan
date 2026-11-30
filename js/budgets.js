@@ -16,8 +16,10 @@ function calculateCategoryAnalytics(catId, targetMonthStr) {
   for (let m = 1; m <= maxAllowed; m++) {
     const mKey = `${refYearStr}-${String(m).padStart(2, '0')}`;
     const total = transactions.reduce((sum, tx) => {
-      if (tx.type === 'expense' && tx.categoryId === catId && tx.date && tx.date.startsWith(mKey)) {
-        return sum + (parseFloat(tx.amount) || 0);
+      if (tx.type === 'expense' && tx.date && tx.date.startsWith(mKey)) {
+        const entries = typeof getTxCategoryEntries === 'function' ? getTxCategoryEntries(tx) : [{ categoryId: tx.categoryId, amount: tx.amount }];
+        const matched = entries.reduce((s, en) => en.categoryId === catId ? s + (parseFloat(en.amount) || 0) : s, 0);
+        return sum + matched;
       }
       return sum;
     }, 0);
@@ -43,9 +45,9 @@ function updateBudgetModalAnalytics() {
 
   const ana = calculateCategoryAnalytics(catId, targetMonthStr);
   setText('budget-ref-year-label', `Acuan: Tahun ${ana.refYear}`);
-  setText('budget-ref-max', formatCurrency(ana.maxSpend));
-  setText('budget-ref-min', formatCurrency(ana.minSpend));
-  setText('budget-ref-avg', formatCurrency(ana.avgSpend));
+  setText('budget-ref-max', formatMoneyDisplay(ana.maxSpend, dashPrivacy.expense));
+  setText('budget-ref-min', formatMoneyDisplay(ana.minSpend, dashPrivacy.expense));
+  setText('budget-ref-avg', formatMoneyDisplay(ana.avgSpend, dashPrivacy.expense));
 
   // Cek apakah kategori ini sudah memiliki limit aktif di bulan terpilih
   const monthBudgets = budgets[targetMonthStr] || {};
@@ -106,9 +108,59 @@ function renderBudgets() {
   const spending = {};
   transactions.forEach(tx => {
     if (tx.type === 'expense' && tx.date && tx.date.startsWith(month)) {
-      spending[tx.categoryId] = (spending[tx.categoryId] || 0) + (parseFloat(tx.amount) || 0);
+      const entries = typeof getTxCategoryEntries === 'function' ? getTxCategoryEntries(tx) : [{ categoryId: tx.categoryId, amount: tx.amount }];
+      entries.forEach(en => {
+        if (en.categoryId) {
+          spending[en.categoryId] = (spending[en.categoryId] || 0) + (parseFloat(en.amount) || 0);
+        }
+      });
     }
   });
+
+  // Hitung peringatan batas anggaran (>=80% dan >100%) di seluruh kategori pengeluaran bulan terpilih
+  const nearLimitItems = [];
+  const overLimitItems = [];
+  categories.filter(c => c.type === 'expense').forEach(cat => {
+    const lim = parseFloat(monthBudgets[cat.id]) || 0;
+    if (lim <= 0) return;
+    const sp = spending[cat.id] || 0;
+    const pctVal = Math.round((sp / lim) * 100);
+    if (pctVal > 100) overLimitItems.push({ name: cat.name, pct: pctVal });
+    else if (pctVal >= 80) nearLimitItems.push({ name: cat.name, pct: pctVal });
+  });
+
+  const warnBanner = document.getElementById('budget-warning-banner');
+  if (warnBanner) {
+    if (overLimitItems.length === 0 && nearLimitItems.length === 0) {
+      warnBanner.classList.add('hidden');
+      warnBanner.innerHTML = '';
+    } else {
+      const isOver = overLimitItems.length > 0;
+      warnBanner.className = `p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+        isOver
+          ? 'bg-rose-50 border-rose-200 text-rose-900'
+          : 'bg-amber-50 border-amber-200 text-amber-900'
+      }`;
+      const partsMsg = [];
+      if (overLimitItems.length > 0) {
+        partsMsg.push(`<strong>Melebihi Limit (&gt;100%):</strong> ${overLimitItems.map(i => `${escapeHtml(i.name)} (${i.pct}%)`).join(', ')}`);
+      }
+      if (nearLimitItems.length > 0) {
+        partsMsg.push(`<strong>Waspada Mendekati Limit (≥80%):</strong> ${nearLimitItems.map(i => `${escapeHtml(i.name)} (${i.pct}%)`).join(', ')}`);
+      }
+      warnBanner.innerHTML = `
+        <div class="flex items-start gap-2.5">
+          <i data-lucide="alert-triangle" class="w-4 h-4 ${isOver ? 'text-rose-600' : 'text-amber-600'} shrink-0 mt-0.5"></i>
+          <div class="space-y-0.5 leading-relaxed">${partsMsg.join('<br/>')}</div>
+        </div>
+        <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase shrink-0 self-start sm:self-center ${
+          isOver ? 'bg-rose-200 text-rose-900' : 'bg-amber-200 text-amber-900'
+        }">
+          ${overLimitItems.length + nearLimitItems.length} Kategori Perlu Perhatian
+        </span>
+      `;
+    }
+  }
 
   if (expenseCats.length === 0) {
     if (searchQuery) {
@@ -116,6 +168,7 @@ function renderBudgets() {
     } else {
       grid.innerHTML = `<div class="col-span-full py-12 text-center text-slate-400 text-xs">Tidak ada kategori pengeluaran yang cocok dengan filter klasifikasi ini.</div>`;
     }
+    lucide.createIcons();
     return;
   }
 
@@ -128,13 +181,16 @@ function renderBudgets() {
     
     let barColor = 'bg-emerald-500';
     let badgeStyle = 'bg-slate-100 text-slate-600';
+    let badgeText = budgetLimit > 0 ? `${realPercentage}% Terpakai` : 'Tanpa Limit';
 
     if (realPercentage > 100) {
       barColor = 'bg-rose-500';
       badgeStyle = 'bg-rose-100 text-rose-700 font-extrabold animate-pulse';
+      badgeText = `${realPercentage}% • Melebihi Limit`;
     } else if (realPercentage >= 80) {
       barColor = 'bg-amber-500';
-      badgeStyle = 'bg-amber-100 text-amber-800 font-bold';
+      badgeStyle = 'bg-amber-100 text-amber-800 font-bold border border-amber-300';
+      badgeText = `${realPercentage}% • Mendekati Limit`;
     }
 
     const ana = calculateCategoryAnalytics(cat.id, month);
@@ -146,13 +202,13 @@ function renderBudgets() {
         <div class="flex items-start justify-between gap-2 mb-2">
           <h4 class="font-bold text-slate-800 text-sm sm:text-base min-w-0 break-words">${escapeHtml(cat.name)}</h4>
           <span class="text-[11px] px-2.5 py-0.5 rounded-full shrink-0 ${badgeStyle}">
-            ${budgetLimit > 0 ? `${realPercentage}% Terpakai` : 'Tanpa Limit'}
+            ${badgeText}
           </span>
         </div>
 
         <div class="flex justify-between items-baseline gap-2 mb-2">
-          <span class="text-lg font-bold text-slate-900">${formatCurrency(spent)}</span>
-          <span class="text-xs text-slate-500">Limit: ${budgetLimit > 0 ? formatCurrency(budgetLimit) : 'Belum diatur'}</span>
+          <span class="text-lg font-bold text-slate-900">${formatMoneyDisplay(spent, dashPrivacy.expense)}</span>
+          <span class="text-xs text-slate-500">Limit: ${budgetLimit > 0 ? formatMoneyDisplay(budgetLimit, dashPrivacy.expense) : 'Belum diatur'}</span>
         </div>
 
         <div class="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden mb-3">
@@ -167,15 +223,15 @@ function renderBudgets() {
           <div class="grid grid-cols-3 gap-1 pt-0.5 text-center">
             <div>
               <span class="text-[9px] text-slate-400 block uppercase">Tertinggi</span>
-              <span class="font-bold text-slate-700">${formatCurrency(ana.maxSpend)}</span>
+              <span class="font-bold text-slate-700">${formatMoneyDisplay(ana.maxSpend, dashPrivacy.expense)}</span>
             </div>
             <div>
               <span class="text-[9px] text-slate-400 block uppercase">Terendah</span>
-              <span class="font-bold text-slate-700">${formatCurrency(ana.minSpend)}</span>
+              <span class="font-bold text-slate-700">${formatMoneyDisplay(ana.minSpend, dashPrivacy.expense)}</span>
             </div>
             <div>
               <span class="text-[9px] text-slate-400 block uppercase">Rata-rata</span>
-              <span class="font-bold text-slate-700">${formatCurrency(ana.avgSpend)}</span>
+              <span class="font-bold text-slate-700">${formatMoneyDisplay(ana.avgSpend, dashPrivacy.expense)}</span>
             </div>
           </div>
         </div>
@@ -301,9 +357,9 @@ async function deleteActiveBudget() {
 
 function showBudgetOverrunNotification(info) {
   setText('overrun-modal-cat', info.catName);
-  setText('overrun-modal-limit', formatCurrency(info.limitAmount));
-  setText('overrun-modal-spent', `${formatCurrency(info.totalSpent)} (${info.pct}%)`);
-  setText('overrun-modal-diff', `+${formatCurrency(info.overAmount)}`);
+  setText('overrun-modal-limit', formatMoneyDisplay(info.limitAmount, dashPrivacy.expense));
+  setText('overrun-modal-spent', `${formatMoneyDisplay(info.totalSpent, dashPrivacy.expense)} (${info.pct}%)`);
+  setText('overrun-modal-diff', formatMoneyDisplay(info.overAmount, dashPrivacy.expense, '+'));
 
   openModal('budget-overrun-modal');
   lucide.createIcons();
@@ -380,16 +436,17 @@ function openBudgetHistoryModal() {
       const t = new Date(item.timestamp).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
       const diff = item.newLimit - item.oldLimit;
       const isRaised = diff > 0;
+      const hideHist = isMaskActive(dashPrivacy.expense);
       return `
         <tr class="hover:bg-slate-50 transition">
           <td class="px-3.5 py-2.5 text-slate-500 whitespace-nowrap">${t}</td>
           <td class="px-3.5 py-2.5 font-bold text-slate-800">${escapeHtml(item.categoryName)}</td>
           <td class="px-3.5 py-2.5 text-slate-600 whitespace-nowrap">${escapeHtml(item.period)}</td>
           <td class="px-3.5 py-2.5 text-right whitespace-nowrap">
-            <span class="text-slate-400 line-through text-[10px] mr-1">${formatCurrency(item.oldLimit)}</span>
-            <span class="font-bold text-slate-900">${formatCurrency(item.newLimit)}</span>
+            <span class="text-slate-400 line-through text-[10px] mr-1">${hideHist ? 'Rp ••••••' : formatCurrency(item.oldLimit)}</span>
+            <span class="font-bold text-slate-900">${hideHist ? 'Rp ••••••' : formatCurrency(item.newLimit)}</span>
             <span class="text-[9px] font-extrabold ml-1 px-1.5 py-0.5 rounded ${isRaised ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">
-              ${isRaised ? `+${formatCurrency(diff)}` : formatCurrency(diff)}
+              ${hideHist ? 'Rp ••••••' : (isRaised ? `+${formatCurrency(diff)}` : formatCurrency(diff))}
             </span>
           </td>
         </tr>

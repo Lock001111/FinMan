@@ -293,7 +293,7 @@ function updateFsStatusUI(isGranted) {
     }
 
     if (btnDisconnect) btnDisconnect.classList.remove('hidden');
-    if (btnConnect) btnConnect.innerHTML = `<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Ganti Berkas File Explorer`;
+    if (btnConnect) btnConnect.innerHTML = `<i data-lucide="refresh-cw" class="w-4 h-4"></i> Ganti Berkas File Explorer`;
 
     if (isGranted) {
       if (badge) {
@@ -317,7 +317,7 @@ function updateFsStatusUI(isGranted) {
       badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-white text-slate-500 border border-slate-300 shrink-0';
     }
     if (btnDisconnect) btnDisconnect.classList.add('hidden');
-    if (btnConnect) btnConnect.innerHTML = `<i data-lucide="folder-open" class="w-3.5 h-3.5"></i> Hubungkan Berkas di File Explorer`;
+    if (btnConnect) btnConnect.innerHTML = `<i data-lucide="folder-open" class="w-4 h-4"></i> Hubungkan Berkas di File Explorer`;
   }
 
   if (syncLabel) {
