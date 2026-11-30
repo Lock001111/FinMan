@@ -399,8 +399,8 @@ function renderSavingsGoalsWidgets() {
             </div>
             <div class="flex items-center justify-between gap-1.5 pt-2.5 border-t border-slate-200/70">
               <div class="flex items-center gap-1.5">
-                <button type="button" onclick="openGoalActionModal('${g.id}', 'deposit')" class="h-8 px-2.5 inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition whitespace-nowrap">+ Setor</button>
-                <button type="button" onclick="openGoalActionModal('${g.id}', 'withdraw')" class="h-8 px-2.5 inline-flex items-center justify-center rounded-lg bg-white hover:bg-amber-50 text-slate-700 hover:text-amber-700 border border-slate-200 hover:border-amber-200 text-[11px] font-bold transition whitespace-nowrap">- Tarik</button>
+                <button type="button" onclick="openGoalActionModal('${g.id}', 'deposit')" class="h-8 px-2.5 inline-flex items-center justify-center rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold transition whitespace-nowrap shadow-2xs">+ Setor</button>
+                <button type="button" onclick="openGoalActionModal('${g.id}', 'withdraw')" class="h-8 px-2.5 inline-flex items-center justify-center rounded-lg bg-white hover:bg-amber-50 text-slate-700 hover:text-amber-700 border border-slate-200 hover:border-amber-200 text-[11px] font-semibold transition whitespace-nowrap">- Tarik</button>
               </div>
               <div class="flex items-center gap-1.5">
                 <button type="button" onclick="openSavingsGoalModal('${g.id}')" data-tooltip="Ubah target" aria-label="Ubah target" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 transition shrink-0">
@@ -1123,8 +1123,8 @@ function renderTxTemplatesWidgets() {
             </div>
             <div class="flex items-center justify-between gap-1.5 pt-2.5 border-t border-slate-200/70">
               <div class="flex items-center gap-1.5">
-                <button type="button" onclick="applyTxTemplate('${tpl.id}', false)" class="h-8 px-2.5 inline-flex items-center justify-center rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-slate-200 hover:border-emerald-200 text-[11px] font-bold transition whitespace-nowrap">Pakai</button>
-                ${tpl.amount > 0 ? `<button type="button" onclick="applyTxTemplate('${tpl.id}', true)" class="h-8 px-2.5 inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition whitespace-nowrap">Catat +1</button>` : ''}
+                <button type="button" onclick="applyTxTemplate('${tpl.id}', false)" class="h-8 px-2.5 inline-flex items-center justify-center rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-semibold transition whitespace-nowrap">Pakai</button>
+                ${tpl.amount > 0 ? `<button type="button" onclick="applyTxTemplate('${tpl.id}', true)" class="h-8 px-2.5 inline-flex items-center justify-center rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold transition whitespace-nowrap shadow-2xs">Catat +1</button>` : ''}
               </div>
               <div class="flex items-center gap-1.5">
                 ${paramConfig ? `

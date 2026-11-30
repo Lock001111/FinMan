@@ -911,13 +911,13 @@ function renderRecurringBillsWidget() {
   const isCal = recurringViewMode === 'calendar';
   if (btnCards) {
     btnCards.className = isCal
-      ? 'h-7 px-3 text-xs font-bold rounded-lg text-slate-600 hover:text-slate-900 transition inline-flex items-center gap-1.5 whitespace-nowrap'
-      : 'h-7 px-3 text-xs font-bold rounded-lg bg-amber-600 text-white transition inline-flex items-center gap-1.5 whitespace-nowrap';
+      ? 'h-7 px-3 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-900 border border-transparent transition inline-flex items-center gap-1.5 whitespace-nowrap'
+      : 'h-7 px-3 text-xs font-semibold rounded-lg bg-white text-amber-800 border border-amber-200/80 shadow-2xs transition inline-flex items-center gap-1.5 whitespace-nowrap';
   }
   if (btnCal) {
     btnCal.className = isCal
-      ? 'h-7 px-3 text-xs font-bold rounded-lg bg-amber-600 text-white transition inline-flex items-center gap-1.5 whitespace-nowrap'
-      : 'h-7 px-3 text-xs font-bold rounded-lg text-slate-600 hover:text-slate-900 transition inline-flex items-center gap-1.5 whitespace-nowrap';
+      ? 'h-7 px-3 text-xs font-semibold rounded-lg bg-white text-amber-800 border border-amber-200/80 shadow-2xs transition inline-flex items-center gap-1.5 whitespace-nowrap'
+      : 'h-7 px-3 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-900 border border-transparent transition inline-flex items-center gap-1.5 whitespace-nowrap';
   }
   if (toolbar) toolbar.classList.toggle('hidden', isCal);
   if (container) container.classList.toggle('hidden', isCal);
@@ -1130,7 +1130,7 @@ function renderRecurringBillsWidget() {
             </button>
           </div>
 
-          <button type="button" onclick="payRecurringBillQuick('${item.id}')" class="h-8 px-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-[11px] transition shadow-xs inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0">
+          <button type="button" onclick="payRecurringBillQuick('${item.id}')" class="h-8 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg font-semibold text-[11px] transition shadow-2xs inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0">
             <i data-lucide="check" class="w-3.5 h-3.5"></i>
             <span>Bayar</span>
           </button>
