@@ -980,7 +980,7 @@ function updateTrendSubcategoryDropdown() {
     });
   });
 
-  const sortedSubs = Array.from(subSet).sort((a, b) => a.localeCompare(b, 'id'));
+  const sortedSubs = Array.from(subSet).sort((a, b) => compareLabelsAsc(a, b));
   const subOptions = [
     { value: 'ALL', label: 'Semua Subkategori' },
     ...sortedSubs.map(s => ({ value: s, label: s }))
@@ -995,8 +995,15 @@ function updateTrendSubcategoryDropdown() {
   if (curSubInput) curSubInput.value = selectedVal;
 
   const optSub = subOptions.find(o => o.value === selectedVal) || subOptions[0];
-  const labelSub = document.getElementById('label-trend-subcategory-filter');
-  if (labelSub) labelSub.textContent = optSub.label;
+  if (typeof setSearchableFilterDisplay === 'function') {
+    setSearchableFilterDisplay('trend-subcategory-filter', optSub.label);
+  } else {
+    const labelSub = document.getElementById('label-trend-subcategory-filter');
+    if (labelSub) {
+      if (labelSub.tagName === 'INPUT') labelSub.value = optSub.label;
+      else labelSub.textContent = optSub.label;
+    }
+  }
 }
 	
 function setTrendEntity(entity) {

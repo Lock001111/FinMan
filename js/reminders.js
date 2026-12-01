@@ -7,7 +7,6 @@ function toggleRecurringCollapse() {
   isRecurringCollapsed = !isRecurringCollapsed;
   localStorage.setItem('vf_setting_rec_collapsed', JSON.stringify(isRecurringCollapsed));
   applyRecurringCollapseUI();
-  if (typeof persistState === 'function') persistState(true);
 }
 
 function applyRecurringCollapseUI() {
@@ -494,7 +493,6 @@ function setRecurringViewMode(mode) {
   recurringViewMode = mode === 'calendar' ? 'calendar' : 'cards';
   try { localStorage.setItem('vf_setting_rec_view_mode', recurringViewMode); } catch (_) {}
   renderRecurringBillsWidget();
-  if (typeof persistState === 'function') persistState(true);
 }
 
 function refreshVisibleRecurringCalendars() {
@@ -1151,7 +1149,7 @@ function populateSubcategoryOptionsForReminder(catId, selectedSub = '') {
 
   const cat = categories.find(c => c.id === catId);
   if (cat && cat.subcategories && cat.subcategories.length > 0) {
-    const sortedSubs = [...cat.subcategories].sort((a, b) => a.localeCompare(b, 'id'));
+    const sortedSubs = [...cat.subcategories].sort((a, b) => compareLabelsAsc(a, b));
     subSelect.innerHTML = `<option value="">-- Pilih Subkategori --</option>` + 
       sortedSubs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
 
@@ -1174,6 +1172,9 @@ function populateSubcategoryOptionsForReminder(catId, selectedSub = '') {
     subSelect.innerHTML = `<option value="">Tanpa Subkategori</option>`;
     subSelect.value = '';
   }
+  if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('rec-subcategory');
+  }
 }
 	
 	function openRecurringModal(editId = null) {
@@ -1183,7 +1184,7 @@ function populateSubcategoryOptionsForReminder(catId, selectedSub = '') {
   const nextDueWrap = document.getElementById('rec-next-due-wrap');
   const pickerWrap = document.getElementById('rec-history-picker-wrap');
 
-  const expenseCats = categories.filter(c => c.type === 'expense').sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  const expenseCats = categories.filter(c => c.type === 'expense').sort((a, b) => compareLabelsAsc(a.name, b.name));
   
   if (catSelect) {
     catSelect.innerHTML = `<option value="">-- Pilih Kategori --</option>` + 
@@ -1264,6 +1265,10 @@ function populateSubcategoryOptionsForReminder(catId, selectedSub = '') {
     if (notifyChk) notifyChk.checked = true;
   }
 
+  if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('rec-category');
+    syncSearchableSelectDisplay('rec-subcategory');
+  }
   openModal('recurring-bill-modal');
   lucide.createIcons();
 }
@@ -1458,6 +1463,12 @@ function saveRecurringBill(e) {
 
   if (!name || amount <= 0 || !categoryId) {
     showAppAlert('Harap lengkapi nama tagihan, nominal, dan kategori!');
+    return;
+  }
+  const recSubSel = document.getElementById('rec-subcategory');
+  const hasSelectableSub = recSubSel && [...recSubSel.options].some(o => o.value !== '');
+  if (hasSelectableSub && !subcategory) {
+    showAppAlert('Harap pilih subkategori tagihan terlebih dahulu!');
     return;
   }
 
@@ -1964,7 +1975,6 @@ function toggleSettingCategoryCollapse() {
   isSettingCategoryCollapsed = !isSettingCategoryCollapsed;
   localStorage.setItem('vf_setting_cat_collapsed', JSON.stringify(isSettingCategoryCollapsed));
   applySettingCategoryCollapseUI();
-  if (typeof persistState === 'function') persistState(true);
 }
 
 function applySettingCategoryCollapseUI() {

@@ -23,6 +23,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
 
   sanitizeState();
+  if (typeof initAllSearchableSelectComboboxes === 'function') initAllSearchableSelectComboboxes();
   if (typeof applyThemeSettings === 'function') applyThemeSettings();
   initPickers();
   initNoteKeydownListener();

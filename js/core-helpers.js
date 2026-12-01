@@ -362,7 +362,433 @@ function setText(id, txt) {
 
 function setVal(id, val) {
   const el = document.getElementById(id);
-  if (el) el.value = val;
+  if (el) {
+    el.value = val;
+    if (typeof syncSearchableSelectDisplay === 'function') {
+      syncSearchableSelectDisplay(id);
+    }
+  }
+}
+
+function compareLabelsAsc(a, b) {
+  return String(a || '').localeCompare(String(b || ''), 'id', { sensitivity: 'base' });
+}
+
+// ==================== UNIVERSAL INLINE SEARCHABLE COMBOBOX ENGINE ====================
+const SEARCHABLE_SELECT_IDS = [
+  'param-filter-category',
+  'pref-default-category',
+  'qcat-target-cat',
+  'budget-cat-select',
+  'tpl-category',
+  'tpl-subcategory',
+  'rec-category',
+  'rec-subcategory',
+  'param-modal-category',
+  'param-modal-subcategory',
+  'bulk-edit-category-select',
+  'bulk-edit-subcategory-select',
+  'ext-default-expense-cat'
+];
+
+const searchableSelectState = {};
+
+function getSearchableSelectState(selectId) {
+  if (!searchableSelectState[selectId]) {
+    searchableSelectState[selectId] = {
+      searchActive: false,
+      activeIndex: -1,
+      blurTimer: null
+    };
+  }
+  return searchableSelectState[selectId];
+}
+
+function isSpecialEmptySelectLabel(label) {
+  const clean = String(label || '').trim().toLowerCase();
+  return clean.startsWith('-- pilih') || clean.startsWith('-- belum') || clean === '';
+}
+
+function getSearchableSelectOptions(selectId) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return [];
+  return [...sel.options].map(o => ({
+    value: o.value,
+    label: o.textContent || ''
+  }));
+}
+
+function getFilteredSearchableSelectOptions(selectId, useQuery = false) {
+  const inp = document.getElementById(`${selectId}-search`);
+  const allOpts = getSearchableSelectOptions(selectId);
+  const q = useQuery ? String(inp?.value || '').trim().toLowerCase() : '';
+  if (!q) return allOpts;
+
+  const matched = allOpts.filter(opt => {
+    const lbl = opt.label.toLowerCase();
+    if (opt.value === '' && isSpecialEmptySelectLabel(opt.label)) {
+      return false;
+    }
+    if (opt.value === '' && (lbl.includes('tanpa') || lbl.includes('tidak dipilih') || lbl.includes('semua'))) {
+      return lbl.includes(q);
+    }
+    return lbl.includes(q) || String(opt.value || '').toLowerCase().includes(q);
+  });
+
+  matched.sort((a, b) => {
+    const aStarts = a.label.toLowerCase().startsWith(q) ? 0 : 1;
+    const bStarts = b.label.toLowerCase().startsWith(q) ? 0 : 1;
+    if (aStarts !== bStarts) return aStarts - bStarts;
+    return compareLabelsAsc(a.label, b.label);
+  });
+  return matched;
+}
+
+function syncSearchableSelectDisplay(selectId) {
+  const sel = document.getElementById(selectId);
+  const inp = document.getElementById(`${selectId}-search`);
+  if (!sel || !inp || sel.dataset.searchableEnhanced !== '1') return;
+
+  const opts = [...sel.options];
+  const matched = opts.find(o => o.value === sel.value) || opts[0];
+  if (!matched) {
+    inp.value = '';
+    inp.placeholder = '-- Pilih / Cari --';
+    return;
+  }
+
+  const text = matched.textContent || '';
+  if (matched.value === '' && (isSpecialEmptySelectLabel(text) || text.toLowerCase().includes('tanpa') || text.toLowerCase().includes('tidak ada subkategori'))) {
+    inp.value = '';
+    inp.placeholder = text;
+  } else {
+    inp.value = text;
+    if (!inp.placeholder) inp.placeholder = '-- Pilih / Cari --';
+  }
+}
+
+function renderSearchableSelectDropdown(selectId) {
+  const dd = document.getElementById(`${selectId}-dropdown`);
+  const sel = document.getElementById(selectId);
+  if (!dd || !sel) return;
+
+  const st = getSearchableSelectState(selectId);
+  const filtered = getFilteredSearchableSelectOptions(selectId, Boolean(st.searchActive));
+  const currentVal = sel.value || '';
+
+  if (filtered.length === 0) {
+    dd.innerHTML = `<div class="px-2.5 py-2 text-[11px] text-slate-400 italic text-center">Tidak ada pilihan cocok</div>`;
+    st.activeIndex = -1;
+    return;
+  }
+
+  if (st.activeIndex >= filtered.length) {
+    st.activeIndex = filtered.length - 1;
+  }
+
+  dd.innerHTML = filtered.map((opt, idx) => {
+    const isSelected = opt.value === currentVal;
+    const isHighlighted = idx === st.activeIndex;
+    const encVal = encodeURIComponent(opt.value);
+    const encId = encodeURIComponent(selectId);
+    return `
+      <button type="button" data-ss-idx="${idx}"
+        onmousedown="event.preventDefault(); selectSearchableSelectOption(decodeURIComponent('${encId}'), decodeURIComponent('${encVal}'))"
+        onclick="selectSearchableSelectOption(decodeURIComponent('${encId}'), decodeURIComponent('${encVal}'))"
+        class="w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition text-xs ${
+          isHighlighted
+            ? 'bg-emerald-100 text-emerald-950 font-bold'
+            : (isSelected ? 'bg-emerald-50 text-emerald-800 font-bold' : 'text-slate-700 hover:bg-slate-100 font-medium')
+        }">
+        <span class="truncate">${escapeHtml(opt.label)}</span>
+        ${isSelected ? '<i data-lucide="check" class="w-3.5 h-3.5 text-emerald-600 shrink-0"></i>' : ''}
+      </button>
+    `;
+  }).join('');
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function closeSearchableSelectDropdown(selectId, restoreDisplay = true) {
+  const dd = document.getElementById(`${selectId}-dropdown`);
+  if (dd) dd.classList.add('hidden');
+  const st = getSearchableSelectState(selectId);
+  st.searchActive = false;
+  st.activeIndex = -1;
+  if (restoreDisplay) syncSearchableSelectDisplay(selectId);
+}
+
+function openSearchableSelectDropdown(selectId) {
+  const st = getSearchableSelectState(selectId);
+  if (st.blurTimer) {
+    clearTimeout(st.blurTimer);
+    st.blurTimer = null;
+  }
+
+  SEARCHABLE_SELECT_IDS.forEach(otherId => {
+    if (otherId !== selectId) {
+      closeSearchableSelectDropdown(otherId, true);
+    }
+  });
+
+  const dd = document.getElementById(`${selectId}-dropdown`);
+  const inp = document.getElementById(`${selectId}-search`);
+  if (!dd) return;
+
+  st.searchActive = false;
+  st.activeIndex = -1;
+  dd.classList.remove('hidden');
+  renderSearchableSelectDropdown(selectId);
+  if (inp && typeof inp.select === 'function') {
+    try { inp.select(); } catch (_) {}
+  }
+}
+
+function selectSearchableSelectOption(selectId, value) {
+  const st = getSearchableSelectState(selectId);
+  if (st.blurTimer) {
+    clearTimeout(st.blurTimer);
+    st.blurTimer = null;
+  }
+
+  const sel = document.getElementById(selectId);
+  const changed = sel ? sel.value !== value : false;
+  if (sel) {
+    sel.value = value;
+  }
+  closeSearchableSelectDropdown(selectId, false);
+  syncSearchableSelectDisplay(selectId);
+
+  if (sel && (changed || value !== undefined)) {
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+
+function commitBestSearchableSelectMatch(selectId) {
+  const st = getSearchableSelectState(selectId);
+  if (st.blurTimer) {
+    clearTimeout(st.blurTimer);
+    st.blurTimer = null;
+  }
+  const inp = document.getElementById(`${selectId}-search`);
+  const raw = String(inp?.value || '').trim();
+  const allOpts = getSearchableSelectOptions(selectId);
+
+  if (raw === '') {
+    const emptyPreferred = allOpts.find(o => o.value === 'ALL') || allOpts.find(o => o.value === '');
+    if (emptyPreferred) {
+      selectSearchableSelectOption(selectId, emptyPreferred.value);
+      return true;
+    }
+  }
+
+  const exact = allOpts.find(o => !(o.value === '' && isSpecialEmptySelectLabel(o.label)) && o.label.trim().toLowerCase() === raw.toLowerCase());
+  if (exact) {
+    selectSearchableSelectOption(selectId, exact.value);
+    return true;
+  }
+
+  const useQuery = Boolean(st.searchActive) || raw !== '';
+  const filtered = getFilteredSearchableSelectOptions(selectId, useQuery);
+  if (filtered.length > 0) {
+    const idx = (st.activeIndex >= 0 && st.activeIndex < filtered.length) ? st.activeIndex : 0;
+    selectSearchableSelectOption(selectId, filtered[idx].value);
+    return true;
+  }
+
+  closeSearchableSelectDropdown(selectId, true);
+  return false;
+}
+
+function ensureSearchableSelectCombobox(selectId) {
+  const sel = document.getElementById(selectId);
+  if (!sel || sel.dataset.searchableEnhanced === '1') return;
+
+  if (sel.hasAttribute('required')) {
+    sel.dataset.wasRequired = '1';
+    sel.removeAttribute('required');
+  }
+
+  const wrap = document.createElement('div');
+  const isInlineFilterToolbar = selectId === 'param-filter-category';
+  wrap.className = isInlineFilterToolbar
+    ? 'relative min-w-[160px] sm:min-w-[175px] searchable-select-wrap'
+    : 'relative w-full searchable-select-wrap';
+  wrap.id = `${selectId}-combo-wrap`;
+
+  const origCls = sel.className || '';
+  const hasH9 = /\bh-9\b/.test(origCls);
+  const roundedCls = /\brounded-xl\b/.test(origCls) ? 'rounded-xl' : 'rounded-lg';
+  const focusCls = /\bfocus:ring-amber-500\b/.test(origCls)
+    ? 'focus:ring-amber-500'
+    : (/\bfocus:ring-sky-500\b/.test(origCls)
+        ? 'focus:ring-sky-500'
+        : (/\bfocus:ring-teal-500\b/.test(origCls) ? 'focus:ring-teal-500' : 'focus:ring-emerald-500'));
+  const textSizeCls = /\btext-sm\b/.test(origCls) ? 'text-xs sm:text-sm' : 'text-xs';
+
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.id = `${selectId}-search`;
+  inp.autocomplete = 'off';
+  inp.setAttribute('enterkeyhint', 'done');
+  inp.placeholder = '-- Pilih / Cari --';
+  inp.className = `w-full ${hasH9 ? 'h-9' : 'h-9'} pl-2.5 pr-7 border border-slate-300 ${roundedCls} bg-white text-slate-800 ${textSizeCls} font-medium outline-none focus:ring-2 ${focusCls} truncate transition`;
+
+  const chevBtn = document.createElement('button');
+  chevBtn.type = 'button';
+  chevBtn.tabIndex = -1;
+  chevBtn.setAttribute('aria-label', 'Buka daftar pilihan');
+  chevBtn.className = 'absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600';
+  chevBtn.innerHTML = '<i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>';
+
+  const dd = document.createElement('div');
+  dd.id = `${selectId}-dropdown`;
+  dd.className = 'hidden absolute left-0 right-0 min-w-[180px] top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-[160] p-1 space-y-0.5 text-xs';
+
+  sel.dataset.searchableEnhanced = '1';
+  sel.tabIndex = -1;
+  sel.classList.add('hidden');
+  sel.parentNode.insertBefore(wrap, sel.nextSibling);
+  wrap.appendChild(inp);
+  wrap.appendChild(chevBtn);
+  wrap.appendChild(dd);
+
+  const isEnterKey = (ev) => Boolean(ev && (
+    ev.key === 'Enter' ||
+    ev.code === 'Enter' ||
+    ev.code === 'NumpadEnter' ||
+    ev.keyCode === 13 ||
+    ev.which === 13
+  ));
+
+  inp.addEventListener('focus', () => openSearchableSelectDropdown(selectId));
+  inp.addEventListener('input', () => {
+    const st = getSearchableSelectState(selectId);
+    st.searchActive = true;
+    st.activeIndex = 0;
+    dd.classList.remove('hidden');
+    renderSearchableSelectDropdown(selectId);
+  });
+  inp.addEventListener('keydown', (ev) => {
+    const st = getSearchableSelectState(selectId);
+    const isOpen = !dd.classList.contains('hidden');
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      if (!isOpen) {
+        openSearchableSelectDropdown(selectId);
+        return;
+      }
+      const buttons = dd.querySelectorAll('button[data-ss-idx]');
+      if (buttons.length === 0) return;
+      if (ev.key === 'ArrowDown') {
+        st.activeIndex = (st.activeIndex + 1) % buttons.length;
+      } else {
+        st.activeIndex = st.activeIndex <= 0 ? buttons.length - 1 : st.activeIndex - 1;
+      }
+      renderSearchableSelectDropdown(selectId);
+      const activeBtn = dd.querySelector(`button[data-ss-idx="${st.activeIndex}"]`);
+      if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+        activeBtn.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
+    if (isEnterKey(ev)) {
+      if (isOpen || st.searchActive) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        commitBestSearchableSelectMatch(selectId);
+      }
+      return;
+    }
+    if (ev.key === 'Escape' && isOpen) {
+      ev.preventDefault();
+      closeSearchableSelectDropdown(selectId, true);
+    }
+  });
+  inp.addEventListener('keyup', (ev) => {
+    const st = getSearchableSelectState(selectId);
+    if (isEnterKey(ev) && st.searchActive) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      commitBestSearchableSelectMatch(selectId);
+    }
+  });
+  inp.addEventListener('beforeinput', (ev) => {
+    if (ev && ev.inputType === 'insertLineBreak') {
+      ev.preventDefault();
+      commitBestSearchableSelectMatch(selectId);
+    }
+  });
+  inp.addEventListener('change', () => {
+    const st = getSearchableSelectState(selectId);
+    if (st.searchActive) commitBestSearchableSelectMatch(selectId);
+  });
+  inp.addEventListener('blur', () => {
+    const st = getSearchableSelectState(selectId);
+    st.blurTimer = setTimeout(() => {
+      st.blurTimer = null;
+      if (st.searchActive) {
+        commitBestSearchableSelectMatch(selectId);
+        return;
+      }
+      closeSearchableSelectDropdown(selectId, true);
+    }, 140);
+  });
+
+  chevBtn.addEventListener('mousedown', (ev) => ev.preventDefault());
+  chevBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const isHidden = dd.classList.contains('hidden');
+    if (isHidden) {
+      inp.focus();
+      openSearchableSelectDropdown(selectId);
+    } else {
+      closeSearchableSelectDropdown(selectId, true);
+    }
+  });
+
+  syncSearchableSelectDisplay(selectId);
+}
+
+function initAllSearchableSelectComboboxes() {
+  SEARCHABLE_SELECT_IDS.forEach(id => ensureSearchableSelectCombobox(id));
+}
+
+function syncSearchableSelectsInContainer(container) {
+  if (!container || typeof container.querySelectorAll !== 'function') return;
+  SEARCHABLE_SELECT_IDS.forEach(id => {
+    const el = document.getElementById(id);
+    if (el && container.contains(el)) {
+      ensureSearchableSelectCombobox(id);
+      syncSearchableSelectDisplay(id);
+    }
+  });
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', (e) => {
+    SEARCHABLE_SELECT_IDS.forEach(id => {
+      const wrap = document.getElementById(`${id}-combo-wrap`);
+      const dd = document.getElementById(`${id}-dropdown`);
+      if (wrap && dd && !wrap.contains(e.target) && !dd.classList.contains('hidden')) {
+        const st = getSearchableSelectState(id);
+        if (st.searchActive) commitBestSearchableSelectMatch(id);
+        else closeSearchableSelectDropdown(id, true);
+      }
+    });
+  });
+
+  document.addEventListener('submit', (e) => {
+    const form = e.target;
+    if (!form || typeof form.querySelectorAll !== 'function') return;
+    SEARCHABLE_SELECT_IDS.forEach(id => {
+      const st = getSearchableSelectState(id);
+      const sel = document.getElementById(id);
+      if (sel && st.searchActive && form.contains(sel)) {
+        commitBestSearchableSelectMatch(id);
+      }
+    });
+  }, true);
 }
 
 function escapeHtml(str) {

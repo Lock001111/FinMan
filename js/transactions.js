@@ -160,7 +160,7 @@ function getMatchedSearchableFilterItems(filterId, query = '') {
     const aStarts = a.label.toLowerCase().startsWith(q) ? 0 : 1;
     const bStarts = b.label.toLowerCase().startsWith(q) ? 0 : 1;
     if (aStarts !== bStarts) return aStarts - bStarts;
-    return a.label.localeCompare(b.label, 'id');
+    return typeof compareLabelsAsc === 'function' ? compareLabelsAsc(a.label, b.label) : a.label.localeCompare(b.label, 'id', { sensitivity: 'base' });
   });
   return matched;
 }
@@ -520,7 +520,7 @@ function updateDynamicTransactionFilters() {
     }
   });
 
-  const sortedCatNames = Array.from(catNamesSet).sort((a, b) => a.localeCompare(b, 'id'));
+  const sortedCatNames = Array.from(catNamesSet).sort((a, b) => compareLabelsAsc(a, b));
   searchableFilterData['filter-category'] = [
     { value: 'ALL', label: 'Semua Kategori' },
     ...sortedCatNames.map(name => ({ value: name, label: name }))
@@ -556,7 +556,7 @@ function updateDynamicTransactionFilters() {
     }
   });
 
-  const sortedSubNames = Array.from(subNamesSet).sort((a, b) => a.localeCompare(b, 'id'));
+  const sortedSubNames = Array.from(subNamesSet).sort((a, b) => compareLabelsAsc(a, b));
   const subAllLabel = (curCatVal === 'ALL') ? 'Semua Subkategori' : `Semua Subkategori (${curCatVal})`;
   searchableFilterData['filter-subcategory'] = [
     { value: 'ALL', label: subAllLabel },
@@ -585,7 +585,7 @@ function updateDynamicTransactionFilters() {
       });
     }
   });
-  const sortedTags = Array.from(tagMap.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  const sortedTags = Array.from(tagMap.values()).sort((a, b) => compareLabelsAsc(a, b));
   searchableFilterData['filter-tag'] = [
     { value: 'ALL', label: 'Semua Tag' },
     ...sortedTags.map(t => ({ value: t, label: '#' + t }))
@@ -1327,7 +1327,7 @@ function openBulkEditTxModal(mode) {
     }
     const allIncome = nonTransfers.every(t => t.type === 'income');
     const targetType = allIncome ? 'income' : 'expense';
-    const matchingCats = categories.filter(c => c.type === targetType).sort((a, b) => a.name.localeCompare(b.name, 'id'));
+    const matchingCats = categories.filter(c => c.type === targetType).sort((a, b) => compareLabelsAsc(a.name, b.name));
     if (matchingCats.length === 0) {
       showAppAlert(`Belum ada kategori ${targetType === 'income' ? 'pemasukan' : 'pengeluaran'}.`);
       return;
@@ -1345,6 +1345,7 @@ function openBulkEditTxModal(mode) {
     const catSelect = document.getElementById('bulk-edit-category-select');
     if (catSelect) {
       catSelect.innerHTML = matchingCats.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+      if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('bulk-edit-category-select');
     }
     onBulkCategoryChange();
   }
@@ -1358,8 +1359,9 @@ function onBulkCategoryChange() {
   const subSelect = document.getElementById('bulk-edit-subcategory-select');
   if (!subSelect) return;
   const cat = categories.find(c => c.id === catId);
-  const subs = (cat && Array.isArray(cat.subcategories)) ? [...cat.subcategories].sort((a, b) => a.localeCompare(b, 'id')) : [];
+  const subs = (cat && Array.isArray(cat.subcategories)) ? [...cat.subcategories].sort((a, b) => compareLabelsAsc(a, b)) : [];
   subSelect.innerHTML = `<option value="">Tanpa Subkategori</option>` + subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+  if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('bulk-edit-subcategory-select');
 }
 
 function submitBulkEditTx(e) {
@@ -2017,31 +2019,369 @@ function renderTxModalTagsUI() {
   }
 }
 
+const splitComboState = {};
+
+function getSplitComboKey(idx, field) {
+  return `${idx}:${field}`;
+}
+
+function getSplitComboStateObj(idx, field) {
+  const k = getSplitComboKey(idx, field);
+  if (!splitComboState[k]) {
+    splitComboState[k] = { searchActive: false, activeIndex: -1, blurTimer: null };
+  }
+  return splitComboState[k];
+}
+
+function getSplitComboOptions(idx, field) {
+  const type = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
+  const typeCats = categories.filter(c => c.type === type).sort((a, b) => compareLabelsAsc(a.name, b.name));
+  if (field === 'cat') {
+    return typeCats.map(c => ({ value: c.id, label: c.name }));
+  }
+  const row = activeTxModalSplits[idx];
+  const selectedCat = row ? (typeCats.find(c => c.id === row.categoryId) || typeCats[0]) : typeCats[0];
+  const subs = (selectedCat && Array.isArray(selectedCat.subcategories))
+    ? [...selectedCat.subcategories].sort((a, b) => compareLabelsAsc(a, b))
+    : [];
+  return [
+    { value: '', label: 'Tanpa Subkategori' },
+    ...subs.map(s => ({ value: s, label: s }))
+  ];
+}
+
+function getFilteredSplitComboOptions(idx, field, useQuery = false) {
+  const inp = document.getElementById(`tx-split-${idx}-${field}-search`);
+  const allOpts = getSplitComboOptions(idx, field);
+  const q = useQuery ? String(inp?.value || '').trim().toLowerCase() : '';
+  if (!q) return allOpts;
+
+  const matched = allOpts.filter(o => {
+    const lbl = o.label.toLowerCase();
+    return lbl.includes(q) || (field === 'sub' && o.value === '' && 'tanpa'.includes(q));
+  });
+  matched.sort((a, b) => {
+    const aStarts = a.label.toLowerCase().startsWith(q) ? 0 : 1;
+    const bStarts = b.label.toLowerCase().startsWith(q) ? 0 : 1;
+    if (aStarts !== bStarts) return aStarts - bStarts;
+    return compareLabelsAsc(a.label, b.label);
+  });
+  return matched;
+}
+
+function syncSplitComboDisplay(idx, field) {
+  const inp = document.getElementById(`tx-split-${idx}-${field}-search`);
+  const row = activeTxModalSplits[idx];
+  if (!inp || !row) return;
+  const opts = getSplitComboOptions(idx, field);
+  if (field === 'cat') {
+    const found = opts.find(o => o.value === row.categoryId);
+    inp.value = found ? found.label : '';
+  } else {
+    inp.value = row.subcategory ? row.subcategory : '';
+  }
+}
+
+function closeSplitComboDropdown(idx, field, restoreDisplay = true) {
+  const dd = document.getElementById(`tx-split-${idx}-${field}-dropdown`);
+  if (dd) dd.classList.add('hidden');
+  const st = getSplitComboStateObj(idx, field);
+  st.searchActive = false;
+  st.activeIndex = -1;
+  if (restoreDisplay) syncSplitComboDisplay(idx, field);
+}
+
+function closeAllSplitComboDropdowns(exceptKey = null) {
+  Object.keys(splitComboState).forEach(k => {
+    if (k === exceptKey) return;
+    const [idxStr, field] = k.split(':');
+    closeSplitComboDropdown(parseInt(idxStr, 10), field, true);
+  });
+}
+
+function renderSplitComboDropdown(idx, field) {
+  const dd = document.getElementById(`tx-split-${idx}-${field}-dropdown`);
+  const row = activeTxModalSplits[idx];
+  if (!dd || !row) return;
+  const st = getSplitComboStateObj(idx, field);
+  const filtered = getFilteredSplitComboOptions(idx, field, Boolean(st.searchActive));
+  const currentVal = field === 'cat' ? (row.categoryId || '') : (row.subcategory || '');
+
+  if (filtered.length === 0) {
+    dd.innerHTML = `<div class="px-2 py-1.5 text-[10px] text-slate-400 italic text-center">Tidak ada hasil</div>`;
+    st.activeIndex = -1;
+    return;
+  }
+
+  if (st.activeIndex >= filtered.length) {
+    st.activeIndex = filtered.length - 1;
+  }
+
+  dd.innerHTML = filtered.map((opt, oIdx) => {
+    const isSelected = opt.value === currentVal;
+    const isHighlighted = oIdx === st.activeIndex;
+    const encVal = encodeURIComponent(opt.value);
+    return `
+      <button type="button" data-split-combo-idx="${oIdx}"
+        onmousedown="event.preventDefault(); selectSplitComboOption(${idx}, '${field}', decodeURIComponent('${encVal}'))"
+        onclick="selectSplitComboOption(${idx}, '${field}', decodeURIComponent('${encVal}'))"
+        class="w-full text-left px-2 py-1.5 rounded-lg flex items-center justify-between gap-1.5 transition text-[11px] ${
+          isHighlighted
+            ? 'bg-emerald-100 text-emerald-950 font-bold'
+            : (isSelected ? 'bg-emerald-50 text-emerald-800 font-bold' : 'text-slate-700 hover:bg-slate-100 font-medium')
+        }">
+        <span class="truncate">${escapeHtml(opt.label)}</span>
+        ${isSelected ? '<i data-lucide="check" class="w-3 h-3 text-emerald-600 shrink-0"></i>' : ''}
+      </button>
+    `;
+  }).join('');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function openSplitCombo(idx, field) {
+  const st = getSplitComboStateObj(idx, field);
+  if (st.blurTimer) {
+    clearTimeout(st.blurTimer);
+    st.blurTimer = null;
+  }
+  closeAllSplitComboDropdowns(getSplitComboKey(idx, field));
+  st.searchActive = false;
+  st.activeIndex = -1;
+  const dd = document.getElementById(`tx-split-${idx}-${field}-dropdown`);
+  const inp = document.getElementById(`tx-split-${idx}-${field}-search`);
+  if (!dd) return;
+  dd.classList.remove('hidden');
+  renderSplitComboDropdown(idx, field);
+  if (inp && typeof inp.select === 'function') {
+    try { inp.select(); } catch (_) {}
+  }
+}
+
+function toggleSplitCombo(idx, field, event) {
+  if (event) event.stopPropagation();
+  const dd = document.getElementById(`tx-split-${idx}-${field}-dropdown`);
+  const inp = document.getElementById(`tx-split-${idx}-${field}-search`);
+  if (!dd) return;
+  if (dd.classList.contains('hidden')) {
+    if (inp) inp.focus();
+    openSplitCombo(idx, field);
+  } else {
+    closeSplitComboDropdown(idx, field, true);
+  }
+}
+
+function onSplitComboInput(idx, field) {
+  const st = getSplitComboStateObj(idx, field);
+  st.searchActive = true;
+  st.activeIndex = 0;
+  const dd = document.getElementById(`tx-split-${idx}-${field}-dropdown`);
+  if (dd) dd.classList.remove('hidden');
+  renderSplitComboDropdown(idx, field);
+}
+
+function selectSplitComboOption(idx, field, value) {
+  const st = getSplitComboStateObj(idx, field);
+  if (st.blurTimer) {
+    clearTimeout(st.blurTimer);
+    st.blurTimer = null;
+  }
+  if (field === 'cat') {
+    closeSplitComboDropdown(idx, 'cat', false);
+    onSplitRowCategoryChange(idx, value);
+  } else {
+    onSplitRowFieldChange(idx, 'subcategory', value);
+    closeSplitComboDropdown(idx, 'sub', false);
+    syncSplitComboDisplay(idx, 'sub');
+  }
+}
+
+function commitBestSplitComboMatch(idx, field) {
+  const st = getSplitComboStateObj(idx, field);
+  if (st.blurTimer) {
+    clearTimeout(st.blurTimer);
+    st.blurTimer = null;
+  }
+  const inp = document.getElementById(`tx-split-${idx}-${field}-search`);
+  const raw = String(inp?.value || '').trim();
+  const allOpts = getSplitComboOptions(idx, field);
+
+  if (field === 'sub' && raw === '') {
+    selectSplitComboOption(idx, 'sub', '');
+    return true;
+  }
+
+  const exact = allOpts.find(o => !(field === 'sub' && o.value === '') && o.label.trim().toLowerCase() === raw.toLowerCase());
+  if (exact) {
+    selectSplitComboOption(idx, field, exact.value);
+    return true;
+  }
+
+  const useQuery = Boolean(st.searchActive) || raw !== '';
+  const filtered = getFilteredSplitComboOptions(idx, field, useQuery);
+  if (filtered.length > 0) {
+    const pickIdx = (st.activeIndex >= 0 && st.activeIndex < filtered.length) ? st.activeIndex : 0;
+    selectSplitComboOption(idx, field, filtered[pickIdx].value);
+    return true;
+  }
+
+  closeSplitComboDropdown(idx, field, true);
+  return false;
+}
+
+function onSplitComboKeydown(idx, field, event) {
+  const dd = document.getElementById(`tx-split-${idx}-${field}-dropdown`);
+  const isOpen = dd && !dd.classList.contains('hidden');
+  const st = getSplitComboStateObj(idx, field);
+  const isEnter = event && (
+    event.key === 'Enter' ||
+    event.code === 'Enter' ||
+    event.code === 'NumpadEnter' ||
+    event.keyCode === 13 ||
+    event.which === 13
+  );
+
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (!isOpen) {
+      openSplitCombo(idx, field);
+      return;
+    }
+    const buttons = dd.querySelectorAll('button[data-split-combo-idx]');
+    if (buttons.length === 0) return;
+    if (event.key === 'ArrowDown') {
+      st.activeIndex = (st.activeIndex + 1) % buttons.length;
+    } else {
+      st.activeIndex = st.activeIndex <= 0 ? buttons.length - 1 : st.activeIndex - 1;
+    }
+    renderSplitComboDropdown(idx, field);
+    const activeBtn = dd.querySelector(`button[data-split-combo-idx="${st.activeIndex}"]`);
+    if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+      activeBtn.scrollIntoView({ block: 'nearest' });
+    }
+    return;
+  }
+
+  if (isEnter && (isOpen || st.searchActive)) {
+    event.preventDefault();
+    event.stopPropagation();
+    commitBestSplitComboMatch(idx, field);
+    return;
+  }
+
+  if (event.key === 'Escape' && isOpen) {
+    event.preventDefault();
+    closeSplitComboDropdown(idx, field, true);
+  }
+}
+
+function onSplitComboKeyup(idx, field, event) {
+  const st = getSplitComboStateObj(idx, field);
+  const isEnter = event && (
+    event.key === 'Enter' ||
+    event.code === 'Enter' ||
+    event.code === 'NumpadEnter' ||
+    event.keyCode === 13 ||
+    event.which === 13
+  );
+  if (isEnter && st.searchActive) {
+    event.preventDefault();
+    event.stopPropagation();
+    commitBestSplitComboMatch(idx, field);
+  }
+}
+
+function onSplitComboBeforeInput(idx, field, event) {
+  if (event && event.inputType === 'insertLineBreak') {
+    event.preventDefault();
+    commitBestSplitComboMatch(idx, field);
+  }
+}
+
+function onSplitComboChange(idx, field) {
+  const st = getSplitComboStateObj(idx, field);
+  if (st.searchActive) {
+    commitBestSplitComboMatch(idx, field);
+  }
+}
+
+function onSplitComboBlur(idx, field) {
+  const st = getSplitComboStateObj(idx, field);
+  st.blurTimer = setTimeout(() => {
+    st.blurTimer = null;
+    if (st.searchActive) {
+      commitBestSplitComboMatch(idx, field);
+      return;
+    }
+    closeSplitComboDropdown(idx, field, true);
+  }, 140);
+}
+
+function commitAllActiveSplitCombos() {
+  Object.keys(splitComboState).forEach(k => {
+    if (splitComboState[k]?.searchActive) {
+      const [idxStr, field] = k.split(':');
+      commitBestSplitComboMatch(parseInt(idxStr, 10), field);
+    }
+  });
+}
+
 function renderTxSplitRows() {
   const rowsWrap = document.getElementById('tx-splits-rows');
   if (!rowsWrap) return;
+  Object.keys(splitComboState).forEach(k => {
+    if (splitComboState[k]?.blurTimer) clearTimeout(splitComboState[k].blurTimer);
+    delete splitComboState[k];
+  });
   const type = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
-  const typeCats = categories.filter(c => c.type === type).sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  const typeCats = categories.filter(c => c.type === type).sort((a, b) => compareLabelsAsc(a.name, b.name));
 
   rowsWrap.innerHTML = activeTxModalSplits.map((row, idx) => {
     const selectedCat = typeCats.find(c => c.id === row.categoryId) || typeCats[0];
     if (selectedCat && row.categoryId !== selectedCat.id) {
       row.categoryId = selectedCat.id;
     }
-    const subs = (selectedCat && Array.isArray(selectedCat.subcategories)) ? [...selectedCat.subcategories].sort((a, b) => a.localeCompare(b, 'id')) : [];
-    const subOptions = `<option value="">Tanpa Subkategori</option>` + subs.map(s => `<option value="${escapeHtml(s)}" ${row.subcategory === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('');
-    const catOptions = typeCats.map(c => `<option value="${c.id}" ${c.id === row.categoryId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
+    const selectedCatLabel = selectedCat ? selectedCat.name : '';
 
     return `
       <div class="p-1.5 bg-white border border-slate-200 rounded-xl shadow-2xs space-y-1" data-split-idx="${idx}">
         <div class="flex items-center gap-1 min-w-0">
           <span class="w-5 h-5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold inline-flex items-center justify-center shrink-0">${idx + 1}</span>
-          <select onchange="onSplitRowCategoryChange(${idx}, this.value)" aria-label="Kategori split ${idx + 1}" class="h-7 flex-1 min-w-0 px-1.5 border border-slate-300 rounded-lg text-[11px] text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 bg-white">
-            ${catOptions}
-          </select>
-          <select onchange="onSplitRowFieldChange(${idx}, 'subcategory', this.value)" aria-label="Subkategori split ${idx + 1}" class="h-7 flex-1 min-w-0 px-1.5 border border-slate-300 rounded-lg text-[11px] text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 bg-white">
-            ${subOptions}
-          </select>
+          <div id="tx-split-${idx}-cat-wrap" class="relative flex-1 min-w-0">
+            <input type="text" id="tx-split-${idx}-cat-search" value="${escapeHtml(selectedCatLabel)}" placeholder="-- Kategori --"
+              autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"
+              aria-label="Kategori split ${idx + 1}"
+              onfocus="openSplitCombo(${idx}, 'cat')"
+              oninput="onSplitComboInput(${idx}, 'cat')"
+              onkeydown="onSplitComboKeydown(${idx}, 'cat', event)"
+              onbeforeinput="onSplitComboBeforeInput(${idx}, 'cat', event)"
+              onkeyup="onSplitComboKeyup(${idx}, 'cat', event)"
+              onchange="onSplitComboChange(${idx}, 'cat')"
+              onblur="onSplitComboBlur(${idx}, 'cat')"
+              class="w-full h-7 pl-1.5 pr-5 border border-slate-300 rounded-lg text-[11px] font-medium text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 bg-white truncate" />
+            <button type="button" tabindex="-1" onclick="toggleSplitCombo(${idx}, 'cat', event)" aria-label="Pilih kategori split ${idx + 1}"
+              class="absolute right-0 top-0 h-7 w-5 flex items-center justify-center text-slate-400 hover:text-slate-600">
+              <i data-lucide="chevron-down" class="w-3 h-3"></i>
+            </button>
+            <div id="tx-split-${idx}-cat-dropdown" class="hidden absolute z-[165] left-0 top-full mt-1 w-full min-w-[160px] bg-white border border-slate-200 rounded-xl shadow-xl p-1 max-h-44 overflow-y-auto text-[11px]"></div>
+          </div>
+          <div id="tx-split-${idx}-sub-wrap" class="relative flex-1 min-w-0">
+            <input type="text" id="tx-split-${idx}-sub-search" value="${escapeHtml(row.subcategory || '')}" placeholder="Tanpa Subkategori"
+              autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"
+              aria-label="Subkategori split ${idx + 1}"
+              onfocus="openSplitCombo(${idx}, 'sub')"
+              oninput="onSplitComboInput(${idx}, 'sub')"
+              onkeydown="onSplitComboKeydown(${idx}, 'sub', event)"
+              onbeforeinput="onSplitComboBeforeInput(${idx}, 'sub', event)"
+              onkeyup="onSplitComboKeyup(${idx}, 'sub', event)"
+              onchange="onSplitComboChange(${idx}, 'sub')"
+              onblur="onSplitComboBlur(${idx}, 'sub')"
+              class="w-full h-7 pl-1.5 pr-5 border border-slate-300 rounded-lg text-[11px] font-medium text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 bg-white truncate" />
+            <button type="button" tabindex="-1" onclick="toggleSplitCombo(${idx}, 'sub', event)" aria-label="Pilih subkategori split ${idx + 1}"
+              class="absolute right-0 top-0 h-7 w-5 flex items-center justify-center text-slate-400 hover:text-slate-600">
+              <i data-lucide="chevron-down" class="w-3 h-3"></i>
+            </button>
+            <div id="tx-split-${idx}-sub-dropdown" class="hidden absolute z-[165] right-0 sm:left-0 top-full mt-1 w-full min-w-[160px] bg-white border border-slate-200 rounded-xl shadow-xl p-1 max-h-44 overflow-y-auto text-[11px]"></div>
+          </div>
           ${activeTxModalSplits.length > 2
             ? `<button type="button" onclick="removeTxSplitRow(${idx})" data-tooltip="Hapus baris" aria-label="Hapus baris ${idx + 1}" class="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 transition shrink-0"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>`
             : ''}
@@ -2083,7 +2423,7 @@ function onSplitRowAmountInput(idx, rawVal) {
 
 function addTxSplitRow() {
   const type = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
-  const typeCats = categories.filter(c => c.type === type);
+  const typeCats = categories.filter(c => c.type === type).sort((a, b) => compareLabelsAsc(a.name, b.name));
   const usedCatIds = new Set(activeTxModalSplits.map(s => s.categoryId));
   const nextCat = typeCats.find(c => !usedCatIds.has(c.id)) || typeCats[0];
   activeTxModalSplits.push({
@@ -2379,7 +2719,7 @@ function getFilteredTxComboOptions(field, useQuery = false) {
     const aStarts = a.label.toLowerCase().startsWith(query) ? 0 : 1;
     const bStarts = b.label.toLowerCase().startsWith(query) ? 0 : 1;
     if (aStarts !== bStarts) return aStarts - bStarts;
-    return a.label.localeCompare(b.label, 'id');
+    return compareLabelsAsc(a.label, b.label);
   });
   return matched;
 }
@@ -2613,6 +2953,14 @@ if (typeof document !== 'undefined') {
       const dd = document.getElementById('tx-subcategory-dropdown');
       if (dd && !dd.classList.contains('hidden')) closeTxCatSubcatDropdown('subcategory', true);
     }
+    Object.keys(splitComboState).forEach(k => {
+      const [idxStr, field] = k.split(':');
+      const wrap = document.getElementById(`tx-split-${idxStr}-${field}-wrap`);
+      const dd = document.getElementById(`tx-split-${idxStr}-${field}-dropdown`);
+      if (wrap && !wrap.contains(e.target) && dd && !dd.classList.contains('hidden')) {
+        closeSplitComboDropdown(parseInt(idxStr, 10), field, true);
+      }
+    });
   });
 }
 
@@ -2645,7 +2993,7 @@ function openQuickAddCatModal() {
 
   const matchingCats = categories
     .filter(c => c.type === activeType)
-    .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+    .sort((a, b) => compareLabelsAsc(a.name, b.name));
 
   const targetSel = document.getElementById('qcat-target-cat');
   if (targetSel) {
@@ -2655,6 +3003,7 @@ function openQuickAddCatModal() {
     if (selectedCatId && matchingCats.some(c => c.id === selectedCatId)) {
       targetSel.value = selectedCatId;
     }
+    if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('qcat-target-cat');
   }
 
   setVal('qcat-new-sub-name', '');
@@ -2915,6 +3264,7 @@ function saveTransaction(e) {
   e.preventDefault();
   if (txComboSearchActive.category) commitBestTxComboMatch('category');
   if (txComboSearchActive.subcategory) commitBestTxComboMatch('subcategory');
+  commitAllActiveSplitCombos();
   commitTxTagInput();
   const existingId = document.getElementById('tx-id')?.value;
   const type = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
@@ -3065,11 +3415,6 @@ function saveTransaction(e) {
 
   // Tampilkan notifikasi peringatan dini 80% dan/atau over-budget >100%
   dispatchBudgetNotifications(budgetImpact);
-
-  // Langsung unggah ke Cloud tanpa menunggu jeda debounce 2,5 detik jika sesi Cloud aktif
-  if (typeof flushPendingCloudPush === 'function') {
-    flushPendingCloudPush();
-  }
 }
 	
 	// Memeriksa dan meminta konfirmasi jika transaksi baru cocok (nominal, kategori, subkategori) dengan tagihan reminder (termasuk lewat tempo)

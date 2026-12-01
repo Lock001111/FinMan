@@ -3519,11 +3519,15 @@ function renderExternalMapperUi() {
     }
   }
 
-  const expCats = categories.filter(c => c.type === 'expense').sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  const expCats = categories.filter(c => c.type === 'expense').sort((a, b) => compareLabelsAsc(a.name, b.name));
+  const fallbackCats = [...categories].sort((a, b) => compareLabelsAsc(a.name, b.name));
   const defCatEl = document.getElementById('ext-default-expense-cat');
   if (defCatEl) {
-    defCatEl.innerHTML = (expCats.length > 0 ? expCats : categories)
+    defCatEl.innerHTML = (expCats.length > 0 ? expCats : fallbackCats)
       .map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+    if (typeof syncSearchableSelectDisplay === 'function') {
+      syncSearchableSelectDisplay('ext-default-expense-cat');
+    }
   }
 
   onExtAmountModeChange();

@@ -7,7 +7,6 @@ function toggleCustomParamCollapse() {
   isCustomParamCollapsed = !isCustomParamCollapsed;
   localStorage.setItem('vf_setting_param_collapsed', JSON.stringify(isCustomParamCollapsed));
   applyCustomParamCollapseUI();
-  if (typeof persistState === 'function') persistState(true);
 }
 
 function applyCustomParamCollapseUI() {
@@ -51,17 +50,18 @@ function renderCustomParameters() {
 
   if (headerBadge) headerBadge.textContent = `${customParameters.length} Parameter`;
 
-  if (catFilterSelect && catFilterSelect.options.length <= 1) {
-    const uniqueCatIds = Array.from(new Set(customParameters.map(cp => cp.categoryId)));
-    uniqueCatIds.forEach(cId => {
-      const c = categories.find(cat => cat.id === cId);
-      if (c) {
-        const opt = document.createElement('option');
-        opt.value = c.id;
-        opt.textContent = c.name;
-        catFilterSelect.appendChild(opt);
-      }
-    });
+  if (catFilterSelect) {
+    const prevFilterVal = catFilterSelect.value || 'ALL';
+    const uniqueCats = Array.from(new Set(customParameters.map(cp => cp.categoryId)))
+      .map(cId => categories.find(cat => cat.id === cId))
+      .filter(Boolean)
+      .sort((a, b) => compareLabelsAsc(a.name, b.name));
+    catFilterSelect.innerHTML = `<option value="ALL">Semua Kategori</option>` +
+      uniqueCats.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+    catFilterSelect.value = uniqueCats.some(c => c.id === prevFilterVal) ? prevFilterVal : 'ALL';
+    if (typeof syncSearchableSelectDisplay === 'function') {
+      syncSearchableSelectDisplay('param-filter-category');
+    }
   }
 
   if (!container) return;
@@ -149,8 +149,9 @@ function openCustomParamModal(editId = null) {
   const fieldsList = document.getElementById('param-modal-fields-list');
 
   if (catSelect) {
+    const sortedCats = [...categories].sort((a, b) => compareLabelsAsc(a.name, b.name));
     catSelect.innerHTML = `<option value="">-- Pilih Kategori --</option>` + 
-      categories.map(c => `<option value="${c.id}">${escapeHtml(c.name)} (${c.type === 'income' ? 'Pemasukan' : 'Pengeluaran'})</option>`).join('');
+      sortedCats.map(c => `<option value="${c.id}">${escapeHtml(c.name)} (${c.type === 'income' ? 'Pemasukan' : 'Pengeluaran'})</option>`).join('');
   }
 
   if (fieldsList) fieldsList.innerHTML = '';
@@ -173,10 +174,15 @@ function openCustomParamModal(editId = null) {
   } else {
     setText('param-modal-title', 'Tambah Parameter Kustom');
     setVal('param-id', '');
+    if (catSelect) catSelect.value = '';
     if (subSelect) subSelect.innerHTML = `<option value="">-- Pilih Kategori Dahulu --</option>`;
     addParamInputField('', '');
   }
 
+  if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('param-modal-category');
+    syncSearchableSelectDisplay('param-modal-subcategory');
+  }
   openModal('custom-parameter-modal');
   lucide.createIcons();
 }
@@ -188,12 +194,16 @@ function onParamModalCategoryChange(selectedSub = '') {
 
   const cat = categories.find(c => c.id === catId);
   if (cat && cat.subcategories && cat.subcategories.length > 0) {
-    const sortedSubs = [...cat.subcategories].sort((a, b) => a.localeCompare(b, 'id'));
+    const sortedSubs = [...cat.subcategories].sort((a, b) => compareLabelsAsc(a, b));
     subSelect.innerHTML = `<option value="">-- Pilih Subkategori --</option>` + 
       sortedSubs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
     if (selectedSub) subSelect.value = selectedSub;
   } else {
     subSelect.innerHTML = `<option value="">Tidak ada subkategori pada kategori ini</option>`;
+    subSelect.value = '';
+  }
+  if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('param-modal-subcategory');
   }
 }
 	

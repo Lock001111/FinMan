@@ -8,7 +8,6 @@ function toggleSettingGoalsCollapse() {
   isSettingGoalsCollapsed = !isSettingGoalsCollapsed;
   localStorage.setItem('vf_setting_goals_collapsed', JSON.stringify(isSettingGoalsCollapsed));
   applyGoalsCollapseUI();
-  if (typeof persistState === 'function') persistState(true);
 }
 
 function applyGoalsCollapseUI() {
@@ -28,7 +27,6 @@ function toggleSettingInvestmentsCollapse() {
   isSettingInvestmentsCollapsed = !isSettingInvestmentsCollapsed;
   localStorage.setItem('vf_setting_inv_collapsed', JSON.stringify(isSettingInvestmentsCollapsed));
   applyInvestmentsCollapseUI();
-  if (typeof persistState === 'function') persistState(true);
 }
 
 function applyInvestmentsCollapseUI() {
@@ -48,7 +46,6 @@ function toggleSettingTemplatesCollapse() {
   isSettingTemplatesCollapsed = !isSettingTemplatesCollapsed;
   localStorage.setItem('vf_setting_tpl_collapsed', JSON.stringify(isSettingTemplatesCollapsed));
   applyTemplatesCollapseUI();
-  if (typeof persistState === 'function') persistState(true);
 }
 
 function applyTemplatesCollapseUI() {
@@ -650,8 +647,11 @@ function populateTxTemplateCategoryDropdown() {
     if (catWrap) catWrap.classList.remove('hidden');
     if (toAccWrap) toAccWrap.classList.add('hidden');
     if (catSel) {
-      const filtered = categories.filter(c => c.type === type);
+      const filtered = categories
+        .filter(c => c.type === type)
+        .sort((a, b) => compareLabelsAsc(a.name, b.name));
       catSel.innerHTML = filtered.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+      if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tpl-category');
       populateTxTemplateSubcategoryDropdown();
     } else {
       syncTxTemplateModalParamToggleVisibility();
@@ -664,9 +664,12 @@ function populateTxTemplateSubcategoryDropdown() {
   const subSel = document.getElementById('tpl-subcategory');
   if (!subSel) return;
   const cat = categories.find(c => c.id === catId);
-  const subs = (cat && Array.isArray(cat.subcategories)) ? cat.subcategories : [];
+  const subs = (cat && Array.isArray(cat.subcategories))
+    ? [...cat.subcategories].sort((a, b) => compareLabelsAsc(a, b))
+    : [];
   subSel.innerHTML = `<option value="">-- Tanpa Subkategori --</option>` +
     subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+  if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tpl-subcategory');
   syncTxTemplateModalParamToggleVisibility();
 }
 
@@ -717,6 +720,10 @@ function openTxTemplateModal(editId = null) {
     if (promptChk) promptChk.checked = true;
   }
 
+  if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('tpl-category');
+    syncSearchableSelectDisplay('tpl-subcategory');
+  }
   syncTxTemplateModalParamToggleVisibility();
   openModal('tx-template-modal');
   if (typeof setupMoneyInputsForNumpad === 'function') setupMoneyInputsForNumpad();
@@ -911,9 +918,6 @@ function finalizeQuickTemplateSave(tpl, paramLines = []) {
   );
   if (typeof dispatchBudgetNotifications === 'function') {
     dispatchBudgetNotifications(budgetCheckResult);
-  }
-  if (typeof flushPendingCloudPush === 'function') {
-    flushPendingCloudPush();
   }
 }
 

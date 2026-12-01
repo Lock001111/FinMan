@@ -744,6 +744,9 @@ function openModal(id) {
 	  const el = document.getElementById(id); 
   if (el) {
     el.classList.remove('hidden'); 
+    if (typeof syncSearchableSelectsInContainer === 'function') {
+      syncSearchableSelectsInContainer(el);
+    }
     history.pushState({ modalId: id }, '');
   }
 }
@@ -934,6 +937,7 @@ function toggleNetWorthPrivacyFromSettings() {
   isNetWorthHidden = !isNetWorthHidden;
   persistState(true);
   renderDashboard();
+  if (typeof renderAnalysisView === 'function') renderAnalysisView();
   renderSettings();
 }
 

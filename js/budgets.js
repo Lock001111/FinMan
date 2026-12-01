@@ -254,7 +254,7 @@ function populateBudgetModalCategoryOptions(selectedCatId = null) {
   const catSelect = document.getElementById('budget-cat-select');
   if (!catSelect) return;
 
-  const expenseCatsSorted = categories.filter(c => c.type === 'expense').sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  const expenseCatsSorted = categories.filter(c => c.type === 'expense').sort((a, b) => compareLabelsAsc(a.name, b.name));
   
   catSelect.innerHTML = expenseCatsSorted.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
 
@@ -265,6 +265,9 @@ function populateBudgetModalCategoryOptions(selectedCatId = null) {
     // Pertahankan kategori yang sedang terpilih
   } else if (expenseCatsSorted.length > 0) {
     catSelect.value = expenseCatsSorted[0].id;
+  }
+  if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('budget-cat-select');
   }
 }
 
@@ -380,7 +383,12 @@ function saveBudget(e) {
   }
   const amount = parseDotsNumber(rawVal);
   const scope = document.querySelector('input[name="budget-apply-scope"]:checked')?.value || 'single';
-	  
+
+  if (!catId) {
+    showAppAlert('Harap pilih kategori anggaran terlebih dahulu!');
+    return;
+  }
+
   if (catId) {
     const cat = categories.find(c => c.id === catId);
     const oldLimit = budgets[targetMonthStr]?.[catId] || 0;

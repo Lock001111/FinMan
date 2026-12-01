@@ -417,12 +417,12 @@ document.addEventListener('freeze', () => {
   flushPendingCloudPush();
 });
 
-// Pengecekan rutin otomatis setiap 1 menit saat aplikasi sedang aktif menyala
+// Pengecekan rutin otomatis setiap 10 menit saat aplikasi sedang aktif menyala
 setInterval(() => {
   if (navigator.onLine && isGdriveSessionActive()) {
     autoPullFromCloud();
   }
-}, 60000);
+}, 10 * 60 * 1000);
 	
 	// ==================== MESIN GLOBAL IN-APP NUMPAD (TERINTEGRASI BACK & KURSOR) ====================
 let activeNumpadTarget = null;

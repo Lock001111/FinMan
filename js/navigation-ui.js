@@ -57,7 +57,7 @@ function populateDropdowns() {
   updateDynamicTransactionFilters();
 
   // 3. Pengisian searchable kategori tren
-  const expenseCatsSorted = categories.filter(c => c.type === 'expense').sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  const expenseCatsSorted = categories.filter(c => c.type === 'expense').sort((a, b) => compareLabelsAsc(a.name, b.name));
   const trendCatOptions = [
     { value: 'ALL', label: 'Semua Kategori' },
     ...expenseCatsSorted.map(c => ({ value: c.id, label: c.name }))
@@ -71,25 +71,38 @@ function populateDropdowns() {
     if (curTrendCatInput) curTrendCatInput.value = 'ALL';
   }
   const optTrendCat = trendCatOptions.find(o => o.value === curTrendCatVal) || trendCatOptions[0];
-  const labelTrendCat = document.getElementById('label-trend-category-filter');
-  if (labelTrendCat) labelTrendCat.textContent = optTrendCat.label;
+  if (typeof setSearchableFilterDisplay === 'function') {
+    setSearchableFilterDisplay('trend-category-filter', optTrendCat.label);
+  } else {
+    const labelTrendCat = document.getElementById('label-trend-category-filter');
+    if (labelTrendCat) {
+      if (labelTrendCat.tagName === 'INPUT') labelTrendCat.value = optTrendCat.label;
+      else labelTrendCat.textContent = optTrendCat.label;
+    }
+  }
 
   updateTrendSubcategoryDropdown();
 
   // Dropdown preferensi kategori di menu Pengaturan (opsi pertama: Tidak Dipilih)
   const prefCat = document.getElementById('pref-default-category');
   if (prefCat) {
-    const sortedAllCats = [...categories].sort((a, b) => a.name.localeCompare(b.name, 'id'));
+    const sortedAllCats = [...categories].sort((a, b) => compareLabelsAsc(a.name, b.name));
     prefCat.innerHTML = `<option value="">-- Tidak Dipilih (Pilih Manual) --</option>` + sortedAllCats.map(c => `<option value="${c.id}">${escapeHtml(c.name)} (${c.type === 'income' ? 'Pemasukan' : 'Pengeluaran'})</option>`).join('');
     prefCat.value = (txPreferences.defaultCategoryId && categories.some(c => c.id === txPreferences.defaultCategoryId))
       ? txPreferences.defaultCategoryId
       : '';
+    if (typeof syncSearchableSelectDisplay === 'function') {
+      syncSearchableSelectDisplay('pref-default-category');
+    }
   }
 
   // Dropdown kategori di modal Limit Anggaran
   const budgetCatSelect = document.getElementById('budget-cat-select');
   if (budgetCatSelect) {
     budgetCatSelect.innerHTML = expenseCatsSorted.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+    if (typeof syncSearchableSelectDisplay === 'function') {
+      syncSearchableSelectDisplay('budget-cat-select');
+    }
   }
 
   // Dropdown sumber dana di menu Tren (tetap sertakan rekening arsip agar tren historis utuh)
@@ -151,7 +164,7 @@ function onTxTypeChange() {
     if (txCatSelect) {
       const filtered = categories
         .filter(c => c.type === type)
-        .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+        .sort((a, b) => compareLabelsAsc(a.name, b.name));
       txCatSelect.innerHTML = `<option value="">-- Pilih Kategori --</option>` + filtered.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
     }
     populateSubcategoriesDropdown();
@@ -173,7 +186,7 @@ function populateSubcategoriesDropdown() {
   if (!subSelect) return;
   const cat = categories.find(c => c.id === catId);
   if (cat && cat.subcategories && cat.subcategories.length > 0) {
-    const sorted = [...cat.subcategories].sort((a, b) => a.localeCompare(b, 'id'));
+    const sorted = [...cat.subcategories].sort((a, b) => compareLabelsAsc(a, b));
     subSelect.innerHTML = `<option value="">Tanpa Subkategori</option>` + sorted.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
   } else {
     subSelect.innerHTML = `<option value="">Tanpa Subkategori</option>`;

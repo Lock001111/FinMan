@@ -404,7 +404,8 @@ function renderAnalysisView() {
   const mandatoryMonthlyCost = ((fixedExpense + periodicExpense) || totalOutflow || emergencyDivisor) / emergencyDivisor;
   const survivalMonths = Math.max(0, (totalLiquidAssets / mandatoryMonthlyCost)).toFixed(1);
 
-  setText('emg-fund-liquid', isGlobalPrivacyActive() ? 'Rp ••••••' : formatCurrency(totalLiquidAssets));
+  const maskLiquidNw = typeof isMaskActive === 'function' ? isMaskActive(isNetWorthHidden) : Boolean(isNetWorthHidden);
+  setText('emg-fund-liquid', maskLiquidNw ? 'Rp ••••••' : formatCurrency(totalLiquidAssets));
   setText('emg-fund-cost', hideAnaExpense ? 'Rp ••••••' : formatCurrency(mandatoryMonthlyCost));
   setText('emg-fund-months', `${survivalMonths} Bulan`);
 
@@ -547,8 +548,12 @@ function toggleAnalysisCategoryExpand(catId) {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
 
-  const periodTxs = transactions.filter(t => t.date && t.date.startsWith(filterPrefix) && t.type !== 'transfer');
-  renderAnalysisSummaryBreakdown(filterPrefix, periodTxs);
+  const periodTxs = transactions.filter(t => t.date && t.date.startsWith(filterPrefix));
+  const cmpPrefixes = getPreviousPeriodPrefixes(analysisScope, filterPrefix);
+  const momSummary = (analysisScope === 'month' && cmpPrefixes.momPrefix)
+    ? computePeriodCashflowSummary(cmpPrefixes.momPrefix)
+    : null;
+  renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary);
   lucide.createIcons();
 }
 
@@ -580,6 +585,12 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = nu
   if (!container) return;
 
   if (analysisScope === 'month') {
+    if (!momSummary) {
+      const cmpPrefixes = getPreviousPeriodPrefixes(analysisScope, filterPrefix);
+      if (cmpPrefixes.momPrefix) {
+        momSummary = computePeriodCashflowSummary(cmpPrefixes.momPrefix);
+      }
+    }
     const parts = filterPrefix.split('-').map(Number);
     const selYear = parts[0] || curYear;
     const selMonth = parts[1] || parseInt(curMonth);

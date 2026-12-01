@@ -30,6 +30,15 @@ function getComparableBackupConfig(cfg) {
   };
 }
 
+function getComparableSettingPrefs(raw) {
+  const norm = typeof normalizeSettingPrefs === 'function'
+    ? normalizeSettingPrefs(raw)
+    : (raw || {});
+  return {
+    fsBackupDelaySeconds: Number(norm.fsBackupDelaySeconds || 60)
+  };
+}
+
 function buildCloudDataFingerprint(payload) {
   const d = payload?.data || {};
   const normalized = {
@@ -52,9 +61,7 @@ function buildCloudDataFingerprint(payload) {
     appLockConfig: typeof normalizeAppLockConfig === 'function'
       ? normalizeAppLockConfig(d.appLockConfig)
       : (d.appLockConfig || { enabled: false, pinHash: '', salt: '', idleMinutes: 2 }),
-    settingPrefs: typeof normalizeSettingPrefs === 'function'
-      ? normalizeSettingPrefs(d.settingPrefs)
-      : (d.settingPrefs || {})
+    settingPrefs: getComparableSettingPrefs(d.settingPrefs)
   };
   const str = stableSerializeForSync(normalized);
   let h1 = 0x811c9dc5;
@@ -374,31 +381,14 @@ function computeNonTxConflicts(cloudPayload) {
     });
   }
 
-  const localSettingPrefs = typeof getCurrentSettingPrefsSnapshot === 'function'
-    ? getCurrentSettingPrefsSnapshot()
-    : {};
-  const cloudSettingPrefs = typeof normalizeSettingPrefs === 'function'
-    ? normalizeSettingPrefs(cd.settingPrefs)
-    : {};
+  const localSettingPrefs = getComparableSettingPrefs(
+    typeof getCurrentSettingPrefsSnapshot === 'function' ? getCurrentSettingPrefsSnapshot() : {}
+  );
+  const cloudSettingPrefs = getComparableSettingPrefs(cd.settingPrefs);
   if (stableSerializeForSync(localSettingPrefs) !== stableSerializeForSync(cloudSettingPrefs)) {
     const ch = [];
-    if (localSettingPrefs.recurringViewMode !== cloudSettingPrefs.recurringViewMode) {
-      ch.push(`Tampilan Tagihan: ${localSettingPrefs.recurringViewMode} vs ${cloudSettingPrefs.recurringViewMode}`);
-    }
     if (Number(localSettingPrefs.fsBackupDelaySeconds || 60) !== Number(cloudSettingPrefs.fsBackupDelaySeconds || 60)) {
       ch.push(`Jeda Auto-Save Lokal: ${localSettingPrefs.fsBackupDelaySeconds}s vs ${cloudSettingPrefs.fsBackupDelaySeconds}s`);
-    }
-    const collapseDiff =
-      localSettingPrefs.isSettingAccountCollapsed !== cloudSettingPrefs.isSettingAccountCollapsed ||
-      localSettingPrefs.isSettingCategoryCollapsed !== cloudSettingPrefs.isSettingCategoryCollapsed ||
-      localSettingPrefs.isSettingRecurringCollapsed !== cloudSettingPrefs.isSettingRecurringCollapsed ||
-      localSettingPrefs.isCustomParamCollapsed !== cloudSettingPrefs.isCustomParamCollapsed ||
-      localSettingPrefs.isSettingGoalsCollapsed !== cloudSettingPrefs.isSettingGoalsCollapsed ||
-      localSettingPrefs.isSettingInvestmentsCollapsed !== cloudSettingPrefs.isSettingInvestmentsCollapsed ||
-      localSettingPrefs.isSettingTemplatesCollapsed !== cloudSettingPrefs.isSettingTemplatesCollapsed ||
-      localSettingPrefs.isSettingBackupCollapsed !== cloudSettingPrefs.isSettingBackupCollapsed;
-    if (collapseDiff) {
-      ch.push('Status Lipatan Panel Pengaturan');
     }
     diffs.push({
       key: 'settingPrefs',
@@ -562,6 +552,32 @@ async function decryptE2EE(encryptedJsonStr, password) {
   return JSON.parse(new TextDecoder().decode(decryptedBuf));
 }
 
+function getCompactSyncBadgeLabel(status, rawLabel) {
+  const txt = String(rawLabel || '').trim();
+  const compactMap = {
+    'Menunggu Sinkron': 'Siap Sync...',
+    'Siap Sinkron...': 'Siap Sync...',
+    'Memeriksa Cloud...': 'Cek Cloud...',
+    'Menyinkronkan...': 'Menyinkron...',
+    'Mengunggah ke Cloud...': 'Mengunggah...',
+    'Data Baru Dimuat': 'Data Baru',
+    'PIN Cloud Kosong': 'PIN Kosong',
+    'Konflik Data (Terkunci)': 'Konflik Data',
+    'Konflik Data': 'Konflik Data',
+    'Sesi Berakhir (48 Jam)': 'Sesi Berakhir',
+    'Login Gagal': 'Login Gagal',
+    'Perlu Login Ulang': 'Perlu Login',
+    'Perlu Login': 'Perlu Login',
+    'Gagal Auto-Pull': 'Gagal Pull',
+    'Gagal Auto-Push': 'Gagal Push'
+  };
+  if (compactMap[txt]) return compactMap[txt];
+  if (status === 'synced') return 'Tersinkron';
+  if (status === 'downloaded') return 'Data Baru';
+  if (status === 'offline') return 'Offline';
+  return txt;
+}
+
 function setSyncBadge(status, customText = '') {
   const btn = document.getElementById('sync-status-badge-btn');
   const dot = document.getElementById('sync-badge-dot');
@@ -570,17 +586,21 @@ function setSyncBadge(status, customText = '') {
 
   const styles = {
     synced: { dot: 'bg-emerald-500', btn: 'bg-emerald-50 border-emerald-200 text-emerald-800', label: 'Tersinkron' },
-    waiting: { dot: 'bg-amber-500 animate-ping', btn: 'bg-amber-50 border-amber-200 text-amber-800', label: customText || 'Menunggu Sinkron' },
-    syncing: { dot: 'bg-blue-500 animate-pulse', btn: 'bg-blue-50 border-blue-200 text-blue-800', label: customText || 'Menyinkronkan...' },
+    waiting: { dot: 'bg-amber-500 animate-ping', btn: 'bg-amber-50 border-amber-200 text-amber-800', label: customText || 'Siap Sync...' },
+    syncing: { dot: 'bg-blue-500 animate-pulse', btn: 'bg-blue-50 border-blue-200 text-blue-800', label: customText || 'Menyinkron...' },
     downloaded: { dot: 'bg-purple-500', btn: 'bg-purple-50 border-purple-200 text-purple-800', label: 'Data Baru Dimuat' },
     error: { dot: 'bg-rose-500', btn: 'bg-rose-50 border-rose-200 text-rose-800', label: customText || 'Perlu Login' },
     offline: { dot: 'bg-slate-400', btn: 'bg-slate-50 border-slate-200 text-slate-500', label: 'Offline' }
   };
 
   const cur = styles[status] || styles.offline;
-  dot.className = `w-2.5 h-2.5 rounded-full ${cur.dot}`;
-  btn.className = `flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold transition shadow-sm ${cur.btn}`;
-  text.textContent = cur.label;
+  const fullLabel = cur.label;
+  const compactLabel = getCompactSyncBadgeLabel(status, fullLabel);
+  dot.className = `w-2.5 h-2.5 rounded-full shrink-0 ${cur.dot}`;
+  btn.className = `h-9 w-9 sm:w-[136px] shrink-0 overflow-hidden flex items-center justify-center gap-1.5 px-0 sm:px-2.5 rounded-lg border text-xs font-bold transition shadow-sm ${cur.btn}`;
+  btn.title = fullLabel;
+  btn.setAttribute('data-tooltip', fullLabel);
+  text.textContent = compactLabel;
 }
 
 function openSyncBadgeModal() {
@@ -588,8 +608,11 @@ function openSyncBadgeModal() {
 }
 
 function saveGdrivePrefs() {
+  const prevClientId = (localStorage.getItem('vf_gdrive_client_id') || '').trim();
+  const prevPin = (localStorage.getItem('vf_gdrive_pin_persistent') || '').trim();
   const clientId = document.getElementById('gdrive-client-id')?.value.trim() || '';
   const pin = document.getElementById('gdrive-encryption-pin')?.value.trim() || '';
+  if (clientId === prevClientId && pin === prevPin) return;
   localStorage.setItem('vf_gdrive_client_id', clientId);
   localStorage.setItem('vf_gdrive_pin_persistent', pin);
   if (isGdriveSessionActive()) {
