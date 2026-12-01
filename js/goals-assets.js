@@ -8,6 +8,7 @@ function toggleSettingGoalsCollapse() {
   isSettingGoalsCollapsed = !isSettingGoalsCollapsed;
   localStorage.setItem('vf_setting_goals_collapsed', JSON.stringify(isSettingGoalsCollapsed));
   applyGoalsCollapseUI();
+  if (typeof persistState === 'function') persistState(true);
 }
 
 function applyGoalsCollapseUI() {
@@ -27,6 +28,7 @@ function toggleSettingInvestmentsCollapse() {
   isSettingInvestmentsCollapsed = !isSettingInvestmentsCollapsed;
   localStorage.setItem('vf_setting_inv_collapsed', JSON.stringify(isSettingInvestmentsCollapsed));
   applyInvestmentsCollapseUI();
+  if (typeof persistState === 'function') persistState(true);
 }
 
 function applyInvestmentsCollapseUI() {
@@ -46,6 +48,7 @@ function toggleSettingTemplatesCollapse() {
   isSettingTemplatesCollapsed = !isSettingTemplatesCollapsed;
   localStorage.setItem('vf_setting_tpl_collapsed', JSON.stringify(isSettingTemplatesCollapsed));
   applyTemplatesCollapseUI();
+  if (typeof persistState === 'function') persistState(true);
 }
 
 function applyTemplatesCollapseUI() {
@@ -909,6 +912,9 @@ function finalizeQuickTemplateSave(tpl, paramLines = []) {
   if (typeof dispatchBudgetNotifications === 'function') {
     dispatchBudgetNotifications(budgetCheckResult);
   }
+  if (typeof flushPendingCloudPush === 'function') {
+    flushPendingCloudPush();
+  }
 }
 
 function openQuickTemplateCustomParamModal(tpl, paramConfig) {
@@ -1033,9 +1039,322 @@ function applyTxTemplate(tplId, instantSave = false) {
   setVal('tx-note', tpl.note || tpl.name);
 }
 
+let cachedTxTemplateSuggestions = [];
+
+function normalizeTxNoteBaseForSuggestion(rawNote) {
+  const stripped = (typeof stripBulletParameters === 'function')
+    ? stripBulletParameters(String(rawNote || ''))
+    : String(rawNote || '');
+  return stripped.replace(/\s+/g, ' ').trim();
+}
+
+function getTxTemplateSuggestionSignature(tx) {
+  if (!tx || typeof tx !== 'object') return null;
+  const tType = (tx.type === 'income' || tx.type === 'expense' || tx.type === 'transfer') ? tx.type : null;
+  if (!tType) return null;
+
+  const amt = Math.round(parseFloat(tx.amount) || 0);
+  if (amt <= 0) return null;
+
+  // Abaikan transaksi sistem penyesuaian rekonsiliasi saldo
+  const txTags = Array.isArray(tx.tags) ? tx.tags.map(tg => String(tg || '').toLowerCase()) : [];
+  if (txTags.includes('rekonsiliasi')) return null;
+
+  const baseNote = normalizeTxNoteBaseForSuggestion(tx.note || '');
+  const normNote = baseNote.toLowerCase();
+
+  if (tType === 'transfer') {
+    if (!normNote) return null;
+    const fee = Math.round(parseFloat(tx.adminFee) || 0);
+    return {
+      sigKey: `transfer|${amt}|${fee}|${tx.accountId || ''}|${tx.toAccountId || ''}|${normNote}`,
+      type: 'transfer',
+      amount: amt,
+      adminFee: fee,
+      categoryId: '',
+      subcategory: '',
+      baseNote
+    };
+  }
+
+  // Untuk transaksi split, kelompokkan berdasarkan kombinasi split kategori & catatan dasar
+  if (Array.isArray(tx.splits) && tx.splits.length >= 2) {
+    const splitSig = tx.splits
+      .map(s => `${s.categoryId || ''}:${String(s.subcategory || '').trim().toLowerCase()}:${Math.round(parseFloat(s.amount) || 0)}`)
+      .join('+');
+    return {
+      sigKey: `${tType}|${amt}|SPLIT:${splitSig}|${normNote}`,
+      type: tType,
+      amount: amt,
+      adminFee: 0,
+      categoryId: tx.splits[0]?.categoryId || '',
+      subcategory: tx.splits[0]?.subcategory || '',
+      baseNote,
+      splits: tx.splits.map(s => ({
+        categoryId: s.categoryId,
+        subcategory: String(s.subcategory || '').trim(),
+        amount: Math.round(parseFloat(s.amount) || 0),
+        note: String(s.note || '').trim()
+      }))
+    };
+  }
+
+  const catId = String(tx.categoryId || '').trim();
+  const subcatRaw = String(tx.subcategory || '').trim();
+  const normSubcat = subcatRaw.toLowerCase();
+  if (!catId) return null;
+  if (!normNote && !normSubcat) return null;
+
+  const catObj = Array.isArray(categories) ? categories.find(c => c.id === catId) : null;
+  if (catObj && catObj.name === 'Penyesuaian Saldo' && normSubcat === 'rekonsiliasi') return null;
+
+  return {
+    sigKey: `${tType}|${amt}|${catId}|${normSubcat}|${normNote}`,
+    type: tType,
+    amount: amt,
+    adminFee: 0,
+    categoryId: catId,
+    subcategory: subcatRaw,
+    baseNote
+  };
+}
+
+function isTxSuggestionAlreadyTemplate(sigInfo) {
+  if (!sigInfo || !Array.isArray(txTemplates)) return false;
+  return txTemplates.some(tpl => {
+    if (!tpl || tpl.type !== sigInfo.type) return false;
+    if (Math.round(parseFloat(tpl.amount) || 0) !== sigInfo.amount) return false;
+
+    const tplNoteNorm = normalizeTxNoteBaseForSuggestion(tpl.note || '').toLowerCase();
+    const tplNameNorm = normalizeTxNoteBaseForSuggestion(tpl.name || '').toLowerCase();
+    const sugNoteNorm = (sigInfo.baseNote || '').toLowerCase();
+
+    if (sigInfo.type === 'transfer') {
+      return (!sugNoteNorm || tplNoteNorm === sugNoteNorm || tplNameNorm === sugNoteNorm);
+    }
+
+    if (Array.isArray(sigInfo.splits) && sigInfo.splits.length >= 2) {
+      if (!Array.isArray(tpl.splits) || tpl.splits.length !== sigInfo.splits.length) return false;
+      const tplSplitSig = tpl.splits.map(s => `${s.categoryId || ''}:${String(s.subcategory || '').trim().toLowerCase()}:${Math.round(parseFloat(s.amount) || 0)}`).join('+');
+      const sugSplitSig = sigInfo.splits.map(s => `${s.categoryId || ''}:${String(s.subcategory || '').trim().toLowerCase()}:${s.amount}`).join('+');
+      return tplSplitSig === sugSplitSig;
+    }
+
+    const sameCat = (tpl.categoryId || '') === sigInfo.categoryId;
+    const sameSub = String(tpl.subcategory || '').trim().toLowerCase() === String(sigInfo.subcategory || '').trim().toLowerCase();
+    const sameNote = !sugNoteNorm || tplNoteNorm === sugNoteNorm || tplNameNorm === sugNoteNorm;
+    return sameCat && sameSub && sameNote;
+  });
+}
+
+function computeTxTemplateSuggestions(minCount = 2, maxItems = 4) {
+  const txList = Array.isArray(transactions) ? transactions : [];
+  if (txList.length < minCount) return [];
+
+  const dismissedArr = Array.isArray(uiPrefs?.dismissedTemplateSuggestions)
+    ? uiPrefs.dismissedTemplateSuggestions
+    : [];
+  const dismissedSet = new Set(dismissedArr.map(k => String(k || '').trim()));
+
+  const groups = new Map();
+  txList.forEach(tx => {
+    const sig = getTxTemplateSuggestionSignature(tx);
+    if (!sig) return;
+    if (dismissedSet.has(sig.sigKey)) return;
+    if (isTxSuggestionAlreadyTemplate(sig)) return;
+
+    let grp = groups.get(sig.sigKey);
+    if (!grp) {
+      grp = {
+        ...sig,
+        count: 0,
+        latestDate: '',
+        latestTx: tx,
+        accountCounts: new Map(),
+        tags: []
+      };
+      groups.set(sig.sigKey, grp);
+    }
+    grp.count += 1;
+    const txDate = String(tx.date || '');
+    if (!grp.latestDate || txDate >= grp.latestDate) {
+      grp.latestDate = txDate;
+      grp.latestTx = tx;
+      if (Array.isArray(tx.tags) && tx.tags.length > 0) {
+        grp.tags = [...tx.tags];
+      }
+    }
+    const accKey = String(tx.accountId || '');
+    if (accKey) {
+      grp.accountCounts.set(accKey, (grp.accountCounts.get(accKey) || 0) + 1);
+    }
+  });
+
+  const results = [];
+  groups.forEach(grp => {
+    if (grp.count < minCount) return;
+
+    // Pilih rekening paling sering digunakan di kelompok transaksi ini
+    let bestAccId = grp.latestTx?.accountId || accounts[0]?.id || '';
+    let bestAccCount = -1;
+    grp.accountCounts.forEach((cnt, accId) => {
+      if (cnt > bestAccCount && accounts.some(a => a.id === accId && !a.isArchived)) {
+        bestAccCount = cnt;
+        bestAccId = accId;
+      }
+    });
+
+    const accObj = accounts.find(a => a.id === bestAccId) || accounts[0];
+    const toAccId = grp.type === 'transfer' ? (grp.latestTx?.toAccountId || '') : null;
+    const toAccObj = toAccId ? accounts.find(a => a.id === toAccId) : null;
+    const catObj = grp.categoryId ? categories.find(c => c.id === grp.categoryId) : null;
+
+    const rawTitle = grp.baseNote || grp.subcategory || (catObj ? catObj.name : (grp.type === 'transfer' ? 'Transfer Rutin' : 'Transaksi Rutin'));
+    const title = (typeof toSmartTitleCase === 'function' ? toSmartTitleCase(rawTitle) : rawTitle).slice(0, 50);
+
+    results.push({
+      sigKey: grp.sigKey,
+      count: grp.count,
+      latestDate: grp.latestDate,
+      type: grp.type,
+      amount: grp.amount,
+      adminFee: grp.adminFee,
+      accountId: accObj ? accObj.id : bestAccId,
+      toAccountId: toAccId,
+      categoryId: grp.categoryId,
+      subcategory: grp.subcategory,
+      tags: grp.tags,
+      note: grp.baseNote ? (typeof toSmartTitleCase === 'function' ? toSmartTitleCase(grp.baseNote) : grp.baseNote) : '',
+      splits: grp.splits,
+      title,
+      accName: accObj ? accObj.name : '-',
+      catLabel: grp.type === 'transfer'
+        ? `Transfer -> ${toAccObj ? toAccObj.name : '-'}`
+        : (Array.isArray(grp.splits) && grp.splits.length >= 2
+            ? `Split (${grp.splits.length} kategori)`
+            : `${catObj ? catObj.name : '-'}${grp.subcategory ? ` (${grp.subcategory})` : ''}`)
+    });
+  });
+
+  results.sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    return String(b.latestDate || '').localeCompare(String(a.latestDate || ''));
+  });
+
+  return results.slice(0, maxItems);
+}
+
+function acceptTxTemplateSuggestion(idx) {
+  const sug = cachedTxTemplateSuggestions[idx];
+  if (!sug) return;
+  if (isTxSuggestionAlreadyTemplate(sug)) {
+    renderTxTemplatesWidgets();
+    return;
+  }
+
+  txTemplates.unshift({
+    id: 'tpl-' + Date.now(),
+    name: sug.title,
+    type: sug.type,
+    accountId: sug.accountId,
+    toAccountId: sug.type === 'transfer' ? sug.toAccountId : null,
+    categoryId: sug.type === 'transfer' ? '' : sug.categoryId,
+    subcategory: sug.type === 'transfer' ? '' : (sug.subcategory || ''),
+    amount: sug.amount,
+    adminFee: sug.type === 'transfer' ? (sug.adminFee || 0) : 0,
+    tags: Array.isArray(sug.tags) ? [...sug.tags] : [],
+    note: sug.note || sug.title,
+    promptCustomParam: typeof txPreferences !== 'undefined'
+      ? (txPreferences.promptCustomParamOnQuickTpl !== false)
+      : true,
+    splits: Array.isArray(sug.splits) && sug.splits.length >= 2 ? sug.splits.map(s => ({ ...s })) : undefined
+  });
+
+  persistState(true);
+  renderTxTemplatesWidgets();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+  if (typeof showAppToast === 'function') {
+    showAppToast(
+      'Template Cepat Ditambahkan',
+      `"${sug.title}" berhasil dibuat dari saran riwayat transaksi (${sug.count}x tercatat).`,
+      { tone: 'emerald', duration: 4000 }
+    );
+  }
+}
+
+function dismissTxTemplateSuggestion(idx) {
+  const sug = cachedTxTemplateSuggestions[idx];
+  if (!sug || !sug.sigKey) return;
+  if (typeof uiPrefs !== 'undefined') {
+    const cur = Array.isArray(uiPrefs.dismissedTemplateSuggestions)
+      ? [...uiPrefs.dismissedTemplateSuggestions]
+      : [];
+    if (!cur.includes(sug.sigKey)) {
+      cur.push(sug.sigKey);
+      uiPrefs.dismissedTemplateSuggestions = cur;
+    }
+  }
+  persistState(true);
+  renderTxTemplatesWidgets();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function renderTxTemplateSuggestionsPanel(suggestions) {
+  const panel = document.getElementById('settings-template-suggestions');
+  if (!panel) return;
+  if (!Array.isArray(suggestions) || suggestions.length === 0) {
+    panel.classList.add('hidden');
+    panel.innerHTML = '';
+    return;
+  }
+
+  const fmtAmt = (v) => typeof formatMoneyDisplay === 'function' ? formatMoneyDisplay(v) : formatCurrency(v);
+  panel.classList.remove('hidden');
+  panel.innerHTML = `
+    <div class="p-3.5 sm:p-4 rounded-xl border border-amber-200/80 bg-amber-50/50 space-y-3">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2 min-w-0">
+          <div class="p-1.5 rounded-lg bg-amber-100/80 text-amber-700 shrink-0">
+            <i data-lucide="sparkles" class="w-4 h-4"></i>
+          </div>
+          <div class="min-w-0">
+            <h4 class="text-xs sm:text-sm font-bold text-slate-900">Saran Template dari Riwayat Transaksi</h4>
+            <p class="text-[11px] text-slate-500">Terdeteksi transaksi berulang dengan nominal, kategori, dan catatan yang sama.</p>
+          </div>
+        </div>
+        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 shrink-0">${suggestions.length} Saran</span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        ${suggestions.map((sug, idx) => `
+          <div class="p-3 rounded-xl bg-white border border-amber-200/70 flex items-center justify-between gap-2.5 shadow-2xs">
+            <div class="min-w-0 flex-1 space-y-0.5">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-xs font-bold text-slate-900 truncate">${escapeHtml(sug.title)}</span>
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200/80 shrink-0">${sug.count}x tercatat</span>
+              </div>
+              <div class="text-xs font-extrabold ${sug.type === 'income' ? 'text-emerald-700' : (sug.type === 'transfer' ? 'text-blue-700' : 'text-rose-700')}">${fmtAmt(sug.amount)}</div>
+              <div class="text-[11px] text-slate-500 truncate">${escapeHtml(sug.accName)} • ${escapeHtml(sug.catLabel)}</div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="acceptTxTemplateSuggestion(${idx})" class="h-8 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap">
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Jadikan Template
+              </button>
+              <button type="button" onclick="dismissTxTemplateSuggestion(${idx})" data-tooltip="Abaikan saran ini" aria-label="Abaikan saran" class="w-8 h-8 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-500 hover:text-slate-700 border border-slate-200 inline-flex items-center justify-center transition shrink-0">
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function renderTxTemplatesWidgets() {
   const badge = document.getElementById('badge-tpl-count-header');
   if (badge) badge.textContent = `${txTemplates.length} Template`;
+
+  cachedTxTemplateSuggestions = computeTxTemplateSuggestions(2, 4);
 
   const renderQuickChip = (tpl, compact = false) => {
     const colorCls = 'border-slate-200/90 bg-slate-50/85 text-slate-700 hover:bg-slate-100 hover:border-slate-300';
@@ -1059,13 +1378,32 @@ function renderTxTemplatesWidgets() {
     `;
   };
 
+  const renderSuggestionQuickChip = (sug, idx) => {
+    const fmtAmt = (v) => typeof formatMoneyDisplay === 'function' ? formatMoneyDisplay(v) : formatCurrency(v);
+    return `
+      <div class="inline-flex items-center rounded-xl border border-dashed border-amber-300 bg-amber-50/75 text-amber-900 shrink-0 overflow-hidden shadow-2xs">
+        <button type="button" onclick="acceptTxTemplateSuggestion(${idx})" data-tooltip="Klik untuk simpan sebagai Template Cepat (${sug.count}x tercatat)" class="px-2.5 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-amber-100/80 transition">
+          <i data-lucide="sparkles" class="w-3 h-3 text-amber-600 shrink-0"></i>
+          <span>Saran: ${escapeHtml(sug.title)} • ${fmtAmt(sug.amount)} (${sug.count}x)</span>
+          <span class="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">+ Simpan</span>
+        </button>
+        <button type="button" onclick="dismissTxTemplateSuggestion(${idx})" data-tooltip="Abaikan saran" aria-label="Abaikan saran" class="px-1.5 py-1.5 border-l border-amber-200/80 text-amber-700 hover:bg-amber-100 transition inline-flex items-center justify-center">
+          <i data-lucide="x" class="w-3 h-3"></i>
+        </button>
+      </div>
+    `;
+  };
+
+  const quickSugHtml = cachedTxTemplateSuggestions.slice(0, 2).map((sug, idx) => renderSuggestionQuickChip(sug, idx)).join('');
+
   ['dash-quick-templates', 'tx-quick-templates-bar'].forEach(elId => {
     const container = document.getElementById(elId);
     if (!container) return;
-    if (txTemplates.length === 0) {
+    if (txTemplates.length === 0 && !quickSugHtml) {
       container.innerHTML = `<span class="text-[11px] text-slate-400 italic">Belum ada template cepat. Klik "+ Kelola" atau "Simpan Template" saat mencatat transaksi.</span>`;
     } else {
-      container.innerHTML = txTemplates.map(tpl => renderQuickChip(tpl, false)).join('');
+      const tplHtml = txTemplates.map(tpl => renderQuickChip(tpl, false)).join('');
+      container.innerHTML = tplHtml + quickSugHtml;
     }
   });
 
@@ -1085,6 +1423,8 @@ function renderTxTemplatesWidgets() {
       `).join('');
     }
   }
+
+  renderTxTemplateSuggestionsPanel(cachedTxTemplateSuggestions);
 
   const settingsList = document.getElementById('settings-templates-list');
   if (settingsList) {

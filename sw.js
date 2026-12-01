@@ -1,5 +1,5 @@
 // UBAH NOMOR VERSI INI SETIAP KALI ANDA MEMPERBARUI KODE UNTUK MEMICU NOTIFIKASI UPDATE
-const APP_VERSION = 'v1.3.0';
+const APP_VERSION = 'v1.3.1';
 const CACHE_NAME = `fintrack-${APP_VERSION}`;
 
 // DAFTAR LENGKAP BERKAS INTI & PUSTAKA CDN YANG DIKUNCI KE PENYIMPANAN OFFLINE
@@ -45,18 +45,20 @@ const ASSETS_TO_CACHE = [
   'https://unpkg.com/lucide@latest'
 ];
 
-// 1. TAHAP INSTALASI: Unduh semua file dan simpan ke cache memori lokal
+// 1. TAHAP INSTALASI: Unduh semua file secara paralel dan simpan ke cache memori lokal
 self.addEventListener('install', (event) => {
   self.skipWaiting(); // Segera aktifkan Service Worker baru agar cache lama tidak menahan pembaruan
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      for (const asset of ASSETS_TO_CACHE) {
-        try {
-          await cache.add(new Request(asset, { mode: 'cors' }));
-        } catch (err) {
-          console.warn('Gagal caching offline untuk:', asset, err);
-        }
-      }
+      await Promise.allSettled(
+        ASSETS_TO_CACHE.map(async (asset) => {
+          try {
+            await cache.add(new Request(asset, { mode: 'cors' }));
+          } catch (err) {
+            console.warn('Gagal caching offline untuk:', asset, err);
+          }
+        })
+      );
     })
   );
 });
@@ -81,10 +83,11 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(event.request.url);
 
-  // Jangan cegat lalu lintas API Google Drive (Sinkronisasi cloud wajib online)
+  // Jangan cegat lalu lintas API Google Drive maupun pengecekan file sw.js sendiri
   if (
     requestUrl.origin.includes('googleapis.com') ||
-    requestUrl.origin.includes('accounts.google.com')
+    requestUrl.origin.includes('accounts.google.com') ||
+    requestUrl.pathname.endsWith('/sw.js')
   ) {
     return;
   }
@@ -165,6 +168,11 @@ self.addEventListener('message', (event) => {
   }
 
   if (event.data && event.data.action === 'getVersion') {
-    event.source.postMessage({ version: APP_VERSION });
+    const payload = { version: APP_VERSION };
+    if (event.ports && event.ports[0]) {
+      event.ports[0].postMessage(payload);
+    } else if (event.source) {
+      event.source.postMessage(payload);
+    }
   }
 });

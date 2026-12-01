@@ -530,6 +530,7 @@ function toggleSettingAccountCollapse() {
   isSettingAccountCollapsed = !isSettingAccountCollapsed;
   localStorage.setItem('vf_setting_acc_collapsed', JSON.stringify(isSettingAccountCollapsed));
   applySettingAccountCollapseUI();
+  if (typeof persistState === 'function') persistState(true);
 }
 
 function applySettingAccountCollapseUI() {
@@ -551,6 +552,7 @@ function toggleSettingBackupCollapse() {
   isSettingBackupCollapsed = !isSettingBackupCollapsed;
   localStorage.setItem('vf_setting_backup_collapsed', JSON.stringify(isSettingBackupCollapsed));
   applySettingBackupCollapseUI();
+  if (typeof persistState === 'function') persistState(true);
 }
 
 function applySettingBackupCollapseUI() {

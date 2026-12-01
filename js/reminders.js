@@ -7,6 +7,7 @@ function toggleRecurringCollapse() {
   isRecurringCollapsed = !isRecurringCollapsed;
   localStorage.setItem('vf_setting_rec_collapsed', JSON.stringify(isRecurringCollapsed));
   applyRecurringCollapseUI();
+  if (typeof persistState === 'function') persistState(true);
 }
 
 function applyRecurringCollapseUI() {
@@ -463,7 +464,7 @@ function updateRecDeadlineDisplay() {
 // ==================== TOGGLE NOTIFIKASI LANGSUNG DARI KARTU ====================
 function toggleRecurringNotification(id, event) {
   if (event) event.stopPropagation();
-  const item = recurringBills.find(r => r.id === id);
+  const item = recurringBills.find(r => String(r.id) === String(id));
   if (!item) return;
 
   item.notify = !item.notify;
@@ -486,12 +487,14 @@ function toggleRecurringNotification(id, event) {
   }
 }
 
-let recurringViewMode = 'cards';
+let recurringViewMode = (localStorage.getItem('vf_setting_rec_view_mode') === 'calendar') ? 'calendar' : 'cards';
 let recCalendarMonth = `${curYear}-${curMonth}`;
 
 function setRecurringViewMode(mode) {
   recurringViewMode = mode === 'calendar' ? 'calendar' : 'cards';
+  try { localStorage.setItem('vf_setting_rec_view_mode', recurringViewMode); } catch (_) {}
   renderRecurringBillsWidget();
+  if (typeof persistState === 'function') persistState(true);
 }
 
 function refreshVisibleRecurringCalendars() {
@@ -1658,32 +1661,57 @@ function saveRecurringNotifLog(logObj) {
   } catch (e) {}
 }
 
+async function waitForActiveServiceWorkerReg(timeoutMs = 1500) {
+  if (!('serviceWorker' in navigator)) return null;
+  try {
+    const existing = await navigator.serviceWorker.getRegistration();
+    if (existing && (existing.active || existing.waiting || existing.installing)) {
+      if (existing.active) return existing;
+    }
+    const readyPromise = navigator.serviceWorker.ready;
+    const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(existing || null), timeoutMs));
+    return await Promise.race([readyPromise, timeoutPromise]);
+  } catch (_) {
+    return null;
+  }
+}
+
 async function sendSystemNotification(title, body, tag, options = {}) {
   const allowRenotify = Boolean(options && options.renotify);
+  const onlyWhenHidden = options && options.onlyWhenHidden !== undefined ? Boolean(options.onlyWhenHidden) : true;
+  const forceSystemBanner = Boolean(options && options.forceSystemBanner);
+
+  // Saat aplikasi sedang terbuka & terlihat aktif, cukup tampilkan notifikasi in-app (showAppToast)
+  // agar browser/OS tidak memunculkan pop-up sistem yang menampilkan alamat host/GitHub.
+  if (onlyWhenHidden && !forceSystemBanner && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+    return;
+  }
+
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-  let deliveredViaSW = false;
   try {
     if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration();
+      const reg = await waitForActiveServiceWorkerReg(1500);
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(title, {
           body,
           icon: './icon-192.png',
           badge: './badge-96.png',
           tag,
-          renotify: allowRenotify
+          renotify: allowRenotify,
+          data: { url: './index.html' }
         });
-        deliveredViaSW = true;
+        return;
       }
+      // Jika Service Worker didukung namun belum aktif, jangan jatuh ke new Notification()
+      // agar tidak menampilkan badge domain halaman di browser.
+      return;
     }
-    if (!deliveredViaSW) {
-      new Notification(title, {
-        body,
-        icon: './icon-192.png',
-        badge: './badge-96.png',
-        tag
-      });
-    }
+    new Notification(title, {
+      body,
+      icon: './icon-192.png',
+      badge: './badge-96.png',
+      tag
+    });
   } catch (err) {
     console.warn('Notifikasi sistem tidak tersedia, pengingat tetap ditampilkan di aplikasi:', err);
   }
@@ -1936,6 +1964,7 @@ function toggleSettingCategoryCollapse() {
   isSettingCategoryCollapsed = !isSettingCategoryCollapsed;
   localStorage.setItem('vf_setting_cat_collapsed', JSON.stringify(isSettingCategoryCollapsed));
   applySettingCategoryCollapseUI();
+  if (typeof persistState === 'function') persistState(true);
 }
 
 function applySettingCategoryCollapseUI() {

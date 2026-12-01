@@ -7,6 +7,7 @@ function toggleCustomParamCollapse() {
   isCustomParamCollapsed = !isCustomParamCollapsed;
   localStorage.setItem('vf_setting_param_collapsed', JSON.stringify(isCustomParamCollapsed));
   applyCustomParamCollapseUI();
+  if (typeof persistState === 'function') persistState(true);
 }
 
 function applyCustomParamCollapseUI() {

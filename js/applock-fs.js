@@ -116,6 +116,7 @@ async function submitResetNewPin() {
   appLockConfig.salt = saltB64;
   appLockConfig.pinHash = hashed;
   localStorage.setItem('vf_app_lock_config', JSON.stringify(appLockConfig));
+  if (typeof persistState === 'function') persistState(true);
 
   closeModal('applock-reset-modal');
   isAppCurrentlyLocked = false;
@@ -172,6 +173,7 @@ async function toggleAppLockEnable() {
   appLockConfig.enabled = isChecked;
   localStorage.setItem('vf_app_lock_config', JSON.stringify(appLockConfig));
   renderAppLockSettingsUI();
+  if (typeof persistState === 'function') persistState(true);
 }
 
 async function saveAppLockPin() {
@@ -187,6 +189,7 @@ async function saveAppLockPin() {
   localStorage.setItem('vf_app_lock_config', JSON.stringify(appLockConfig));
   setVal('applock-new-pin', '');
   renderAppLockSettingsUI();
+  if (typeof persistState === 'function') persistState(true);
   alert("PIN pengunci aplikasi berhasil diperbarui!");
 }
 
@@ -194,6 +197,7 @@ function updateAppLockTimeout() {
   const mins = parseInt(document.getElementById('applock-timeout-select')?.value) || 2;
   appLockConfig.idleMinutes = mins;
   localStorage.setItem('vf_app_lock_config', JSON.stringify(appLockConfig));
+  if (typeof persistState === 'function') persistState(true);
 }
 
 // ==================== FILE SYSTEM ACCESS (AUTO BACKUP LOKAL) ====================
@@ -378,7 +382,7 @@ function updateFsConfig() {
   const sel = document.getElementById('fs-delay-select');
   if (sel) {
     fsBackupConfig.delaySeconds = parseInt(sel.value) || 60;
-    persistState(false);
+    persistState(true);
   }
 }
 

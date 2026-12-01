@@ -43,8 +43,15 @@ function populateDropdowns() {
   ];
   const curAcc = document.getElementById('filter-account')?.value || 'ALL';
   const accOpt = searchableFilterData['filter-account'].find(o => o.value === curAcc) || searchableFilterData['filter-account'][0];
-  const accLbl = document.getElementById('label-filter-account');
-  if (accLbl) accLbl.textContent = accOpt.label;
+  if (typeof setSearchableFilterDisplay === 'function') {
+    setSearchableFilterDisplay('filter-account', accOpt.label);
+  } else {
+    const accLbl = document.getElementById('label-filter-account');
+    if (accLbl) {
+      if (accLbl.tagName === 'INPUT') accLbl.value = accOpt.label;
+      else accLbl.textContent = accOpt.label;
+    }
+  }
 
   // 2. Perbarui opsi Kategori & Subkategori transaksi riil
   updateDynamicTransactionFilters();
@@ -341,7 +348,8 @@ function applyThemeSettings() {
 
 function toggleDarkMode() {
   uiPrefs.darkMode = !uiPrefs.darkMode;
-  try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
+  if (typeof persistState === 'function') persistState(true);
+  else try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
   applyThemeSettings();
 
   if (typeof renderDashboard === 'function') renderDashboard();
@@ -372,7 +380,8 @@ function updateGlobalPrivacyUI() {
 
 function toggleGlobalPrivacy() {
   uiPrefs.globalPrivacyMasked = !uiPrefs.globalPrivacyMasked;
-  try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
+  if (typeof persistState === 'function') persistState(true);
+  else try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
   updateGlobalPrivacyUI();
 
   if (typeof renderAll === 'function') renderAll();

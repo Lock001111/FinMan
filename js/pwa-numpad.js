@@ -1,10 +1,114 @@
 // ==================== PWA Install/Update Engine, Lifecycle Sync & Mobile In-App Numpad ====================
 
 // ==================== PWA INSTALLATION & UPDATE ENGINE ====================
+const APP_VERSION = 'v1.3.1';
+
 let deferredInstallPrompt = null;
 let pwaWaitingWorker = null;
 let userTriggeredUpdate = false; // Kunci pengaman: hanya reload jika user menekan tombol
 let updateCountdownTimer = null;
+let pendingNewVersion = null; // Menyimpan versi baru yang terdeteksi di server
+let lastSwVersionCheckAt = 0;
+let activeSwVersionCheckPromise = null;
+let isExecutingUpdateReload = false;
+
+function parseSemverTuple(verStr) {
+  const m = String(verStr || '').match(/(\d+)\.(\d+)(?:\.(\d+))?/);
+  if (!m) return null;
+  return [parseInt(m[1], 10) || 0, parseInt(m[2], 10) || 0, parseInt(m[3] || '0', 10) || 0];
+}
+
+function compareSemver(a, b) {
+  const pa = parseSemverTuple(a);
+  const pb = parseSemverTuple(b);
+  if (!pa || !pb) return String(a || '').localeCompare(String(b || ''));
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] > pb[i]) return 1;
+    if (pa[i] < pb[i]) return -1;
+  }
+  return 0;
+}
+
+function isNewerVersion(candidate, baseline) {
+  const pa = parseSemverTuple(candidate);
+  const pb = parseSemverTuple(baseline);
+  if (!pa || !pb) return false;
+  return compareSemver(candidate, baseline) > 0;
+}
+
+function getEffectiveInstalledVersion() {
+  const stored = localStorage.getItem('vf_installed_version') || '';
+  if (!stored || isNewerVersion(APP_VERSION, stored)) {
+    try { localStorage.setItem('vf_installed_version', APP_VERSION); } catch (_) {}
+    return APP_VERSION;
+  }
+  return stored;
+}
+
+function isWithinPostUpdateReloadCooldown() {
+  try {
+    const raw = parseInt(sessionStorage.getItem('vf_update_reloaded_at') || '0', 10);
+    return raw > 0 && (Date.now() - raw) < 15000;
+  } catch (_) {
+    return false;
+  }
+}
+
+function getServiceWorkerVersion(worker, timeoutMs = 1200) {
+  return new Promise((resolve) => {
+    if (!worker || typeof worker.postMessage !== 'function') {
+      resolve(null);
+      return;
+    }
+    let settled = false;
+    const finish = (ver) => {
+      if (settled) return;
+      settled = true;
+      resolve(ver || null);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    try {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = (evt) => {
+        clearTimeout(timer);
+        finish(evt?.data?.version || null);
+      };
+      worker.postMessage({ action: 'getVersion' }, [channel.port2]);
+    } catch (_) {
+      clearTimeout(timer);
+      finish(null);
+    }
+  });
+}
+
+async function handleDetectedServiceWorkerUpdate(worker) {
+  if (!worker) return;
+  const installedVer = getEffectiveInstalledVersion();
+  const workerVer = await getServiceWorkerVersion(worker);
+
+  // Jika versi worker sudah sama/lebih lama dari versi aplikasi aktif, aktifkan senyap tanpa popup berulang
+  if (workerVer && !isNewerVersion(workerVer, installedVer)) {
+    try { worker.postMessage({ action: 'skipWaiting' }); } catch (_) {}
+    dismissUpdateBanner();
+    return;
+  }
+
+  // Jika workerVer tidak terbaca atau sedang dalam jeda pasca-reload update, verifikasi versi server terlebih dahulu
+  if (!workerVer || isWithinPostUpdateReloadCooldown()) {
+    const serverVer = await fetchAppVersionFromSW({ silentBanner: true });
+    if (!serverVer || !isNewerVersion(serverVer, installedVer)) {
+      try { worker.postMessage({ action: 'skipWaiting' }); } catch (_) {}
+      dismissUpdateBanner();
+      return;
+    }
+  }
+
+  pwaWaitingWorker = worker;
+  if (workerVer && isNewerVersion(workerVer, installedVer)) {
+    pendingNewVersion = workerVer;
+  }
+  showUpdateBanner();
+}
 
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
@@ -22,17 +126,16 @@ function triggerPwaInstall() {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').then((registration) => {
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((registration) => {
       fetchAppVersionFromSW();
 
-      // Jika ada update yang sudah siap/menunggu, tampilkan bannernya dengan tenang
+      // Jika ada update yang sudah siap/menunggu, verifikasi versinya sebelum menampilkan banner
       if (registration.waiting) {
-        pwaWaitingWorker = registration.waiting;
-        showUpdateBanner();
+        handleDetectedServiceWorkerUpdate(registration.waiting);
       }
 
       setInterval(() => {
-        registration.update();
+        registration.update().catch(() => {});
       }, 30 * 60 * 1000);
 
       registration.addEventListener('updatefound', () => {
@@ -40,10 +143,9 @@ if ('serviceWorker' in navigator) {
         if (!installingWorker) return;
 
         installingWorker.addEventListener('statechange', () => {
-          // Service Worker baru selesai diunduh, tampilkan banner & TUNGGU klik pengguna
+          // Service Worker baru selesai diunduh, verifikasi versinya & tampilkan banner jika memang lebih baru
           if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-            pwaWaitingWorker = installingWorker;
-            showUpdateBanner();
+            handleDetectedServiceWorkerUpdate(installingWorker);
           }
         });
       });
@@ -53,8 +155,8 @@ if ('serviceWorker' in navigator) {
 
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      // PENGAMAN: HANYA reload halaman jika pengguna SUDAH menekan tombol update!
-      if (!refreshing && userTriggeredUpdate) {
+      // PENGAMAN: HANYA reload halaman jika pengguna SUDAH menekan tombol update & belum sedang reload
+      if (!refreshing && userTriggeredUpdate && !isExecutingUpdateReload) {
         refreshing = true;
         const cleanUrl = window.location.origin + window.location.pathname;
         window.location.replace(cleanUrl + '?updated=' + Date.now() + '#app');
@@ -83,7 +185,7 @@ function applyAppUpdate() {
   const successModal = document.getElementById('pwa-update-success-modal');
   if (successModal) {
     successModal.classList.remove('hidden');
-    lucide.createIcons();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
   }
 
   let secondsLeft = 3;
@@ -96,15 +198,22 @@ function applyAppUpdate() {
     if (countdownEl) countdownEl.textContent = `(${secondsLeft}s)`;
     if (secondsLeft <= 0) {
       clearInterval(updateCountdownTimer);
+      updateCountdownTimer = null;
       executeReloadForUpdate();
     }
   }, 1000);
 }
 
 async function executeReloadForUpdate() {
-  if (updateCountdownTimer) clearInterval(updateCountdownTimer);
+  if (isExecutingUpdateReload) return;
+  isExecutingUpdateReload = true;
+  if (updateCountdownTimer) {
+    clearInterval(updateCountdownTimer);
+    updateCountdownTimer = null;
+  }
   userTriggeredUpdate = true;
   localStorage.setItem('vf_just_updated', 'true');
+  try { sessionStorage.setItem('vf_update_reloaded_at', String(Date.now())); } catch (_) {}
 
   // SAHKAN VERSI BARU HANYA KETIKA TOMBOL INI DIJALANKAN
   if (pendingNewVersion) {
@@ -114,21 +223,45 @@ async function executeReloadForUpdate() {
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
-      if (reg && reg.waiting) {
-        reg.waiting.postMessage({ action: 'skipWaiting' });
+      if (reg) {
+        // Jika worker baru masih installing (sering terjadi di PC saat langsung klik Muat Ulang Sekarang),
+        // tunggu sebentar agar instalasi cache selesai sebelum skipWaiting & reload
+        const installing = reg.installing;
+        if (installing && installing.state === 'installing') {
+          await new Promise((resolve) => {
+            const done = () => resolve();
+            const timer = setTimeout(done, 2500);
+            installing.addEventListener('statechange', () => {
+              if (installing.state === 'installed' || installing.state === 'activated' || installing.state === 'redundant') {
+                clearTimeout(timer);
+                done();
+              }
+            });
+          });
+        }
+
+        const waiting = reg.waiting || pwaWaitingWorker;
+        if (waiting) {
+          const controllerChanged = new Promise((resolve) => {
+            const timer = setTimeout(resolve, 1500);
+            navigator.serviceWorker.addEventListener('controllerchange', () => {
+              clearTimeout(timer);
+              resolve();
+            }, { once: true });
+          });
+          waiting.postMessage({ action: 'skipWaiting' });
+          await controllerChanged;
+        }
+      } else if (pwaWaitingWorker) {
+        pwaWaitingWorker.postMessage({ action: 'skipWaiting' });
       }
-    }
-    if (pwaWaitingWorker) {
-      pwaWaitingWorker.postMessage({ action: 'skipWaiting' });
     }
   } catch (err) {
     console.warn('Gagal kirim skipWaiting:', err);
   }
 
-  setTimeout(() => {
-    const cleanUrl = window.location.origin + window.location.pathname;
-    window.location.replace(cleanUrl + '?updated=' + Date.now() + '#app');
-  }, 500);
+  const cleanUrl = window.location.origin + window.location.pathname;
+  window.location.replace(cleanUrl + '?updated=' + Date.now() + '#app');
 }
 
 function checkPostUpdateNotice() {
@@ -137,7 +270,7 @@ function checkPostUpdateNotice() {
 
     const toast = document.getElementById('toast-update-success');
     const toastText = document.getElementById('toast-update-text');
-    const currentVer = localStorage.getItem('vf_installed_version') || 'terbaru';
+    const currentVer = getEffectiveInstalledVersion() || 'terbaru';
 
     if (toast && toastText) {
       toastText.textContent = `🎉 FinTrack berhasil diperbarui ke ${currentVer}!`;
@@ -153,52 +286,61 @@ function checkPostUpdateNotice() {
     }
   }
 }
-	
-	let lastBackPressedTime = 0;
-const APP_VERSION = 'v1.3.0';
-	
-	let pendingNewVersion = null; // Menyimpan versi baru yang terdeteksi di server
-let lastSwVersionCheckAt = 0;
 
-async function fetchAppVersionFromSW() {
-  // 1. Tampilkan versi yang SAH terpasang saat ini (default awal mengikuti APP_VERSION jika belum ada)
-  let installedVer = localStorage.getItem('vf_installed_version');
-  if (!installedVer) {
-    installedVer = APP_VERSION;
-    localStorage.setItem('vf_installed_version', installedVer);
-  }
+let lastBackPressedTime = 0;
+
+async function fetchAppVersionFromSW(options = {}) {
+  const silentBanner = Boolean(options && options.silentBanner);
+
+  // 1. Tampilkan versi yang SAH terpasang saat ini (otomatis selaras jika kode aktif sudah lebih baru)
+  const installedVer = getEffectiveInstalledVersion();
   setText('app-installed-version', installedVer);
 
-  // 2. Cek apakah ada file sw.js dengan versi lebih baru di server
-  try {
-    const response = await fetch('./sw.js?nocache=' + Date.now(), { 
-      cache: 'no-store',
-      headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' }
-    });
+  if (activeSwVersionCheckPromise) {
+    return activeSwVersionCheckPromise;
+  }
 
-    if (response.ok) {
-      const content = await response.text();
-      const matchVar = content.match(/(?:CACHE_NAME|VERSION|APP_VERSION|CACHE_VERSION|CACHE_KEY)\s*=\s*['"`](.*?)['"`]/i);
-      const rawString = matchVar ? matchVar[1] : content;
-      const verMatch = rawString.match(/v?\d+\.\d+(?:\.\d+)?/i);
+  // 2. Cek apakah ada file sw.js dengan versi yang benar-benar lebih baru di server
+  activeSwVersionCheckPromise = (async () => {
+    try {
+      const response = await fetch('./sw.js?nocache=' + Date.now(), {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' }
+      });
 
-      if (verMatch) {
-        let serverVersion = verMatch[0];
-        if (!serverVersion.toLowerCase().startsWith('v')) {
-          serverVersion = 'v' + serverVersion;
-        }
+      if (response.ok) {
+        const content = await response.text();
+        const matchVar = content.match(/(?:CACHE_NAME|VERSION|APP_VERSION|CACHE_VERSION|CACHE_KEY)\s*=\s*['"`](.*?)['"`]/i);
+        const rawString = matchVar ? matchVar[1] : content;
+        const verMatch = rawString.match(/v?\d+\.\d+(?:\.\d+)?/i);
 
-        // Jika versi di server lebih baru dari versi terpasang:
-        if (serverVersion !== installedVer) {
-          pendingNewVersion = serverVersion;
-          // Munculkan banner pembaruan
-          showUpdateBanner();
+        if (verMatch) {
+          let serverVersion = verMatch[0];
+          if (!serverVersion.toLowerCase().startsWith('v')) {
+            serverVersion = 'v' + serverVersion;
+          }
+
+          if (isNewerVersion(serverVersion, installedVer)) {
+            pendingNewVersion = serverVersion;
+            if (!silentBanner) {
+              showUpdateBanner();
+            }
+          } else {
+            pendingNewVersion = null;
+            dismissUpdateBanner();
+          }
+          return serverVersion;
         }
       }
+    } catch (err) {
+      console.warn('Gagal cek pembaruan sw.js:', err);
+    } finally {
+      activeSwVersionCheckPromise = null;
     }
-  } catch (err) {
-    console.warn('Gagal cek pembaruan sw.js:', err);
-  }
+    return null;
+  })();
+
+  return activeSwVersionCheckPromise;
 }
 	
 	function showExitConfirmModal() {
@@ -262,8 +404,16 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// Pemicu saat jendela browser ditutup (PC)
+// Pemicu saat jendela browser ditutup (PC/HP) atau tab dibekukan
 window.addEventListener('pagehide', () => {
+  flushPendingCloudPush();
+});
+
+window.addEventListener('beforeunload', () => {
+  flushPendingCloudPush();
+});
+
+document.addEventListener('freeze', () => {
   flushPendingCloudPush();
 });
 
@@ -359,12 +509,35 @@ function openInAppNumpad(targetEl, label) {
   const len = activeNumpadTarget.value.length;
   activeNumpadTarget.setSelectionRange(len, len);
 
+  const targetToScroll = activeNumpadTarget;
   setTimeout(() => {
-    activeNumpadTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (activeNumpadTarget === targetToScroll && targetToScroll && typeof targetToScroll.scrollIntoView === 'function') {
+      targetToScroll.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
   }, 100);
 }
 
-function closeInAppNumpad(triggerHistoryBack = true) {
+function focusCategoryAfterTxAmountNumpad() {
+  if (!isMobileDevice()) return;
+  const txModal = document.getElementById('transaction-modal');
+  if (!txModal || txModal.classList.contains('hidden')) return;
+  const txType = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
+  const isSplit = Boolean(document.getElementById('tx-is-split-chk')?.checked);
+  if (txType === 'transfer' || isSplit) return;
+
+  const catWrap = document.getElementById('tx-cat-subcat-wrap');
+  const catSearch = document.getElementById('tx-category-search');
+  if (catSearch && (!catWrap || !catWrap.classList.contains('hidden'))) {
+    try {
+      catSearch.focus();
+      if (typeof catSearch.scrollIntoView === 'function') {
+        catSearch.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    } catch (_) {}
+  }
+}
+
+function closeInAppNumpad(triggerHistoryBack = true, moveNextFocus = false) {
   const numpad = document.getElementById('global-inapp-numpad');
   if (numpad) numpad.classList.add('hidden');
 
@@ -379,6 +552,7 @@ function closeInAppNumpad(triggerHistoryBack = true) {
     isNumpadHistoryPushed = false;
   }
 
+  const finishedTarget = activeNumpadTarget;
   if (activeNumpadTarget) {
     activeNumpadTarget.classList.remove('numpad-active-ring', 'ring-2', 'ring-emerald-500');
 
@@ -398,6 +572,10 @@ function closeInAppNumpad(triggerHistoryBack = true) {
     }
 
     activeNumpadTarget = null;
+  }
+
+  if (moveNextFocus && finishedTarget && finishedTarget.id === 'tx-amount') {
+    focusCategoryAfterTxAmountNumpad();
   }
 }
 
@@ -463,7 +641,7 @@ function numpadInputDigit(digitStr) {
   // Auto-tutup numpad di HP jika menekan 00/000 dan nominal sudah mencapai minimal 4 digit
   const numericVal = parseInt(newRawDigits, 10) || 0;
   if ((digitStr === '00' || digitStr === '000') && String(numericVal).length >= 4 && typeof isMobileDevice === 'function' && isMobileDevice()) {
-    closeInAppNumpad();
+    closeInAppNumpad(true, true);
   }
 }
 

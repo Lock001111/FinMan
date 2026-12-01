@@ -63,9 +63,8 @@ function resetTransactionFilters() {
   filterKeys.forEach(k => {
     const hiddenInput = document.getElementById(k);
     if (hiddenInput) hiddenInput.value = 'ALL';
-    const labelEl = document.getElementById('label-' + k);
     const opt = (searchableFilterData[k] || []).find(o => o.value === 'ALL');
-    if (labelEl && opt) labelEl.textContent = opt.label;
+    if (opt) setSearchableFilterDisplay(k, opt.label);
   });
 
   allTimeCurrentPage = 1;
@@ -101,9 +100,132 @@ const searchableFilterData = {
   'trend-subcategory-filter': []
 };
 
+const inlineFilterSearchActive = {};
+const inlineFilterActiveIndex = {};
+const inlineFilterBlurTimers = {};
+
+function isInlineSearchableFilter(filterId) {
+  const el = document.getElementById('label-' + filterId);
+  return Boolean(el && el.tagName === 'INPUT');
+}
+
+function setSearchableFilterDisplay(filterId, label) {
+  const el = document.getElementById('label-' + filterId);
+  if (!el) return;
+  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
+    el.value = label || '';
+  } else {
+    el.textContent = label || '';
+  }
+}
+
+function syncSearchableFilterDisplay(filterId) {
+  const hiddenVal = document.getElementById(filterId)?.value || 'ALL';
+  const items = searchableFilterData[filterId] || [];
+  const opt = items.find(o => o.value === hiddenVal) || items.find(o => o.value.toLowerCase() === hiddenVal.toLowerCase()) || items[0];
+  if (opt) {
+    setSearchableFilterDisplay(filterId, opt.label);
+  }
+}
+
+function positionSearchableDropdown(filterId, dropdown) {
+  if (!dropdown) return;
+  dropdown.classList.remove('right-0');
+  dropdown.classList.add('left-0');
+
+  const wrap = document.getElementById('wrap-' + filterId);
+  const parentCard = wrap ? (wrap.closest('.bg-white') || wrap.closest('.searchable-filter-wrap')) : null;
+  const boxRight = parentCard ? parentCard.getBoundingClientRect().right : window.innerWidth;
+  const boundaryLimit = Math.min(window.innerWidth - 14, boxRight - 10);
+
+  const rect = dropdown.getBoundingClientRect();
+  if (rect.right > boundaryLimit) {
+    dropdown.classList.remove('left-0');
+    dropdown.classList.add('right-0');
+  }
+}
+
+function getMatchedSearchableFilterItems(filterId, query = '') {
+  const items = searchableFilterData[filterId] || [];
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return items;
+
+  const matched = items.filter(item => {
+    const lbl = item.label.toLowerCase();
+    const val = item.value.toLowerCase();
+    return lbl.includes(q) || val.includes(q);
+  });
+
+  matched.sort((a, b) => {
+    const aStarts = a.label.toLowerCase().startsWith(q) ? 0 : 1;
+    const bStarts = b.label.toLowerCase().startsWith(q) ? 0 : 1;
+    if (aStarts !== bStarts) return aStarts - bStarts;
+    return a.label.localeCompare(b.label, 'id');
+  });
+  return matched;
+}
+
 // ==================== MESIN SEARCHABLE DROPDOWN ====================
+function openInlineFilterDropdown(filterId) {
+  if (inlineFilterBlurTimers[filterId]) {
+    clearTimeout(inlineFilterBlurTimers[filterId]);
+    inlineFilterBlurTimers[filterId] = null;
+  }
+
+  const allFilterKeys = [
+    'filter-account', 'filter-category', 'filter-subcategory', 'filter-type', 'filter-expense-class', 'filter-tag',
+    'trend-category-filter', 'trend-subcategory-filter'
+  ];
+  allFilterKeys.forEach(k => {
+    if (k !== filterId) {
+      const d = document.getElementById('dropdown-' + k);
+      if (d && !d.classList.contains('hidden')) {
+        d.classList.add('hidden');
+        if (isInlineSearchableFilter(k)) {
+          inlineFilterSearchActive[k] = false;
+          inlineFilterActiveIndex[k] = -1;
+          syncSearchableFilterDisplay(k);
+        }
+      }
+    }
+  });
+
+  const dropdown = document.getElementById('dropdown-' + filterId);
+  const inp = document.getElementById('label-' + filterId);
+  if (!dropdown) return;
+
+  inlineFilterSearchActive[filterId] = false;
+  inlineFilterActiveIndex[filterId] = -1;
+  dropdown.classList.remove('hidden');
+  positionSearchableDropdown(filterId, dropdown);
+  renderSearchableDropdownList(filterId, '');
+
+  if (inp && typeof inp.select === 'function') {
+    try { inp.select(); } catch (_) {}
+  }
+}
+
 function toggleSearchableDropdown(filterId, event) {
   if (event) event.stopPropagation();
+
+  const dropdown = document.getElementById('dropdown-' + filterId);
+  if (!dropdown) return;
+
+  const isHidden = dropdown.classList.contains('hidden');
+
+  if (isInlineSearchableFilter(filterId)) {
+    const inp = document.getElementById('label-' + filterId);
+    if (isHidden) {
+      if (inp) inp.focus();
+      openInlineFilterDropdown(filterId);
+    } else {
+      dropdown.classList.add('hidden');
+      inlineFilterSearchActive[filterId] = false;
+      inlineFilterActiveIndex[filterId] = -1;
+      syncSearchableFilterDisplay(filterId);
+    }
+    return;
+  }
 
   // 1. Tutup dropdown lain yang sedang terbuka
   const allFilterKeys = [
@@ -117,34 +239,9 @@ function toggleSearchableDropdown(filterId, event) {
     }
   });
 
-  const dropdown = document.getElementById('dropdown-' + filterId);
-  if (!dropdown) return;
-
-  const isHidden = dropdown.classList.contains('hidden');
   if (isHidden) {
     dropdown.classList.remove('hidden');
-
-    // =========================================================================
-    // SMART AUTO-ALIGN TEPI KANAN (MENCEGAH DROPDOWN TERPOTONG BORDER)
-    // =========================================================================
-    // Reset posisi awal ke left-0 untuk mengukur posisi alaminya
-    dropdown.classList.remove('right-0');
-    dropdown.classList.add('left-0');
-
-    // Hitung batas maksimal tepi kanan (border kartu atau tepi layar HP)
-    const wrap = document.getElementById('wrap-' + filterId);
-    const parentCard = wrap ? (wrap.closest('.bg-white') || wrap.closest('.searchable-filter-wrap')) : null;
-    const boxRight = parentCard ? parentCard.getBoundingClientRect().right : window.innerWidth;
-    const boundaryLimit = Math.min(window.innerWidth - 14, boxRight - 10);
-
-    // Ukur posisi dropdown
-    const rect = dropdown.getBoundingClientRect();
-    if (rect.right > boundaryLimit) {
-      // Jika menabrak atau mepet batas kanan, tempelkan ke kanan (right-0) agar melebar ke arah kiri
-      dropdown.classList.remove('left-0');
-      dropdown.classList.add('right-0');
-    }
-    // =========================================================================
+    positionSearchableDropdown(filterId, dropdown);
 
     const searchInput = document.getElementById('input-search-' + filterId);
     if (searchInput) {
@@ -159,13 +256,119 @@ function toggleSearchableDropdown(filterId, event) {
 }
 
 function onSearchableDropdownInput(filterId) {
+  if (isInlineSearchableFilter(filterId)) {
+    inlineFilterSearchActive[filterId] = true;
+    inlineFilterActiveIndex[filterId] = 0;
+    const dropdown = document.getElementById('dropdown-' + filterId);
+    if (dropdown) {
+      dropdown.classList.remove('hidden');
+      positionSearchableDropdown(filterId, dropdown);
+    }
+    const inp = document.getElementById('label-' + filterId);
+    const query = (inp?.value || '').trim();
+    renderSearchableDropdownList(filterId, query);
+    return;
+  }
+
   const searchInput = document.getElementById('input-search-' + filterId);
   const query = (searchInput?.value || '').trim();
   renderSearchableDropdownList(filterId, query);
 }
 
+function commitBestInlineFilterMatch(filterId) {
+  if (!isInlineSearchableFilter(filterId)) return false;
+  if (inlineFilterBlurTimers[filterId]) {
+    clearTimeout(inlineFilterBlurTimers[filterId]);
+    inlineFilterBlurTimers[filterId] = null;
+  }
+
+  const inp = document.getElementById('label-' + filterId);
+  const raw = (inp?.value || '').trim();
+
+  if (raw === '') {
+    const allOpt = (searchableFilterData[filterId] || []).find(o => o.value === 'ALL');
+    if (allOpt) {
+      selectSearchableOption(filterId, allOpt.value, allOpt.label);
+      return true;
+    }
+  }
+
+  const useQuery = Boolean(inlineFilterSearchActive[filterId]);
+  const matched = getMatchedSearchableFilterItems(filterId, useQuery ? raw : '');
+  if (matched.length > 0) {
+    const exact = matched.find(o => o.label.trim().toLowerCase() === raw.toLowerCase());
+    const idx = (inlineFilterActiveIndex[filterId] >= 0 && inlineFilterActiveIndex[filterId] < matched.length)
+      ? inlineFilterActiveIndex[filterId]
+      : 0;
+    const pick = exact || matched[idx];
+    selectSearchableOption(filterId, pick.value, pick.label);
+    return true;
+  }
+
+  const dropdown = document.getElementById('dropdown-' + filterId);
+  if (dropdown) dropdown.classList.add('hidden');
+  inlineFilterSearchActive[filterId] = false;
+  inlineFilterActiveIndex[filterId] = -1;
+  syncSearchableFilterDisplay(filterId);
+  return false;
+}
+
 function onSearchableDropdownKeydown(filterId, event) {
-  if (event.key === 'Enter') {
+  const isEnter = event && (
+    event.key === 'Enter' ||
+    event.code === 'Enter' ||
+    event.code === 'NumpadEnter' ||
+    event.keyCode === 13 ||
+    event.which === 13
+  );
+
+  if (isInlineSearchableFilter(filterId)) {
+    const dropdown = document.getElementById('dropdown-' + filterId);
+    const isOpen = dropdown && !dropdown.classList.contains('hidden');
+
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!isOpen) {
+        openInlineFilterDropdown(filterId);
+        return;
+      }
+      const listContainer = document.getElementById('list-' + filterId);
+      const buttons = listContainer ? listContainer.querySelectorAll('button[data-filter-idx]') : [];
+      if (buttons.length === 0) return;
+      if (event.key === 'ArrowDown') {
+        inlineFilterActiveIndex[filterId] = ((inlineFilterActiveIndex[filterId] ?? -1) + 1) % buttons.length;
+      } else {
+        const cur = inlineFilterActiveIndex[filterId] ?? 0;
+        inlineFilterActiveIndex[filterId] = cur <= 0 ? buttons.length - 1 : cur - 1;
+      }
+      const inp = document.getElementById('label-' + filterId);
+      const query = inlineFilterSearchActive[filterId] ? (inp?.value || '').trim() : '';
+      renderSearchableDropdownList(filterId, query);
+      const activeBtn = listContainer.querySelector(`button[data-filter-idx="${inlineFilterActiveIndex[filterId]}"]`);
+      if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+        activeBtn.scrollIntoView({ block: 'nearest' });
+      }
+      return;
+    }
+
+    if (isEnter && (isOpen || inlineFilterSearchActive[filterId])) {
+      event.preventDefault();
+      event.stopPropagation();
+      commitBestInlineFilterMatch(filterId);
+      return;
+    }
+
+    if (event.key === 'Escape' && isOpen) {
+      event.preventDefault();
+      dropdown.classList.add('hidden');
+      inlineFilterSearchActive[filterId] = false;
+      inlineFilterActiveIndex[filterId] = -1;
+      syncSearchableFilterDisplay(filterId);
+    }
+    return;
+  }
+
+  if (isEnter) {
     event.preventDefault();
     const listContainer = document.getElementById('list-' + filterId);
     const firstBtn = listContainer?.querySelector('button');
@@ -173,54 +376,82 @@ function onSearchableDropdownKeydown(filterId, event) {
   }
 }
 
+function onInlineFilterBeforeInput(filterId, event) {
+  if (event && event.inputType === 'insertLineBreak') {
+    event.preventDefault();
+    commitBestInlineFilterMatch(filterId);
+  }
+}
+
+function onInlineFilterChange(filterId) {
+  if (inlineFilterSearchActive[filterId]) {
+    commitBestInlineFilterMatch(filterId);
+  }
+}
+
+function onInlineFilterBlur(filterId) {
+  inlineFilterBlurTimers[filterId] = setTimeout(() => {
+    inlineFilterBlurTimers[filterId] = null;
+    if (inlineFilterSearchActive[filterId]) {
+      commitBestInlineFilterMatch(filterId);
+      return;
+    }
+    const dropdown = document.getElementById('dropdown-' + filterId);
+    if (dropdown) dropdown.classList.add('hidden');
+    inlineFilterActiveIndex[filterId] = -1;
+    syncSearchableFilterDisplay(filterId);
+  }, 140);
+}
+
 function renderSearchableDropdownList(filterId, query = '') {
   const listContainer = document.getElementById('list-' + filterId);
   if (!listContainer) return;
 
   const currentVal = document.getElementById(filterId)?.value || 'ALL';
-  const items = searchableFilterData[filterId] || [];
-  const q = query.toLowerCase();
-
-  // Filter pintar: utamakan yang diawali huruf/kata yang diketik, lalu yang mengandung kata
-  let matchedItems = items;
-  if (q) {
-    matchedItems = items.filter(item => {
-      const lbl = item.label.toLowerCase();
-      const val = item.value.toLowerCase();
-      return lbl.includes(q) || val.includes(q);
-    });
-
-    matchedItems.sort((a, b) => {
-      const aStarts = a.label.toLowerCase().startsWith(q) ? 0 : 1;
-      const bStarts = b.label.toLowerCase().startsWith(q) ? 0 : 1;
-      if (aStarts !== bStarts) return aStarts - bStarts;
-      return a.label.localeCompare(b.label, 'id');
-    });
-  }
+  const isInline = isInlineSearchableFilter(filterId);
+  const matchedItems = getMatchedSearchableFilterItems(filterId, query);
 
   if (matchedItems.length === 0) {
     listContainer.innerHTML = `<div class="p-2.5 text-center text-slate-400 italic text-[11px]">Tidak ada pilihan cocok</div>`;
+    if (isInline) inlineFilterActiveIndex[filterId] = -1;
     return;
   }
 
-  listContainer.innerHTML = matchedItems.map(item => {
+  if (isInline && (inlineFilterActiveIndex[filterId] ?? -1) >= matchedItems.length) {
+    inlineFilterActiveIndex[filterId] = matchedItems.length - 1;
+  }
+
+  listContainer.innerHTML = matchedItems.map((item, idx) => {
     const isSelected = (item.value === currentVal);
+    const isHighlighted = isInline && idx === inlineFilterActiveIndex[filterId];
+    const encodedVal = encodeURIComponent(item.value);
+    const encodedLbl = encodeURIComponent(item.label);
     return `
-      <button type="button" onclick="selectSearchableOption('${filterId}', '${escapeHtml(item.value)}', '${escapeHtml(item.label)}')" class="w-full text-left px-2.5 py-1.5 rounded-lg transition flex items-center justify-between text-xs ${isSelected ? 'bg-emerald-50 text-emerald-800 font-bold' : 'hover:bg-slate-100 text-slate-700 font-medium'}">
+      <button type="button" data-filter-idx="${idx}" onmousedown="event.preventDefault(); selectSearchableOption('${filterId}', decodeURIComponent('${encodedVal}'), decodeURIComponent('${encodedLbl}'))" onclick="selectSearchableOption('${filterId}', decodeURIComponent('${encodedVal}'), decodeURIComponent('${encodedLbl}'))" class="w-full text-left px-2.5 py-1.5 rounded-lg transition flex items-center justify-between text-xs ${
+        isHighlighted
+          ? 'bg-emerald-100 text-emerald-950 font-bold'
+          : (isSelected ? 'bg-emerald-50 text-emerald-800 font-bold' : 'hover:bg-slate-100 text-slate-700 font-medium')
+      }">
         <span class="truncate">${escapeHtml(item.label)}</span>
         ${isSelected ? '<i data-lucide="check" class="w-3.5 h-3.5 text-emerald-600 shrink-0 ml-1"></i>' : ''}
       </button>
     `;
   }).join('');
-  lucide.createIcons();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function selectSearchableOption(filterId, value, label) {
+  if (inlineFilterBlurTimers[filterId]) {
+    clearTimeout(inlineFilterBlurTimers[filterId]);
+    inlineFilterBlurTimers[filterId] = null;
+  }
+  inlineFilterSearchActive[filterId] = false;
+  inlineFilterActiveIndex[filterId] = -1;
+
   const hiddenInput = document.getElementById(filterId);
   if (hiddenInput) hiddenInput.value = value;
 
-  const labelEl = document.getElementById('label-' + filterId);
-  if (labelEl) labelEl.textContent = label;
+  setSearchableFilterDisplay(filterId, label);
 
   const dropdown = document.getElementById('dropdown-' + filterId);
   if (dropdown) dropdown.classList.add('hidden');
@@ -239,8 +470,7 @@ function selectSearchableOption(filterId, value, label) {
 }
 
 // Tutup dropdown searchable jika user mengklik area lain
-// Listener klik di luar area dropdown untuk menutup otomatis
-document.addEventListener('click', (e) => {
+document.addEventListener('pointerdown', (e) => {
   const allFilterKeys = [
     'filter-account', 'filter-category', 'filter-subcategory', 'filter-type', 'filter-expense-class', 'filter-tag',
     'trend-category-filter', 'trend-subcategory-filter'
@@ -249,7 +479,14 @@ document.addEventListener('click', (e) => {
     const wrap = document.getElementById('wrap-' + k);
     const dropdown = document.getElementById('dropdown-' + k);
     if (wrap && dropdown && !wrap.contains(e.target)) {
-      dropdown.classList.add('hidden');
+      if (!dropdown.classList.contains('hidden')) {
+        dropdown.classList.add('hidden');
+        if (isInlineSearchableFilter(k)) {
+          inlineFilterSearchActive[k] = false;
+          inlineFilterActiveIndex[k] = -1;
+          syncSearchableFilterDisplay(k);
+        }
+      }
     }
   });
 });
@@ -297,8 +534,7 @@ function updateDynamicTransactionFilters() {
     if (curCatInput) curCatInput.value = 'ALL';
   }
   const curCatOpt = searchableFilterData['filter-category'].find(o => o.value === curCatVal) || searchableFilterData['filter-category'][0];
-  const labelCat = document.getElementById('label-filter-category');
-  if (labelCat) labelCat.textContent = curCatOpt.label;
+  setSearchableFilterDisplay('filter-category', curCatOpt.label);
 
   // 3. Subkategori yang ADA pada transaksi periode & kategori aktif
   const subNamesSet = new Set();
@@ -335,8 +571,7 @@ function updateDynamicTransactionFilters() {
     if (curSubInput) curSubInput.value = 'ALL';
   }
   const curSubOpt = searchableFilterData['filter-subcategory'].find(o => o.value === curSubVal) || searchableFilterData['filter-subcategory'][0];
-  const labelSub = document.getElementById('label-filter-subcategory');
-  if (labelSub) labelSub.textContent = curSubOpt.label;
+  setSearchableFilterDisplay('filter-subcategory', curSubOpt.label);
 
   // 4. Tag yang ADA pada transaksi periode ini
   const tagMap = new Map();
@@ -362,8 +597,7 @@ function updateDynamicTransactionFilters() {
     if (curTagInput) curTagInput.value = 'ALL';
   }
   const curTagOpt = searchableFilterData['filter-tag'].find(o => o.value.toLowerCase() === curTagVal.toLowerCase()) || searchableFilterData['filter-tag'][0];
-  const labelTag = document.getElementById('label-filter-tag');
-  if (labelTag) labelTag.textContent = curTagOpt.label;
+  setSearchableFilterDisplay('filter-tag', curTagOpt.label);
 }
 
 function onFilterCategoryChange() {
@@ -408,14 +642,12 @@ function drillDownToTransactions(params) {
   setVal('filter-amount-op', 'ALL');
   setVal('filter-amount-val', '');
   setVal('filter-expense-class', 'ALL');
-  const labelClass = document.getElementById('label-filter-expense-class');
-  if (labelClass) labelClass.textContent = 'Semua Klasifikasi';
+  setSearchableFilterDisplay('filter-expense-class', 'Semua Klasifikasi');
 
   const targetType = params.type || 'ALL';
   setVal('filter-type', targetType);
   const typeOpt = (searchableFilterData['filter-type'] || []).find(o => o.value === targetType);
-  const labelType = document.getElementById('label-filter-type');
-  if (labelType && typeOpt) labelType.textContent = typeOpt.label;
+  if (typeOpt) setSearchableFilterDisplay('filter-type', typeOpt.label);
 
   updateDynamicTransactionFilters();
 
@@ -423,8 +655,7 @@ function drillDownToTransactions(params) {
   setVal('filter-category', targetCat);
   const curCatOpt = (searchableFilterData['filter-category'] || []).find(o => o.value === targetCat) 
                  || { label: targetCat === 'ALL' ? 'Semua Kategori' : targetCat };
-  const labelCat = document.getElementById('label-filter-category');
-  if (labelCat) labelCat.textContent = curCatOpt.label;
+  setSearchableFilterDisplay('filter-category', curCatOpt.label);
 
   onFilterCategoryChange();
 
@@ -432,23 +663,19 @@ function drillDownToTransactions(params) {
     setVal('filter-subcategory', params.subcategory);
     const curSubOpt = (searchableFilterData['filter-subcategory'] || []).find(o => o.value === params.subcategory) 
                    || { label: params.subcategory };
-    const labelSub = document.getElementById('label-filter-subcategory');
-    if (labelSub) labelSub.textContent = curSubOpt.label;
+    setSearchableFilterDisplay('filter-subcategory', curSubOpt.label);
   }
 
   if (params.tag && params.tag !== 'ALL') {
     setVal('filter-tag', params.tag);
-    const labelTag = document.getElementById('label-filter-tag');
-    if (labelTag) labelTag.textContent = '#' + params.tag;
+    setSearchableFilterDisplay('filter-tag', '#' + params.tag);
   } else {
     setVal('filter-tag', 'ALL');
-    const labelTag = document.getElementById('label-filter-tag');
-    if (labelTag) labelTag.textContent = 'Semua Tag';
+    setSearchableFilterDisplay('filter-tag', 'Semua Tag');
   }
 
   setVal('filter-account', 'ALL');
-  const labelAcc = document.getElementById('label-filter-account');
-  if (labelAcc) labelAcc.textContent = 'Semua Rekening';
+  setSearchableFilterDisplay('filter-account', 'Semua Rekening');
 
   allTimeCurrentPage = 1;
 
@@ -2135,21 +2362,36 @@ function closeTxCatSubcatDropdown(field, restoreDisplay = true) {
   if (restoreDisplay) syncTxCatSubcatDisplays();
 }
 
+function getFilteredTxComboOptions(field, useQuery = false) {
+  const inpId = field === 'category' ? 'tx-category-search' : 'tx-subcategory-search';
+  const inp = document.getElementById(inpId);
+  const allOpts = getTxComboOptions(field);
+  const query = useQuery ? (inp?.value || '').trim().toLowerCase() : '';
+  if (!query) return allOpts;
+
+  const matched = allOpts.filter(o => {
+    const lbl = o.label.toLowerCase();
+    if (field === 'category' && o.value === '') return false;
+    return lbl.includes(query) || (field === 'subcategory' && o.value === '' && 'tanpa'.includes(query));
+  });
+
+  matched.sort((a, b) => {
+    const aStarts = a.label.toLowerCase().startsWith(query) ? 0 : 1;
+    const bStarts = b.label.toLowerCase().startsWith(query) ? 0 : 1;
+    if (aStarts !== bStarts) return aStarts - bStarts;
+    return a.label.localeCompare(b.label, 'id');
+  });
+  return matched;
+}
+
 function renderTxCatSubcatDropdown(field) {
   const ddId = field === 'category' ? 'tx-category-dropdown' : 'tx-subcategory-dropdown';
-  const inpId = field === 'category' ? 'tx-category-search' : 'tx-subcategory-search';
   const selId = field === 'category' ? 'tx-category' : 'tx-subcategory';
   const dd = document.getElementById(ddId);
-  const inp = document.getElementById(inpId);
   const sel = document.getElementById(selId);
   if (!dd || !sel) return;
 
-  const allOpts = getTxComboOptions(field);
-  const query = txComboSearchActive[field] ? (inp?.value || '').trim().toLowerCase() : '';
-  const filtered = query
-    ? allOpts.filter(o => o.label.toLowerCase().includes(query) || (o.value === '' && 'tanpa'.includes(query)))
-    : allOpts;
-
+  const filtered = getFilteredTxComboOptions(field, Boolean(txComboSearchActive[field]));
   const currentVal = sel.value || '';
   if (filtered.length === 0) {
     dd.innerHTML = `<div class="px-2.5 py-2 text-[11px] text-slate-400 italic text-center">Tidak ada hasil. Gunakan tombol + di kanan untuk menambah baru.</div>`;
@@ -2166,7 +2408,7 @@ function renderTxCatSubcatDropdown(field) {
     const isHighlighted = idx === txComboActiveIndex[field];
     const encodedVal = encodeURIComponent(opt.value);
     return `
-      <button type="button" data-combo-idx="${idx}" onmousedown="event.preventDefault(); selectTxComboOption('${field}', decodeURIComponent('${encodedVal}'))"
+      <button type="button" data-combo-idx="${idx}" onmousedown="event.preventDefault(); selectTxComboOption('${field}', decodeURIComponent('${encodedVal}'))" onclick="selectTxComboOption('${field}', decodeURIComponent('${encodedVal}'))"
         class="w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition ${
           isHighlighted
             ? 'bg-emerald-100 text-emerald-950 font-bold'
@@ -2240,9 +2482,49 @@ function selectTxComboOption(field, value) {
   syncTxCatSubcatDisplays();
 }
 
+function commitBestTxComboMatch(field) {
+  if (txComboBlurTimers[field]) {
+    clearTimeout(txComboBlurTimers[field]);
+    txComboBlurTimers[field] = null;
+  }
+  const inp = document.getElementById(field === 'category' ? 'tx-category-search' : 'tx-subcategory-search');
+  const raw = (inp?.value || '').trim();
+
+  if (field === 'subcategory' && raw === '') {
+    selectTxComboOption('subcategory', '');
+    return true;
+  }
+
+  const exact = getTxComboOptions(field).find(o => o.value !== '' && o.label.trim().toLowerCase() === raw.toLowerCase());
+  if (exact) {
+    selectTxComboOption(field, exact.value);
+    return true;
+  }
+
+  const useQuery = Boolean(txComboSearchActive[field]) || raw !== '';
+  const filtered = getFilteredTxComboOptions(field, useQuery);
+  if (filtered.length > 0) {
+    const pickIdx = (txComboActiveIndex[field] >= 0 && txComboActiveIndex[field] < filtered.length)
+      ? txComboActiveIndex[field]
+      : 0;
+    selectTxComboOption(field, filtered[pickIdx].value);
+    return true;
+  }
+
+  closeTxCatSubcatDropdown(field, true);
+  return false;
+}
+
 function onTxCatSubcatKeydown(field, event) {
   const dd = document.getElementById(field === 'category' ? 'tx-category-dropdown' : 'tx-subcategory-dropdown');
   const isOpen = dd && !dd.classList.contains('hidden');
+  const isEnter = event && (
+    event.key === 'Enter' ||
+    event.code === 'Enter' ||
+    event.code === 'NumpadEnter' ||
+    event.keyCode === 13 ||
+    event.which === 13
+  );
 
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
@@ -2265,17 +2547,11 @@ function onTxCatSubcatKeydown(field, event) {
     return;
   }
 
-  if (event.key === 'Enter' && isOpen) {
-    event.preventDefault();
-    const inp = document.getElementById(field === 'category' ? 'tx-category-search' : 'tx-subcategory-search');
-    const allOpts = getTxComboOptions(field);
-    const query = txComboSearchActive[field] ? (inp?.value || '').trim().toLowerCase() : '';
-    const filtered = query ? allOpts.filter(o => o.label.toLowerCase().includes(query)) : allOpts;
-    if (filtered.length > 0) {
-      const pickIdx = (txComboActiveIndex[field] >= 0 && txComboActiveIndex[field] < filtered.length) ? txComboActiveIndex[field] : 0;
-      selectTxComboOption(field, filtered[pickIdx].value);
-    } else {
-      closeTxCatSubcatDropdown(field, true);
+  if (isEnter) {
+    if (isOpen || txComboSearchActive[field]) {
+      event.preventDefault();
+      event.stopPropagation();
+      commitBestTxComboMatch(field);
     }
     return;
   }
@@ -2286,20 +2562,40 @@ function onTxCatSubcatKeydown(field, event) {
   }
 }
 
+function onTxCatSubcatKeyup(field, event) {
+  const isEnter = event && (
+    event.key === 'Enter' ||
+    event.code === 'Enter' ||
+    event.code === 'NumpadEnter' ||
+    event.keyCode === 13 ||
+    event.which === 13
+  );
+  if (isEnter && txComboSearchActive[field]) {
+    event.preventDefault();
+    event.stopPropagation();
+    commitBestTxComboMatch(field);
+  }
+}
+
+function onTxCatSubcatBeforeInput(field, event) {
+  if (event && event.inputType === 'insertLineBreak') {
+    event.preventDefault();
+    commitBestTxComboMatch(field);
+  }
+}
+
+function onTxCatSubcatChange(field) {
+  if (txComboSearchActive[field]) {
+    commitBestTxComboMatch(field);
+  }
+}
+
 function onTxCatSubcatBlur(field) {
   txComboBlurTimers[field] = setTimeout(() => {
-    const inp = document.getElementById(field === 'category' ? 'tx-category-search' : 'tx-subcategory-search');
-    const raw = (inp?.value || '').trim();
+    txComboBlurTimers[field] = null;
     if (txComboSearchActive[field]) {
-      if (field === 'subcategory' && raw === '') {
-        selectTxComboOption('subcategory', '');
-        return;
-      }
-      const exact = getTxComboOptions(field).find(o => o.value !== '' && o.label.trim().toLowerCase() === raw.toLowerCase());
-      if (exact) {
-        selectTxComboOption(field, exact.value);
-        return;
-      }
+      commitBestTxComboMatch(field);
+      return;
     }
     closeTxCatSubcatDropdown(field, true);
   }, 140);
@@ -2617,6 +2913,8 @@ function editTransaction(id) {
 
 function saveTransaction(e) {
   e.preventDefault();
+  if (txComboSearchActive.category) commitBestTxComboMatch('category');
+  if (txComboSearchActive.subcategory) commitBestTxComboMatch('subcategory');
   commitTxTagInput();
   const existingId = document.getElementById('tx-id')?.value;
   const type = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
@@ -2767,6 +3065,11 @@ function saveTransaction(e) {
 
   // Tampilkan notifikasi peringatan dini 80% dan/atau over-budget >100%
   dispatchBudgetNotifications(budgetImpact);
+
+  // Langsung unggah ke Cloud tanpa menunggu jeda debounce 2,5 detik jika sesi Cloud aktif
+  if (typeof flushPendingCloudPush === 'function') {
+    flushPendingCloudPush();
+  }
 }
 	
 	// Memeriksa dan meminta konfirmasi jika transaksi baru cocok (nominal, kategori, subkategori) dengan tagihan reminder (termasuk lewat tempo)

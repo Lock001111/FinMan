@@ -24,7 +24,13 @@ function buildBackupPayload() {
       savingsGoals: savingsGoals,
       txTemplates: txTemplates,
       investmentAssets: investmentAssets,
-      uiPrefs: uiPrefs
+      uiPrefs: uiPrefs,
+      appLockConfig: typeof normalizeAppLockConfig === 'function'
+        ? normalizeAppLockConfig(typeof appLockConfig !== 'undefined' ? appLockConfig : null)
+        : (typeof appLockConfig !== 'undefined' ? appLockConfig : { enabled: false, pinHash: '', salt: '', idleMinutes: 2 }),
+      settingPrefs: typeof getCurrentSettingPrefsSnapshot === 'function'
+        ? getCurrentSettingPrefsSnapshot()
+        : undefined
     }
   };
 }
@@ -124,7 +130,7 @@ function updateBackupConfig() {
   }
 
   toggleRetentionLimitUI();
-  persistState(false);
+  persistState(true);
   renderBackupSettingsView();
 }
 
@@ -212,6 +218,15 @@ function executeRestore() {
   if (pendingRestoreData.data.uiPrefs !== undefined) {
     uiPrefs = normalizeUiPrefs(pendingRestoreData.data.uiPrefs);
   }
+  if (pendingRestoreData.data.appLockConfig !== undefined && typeof appLockConfig !== 'undefined') {
+    appLockConfig = typeof normalizeAppLockConfig === 'function'
+      ? normalizeAppLockConfig(pendingRestoreData.data.appLockConfig)
+      : pendingRestoreData.data.appLockConfig;
+    try { localStorage.setItem('vf_app_lock_config', JSON.stringify(appLockConfig)); } catch (_) {}
+  }
+  if (pendingRestoreData.data.settingPrefs !== undefined && typeof applySettingPrefs === 'function') {
+    applySettingPrefs(pendingRestoreData.data.settingPrefs);
+  }
 
   createSnapshot('Dipulihkan dari File', false);
   sanitizeState();
@@ -228,6 +243,7 @@ function executeRestore() {
   // =========================================================================
 
   initPickers();
+  if (typeof renderAppLockSettingsUI === 'function') renderAppLockSettingsUI();
   if (typeof applyThemeSettings === 'function') applyThemeSettings();
   renderAll();
   alert('Data rekening, transaksi, kategori, dan pengaturan berhasil dipulihkan!');

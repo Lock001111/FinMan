@@ -67,7 +67,8 @@ function moveDashboardSection(idx, delta) {
   const [moved] = arr.splice(idx, 1);
   arr.splice(targetIdx, 0, moved);
   uiPrefs.dashboardLayout = arr;
-  try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
+  if (typeof persistState === 'function') persistState(true);
+  else try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
   applyDashboardLayout();
   renderDashboardLayoutModalList();
   if (typeof lucide !== 'undefined') lucide.createIcons();
@@ -78,14 +79,16 @@ function toggleDashboardSectionVisibility(id, isVisible) {
   const item = uiPrefs.dashboardLayout.find(it => it.id === id);
   if (!item) return;
   item.visible = Boolean(isVisible);
-  try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
+  if (typeof persistState === 'function') persistState(true);
+  else try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
   applyDashboardLayout();
 }
 
 function resetDashboardLayout() {
   if (typeof defaultDashboardLayout === 'undefined') return;
   uiPrefs.dashboardLayout = defaultDashboardLayout.map(it => ({ ...it }));
-  try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
+  if (typeof persistState === 'function') persistState(true);
+  else try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
   applyDashboardLayout();
   renderDashboardLayoutModalList();
   if (typeof lucide !== 'undefined') lucide.createIcons();
@@ -94,7 +97,8 @@ function resetDashboardLayout() {
 function setDashboardPieMode(mode) {
   if (typeof uiPrefs !== 'undefined') {
     uiPrefs.dashboardPieMode = mode === 'compare_bar' ? 'compare_bar' : 'donut';
-    try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
+    if (typeof persistState === 'function') persistState(true);
+    else try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
   }
   renderDashboard();
 }

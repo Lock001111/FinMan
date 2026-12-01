@@ -85,6 +85,8 @@ const defaultUiPrefs = {
   accentTheme: 'emerald',
   globalPrivacyMasked: false,
   dashboardPieMode: 'donut',
+  customPaydayDate: 1,
+  dismissedTemplateSuggestions: [],
   dashboardLayout: defaultDashboardLayout
 };
 
@@ -93,6 +95,18 @@ let uiPrefs = JSON.parse(JSON.stringify(defaultUiPrefs));
 function normalizeUiPrefs(raw) {
   const src = (raw && typeof raw === 'object') ? raw : {};
   const validPieMode = (src.dashboardPieMode === 'compare_bar') ? 'compare_bar' : 'donut';
+  const rawPayday = parseInt(src.customPaydayDate, 10);
+  const customPaydayDate = (!isNaN(rawPayday) && rawPayday >= 1 && rawPayday <= 31) ? rawPayday : 1;
+  const rawDismissed = Array.isArray(src.dismissedTemplateSuggestions) ? src.dismissedTemplateSuggestions : [];
+  const dismissedSet = new Set();
+  const dismissedTemplateSuggestions = [];
+  rawDismissed.forEach(item => {
+    const key = String(item || '').trim();
+    if (key && !dismissedSet.has(key)) {
+      dismissedSet.add(key);
+      dismissedTemplateSuggestions.push(key);
+    }
+  });
   const rawLayout = Array.isArray(src.dashboardLayout) ? src.dashboardLayout : [];
   const seen = new Set();
   const normalizedLayout = [];
@@ -120,8 +134,129 @@ function normalizeUiPrefs(raw) {
     accentTheme: 'emerald',
     globalPrivacyMasked: Boolean(src.globalPrivacyMasked),
     dashboardPieMode: validPieMode,
+    customPaydayDate,
+    dismissedTemplateSuggestions,
     dashboardLayout: normalizedLayout
   };
+}
+
+const defaultSettingPrefs = {
+  recurringViewMode: 'cards',
+  isSettingAccountCollapsed: false,
+  isSettingCategoryCollapsed: false,
+  isSettingRecurringCollapsed: false,
+  isCustomParamCollapsed: false,
+  isSettingGoalsCollapsed: false,
+  isSettingInvestmentsCollapsed: false,
+  isSettingTemplatesCollapsed: false,
+  isSettingBackupCollapsed: false,
+  fsBackupDelaySeconds: 60
+};
+
+function normalizeAppLockConfig(raw) {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const mins = parseInt(src.idleMinutes, 10);
+  const validMins = [1, 2, 5, 10].includes(mins) ? mins : (mins > 0 ? mins : 2);
+  const pinHash = String(src.pinHash || '');
+  const salt = String(src.salt || '');
+  return {
+    enabled: Boolean(src.enabled && pinHash),
+    pinHash,
+    salt,
+    idleMinutes: validMins
+  };
+}
+
+function normalizeSettingPrefs(raw) {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const delay = parseInt(src.fsBackupDelaySeconds, 10);
+  return {
+    recurringViewMode: src.recurringViewMode === 'calendar' ? 'calendar' : 'cards',
+    isSettingAccountCollapsed: Boolean(src.isSettingAccountCollapsed),
+    isSettingCategoryCollapsed: Boolean(src.isSettingCategoryCollapsed),
+    isSettingRecurringCollapsed: Boolean(src.isSettingRecurringCollapsed),
+    isCustomParamCollapsed: Boolean(src.isCustomParamCollapsed),
+    isSettingGoalsCollapsed: Boolean(src.isSettingGoalsCollapsed),
+    isSettingInvestmentsCollapsed: Boolean(src.isSettingInvestmentsCollapsed),
+    isSettingTemplatesCollapsed: Boolean(src.isSettingTemplatesCollapsed),
+    isSettingBackupCollapsed: Boolean(src.isSettingBackupCollapsed),
+    fsBackupDelaySeconds: [15, 30, 60, 120].includes(delay) ? delay : 60
+  };
+}
+
+function readBoolStorageSafe(key, fallback = false) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    return Boolean(JSON.parse(raw));
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function getCurrentSettingPrefsSnapshot() {
+  const viewMode = (typeof recurringViewMode !== 'undefined')
+    ? recurringViewMode
+    : (localStorage.getItem('vf_setting_rec_view_mode') || 'cards');
+  const fsDelay = (typeof fsBackupConfig !== 'undefined' && fsBackupConfig)
+    ? fsBackupConfig.delaySeconds
+    : 60;
+  return normalizeSettingPrefs({
+    recurringViewMode: viewMode,
+    isSettingAccountCollapsed: typeof isSettingAccountCollapsed !== 'undefined'
+      ? isSettingAccountCollapsed : readBoolStorageSafe('vf_setting_acc_collapsed', false),
+    isSettingCategoryCollapsed: typeof isSettingCategoryCollapsed !== 'undefined'
+      ? isSettingCategoryCollapsed : readBoolStorageSafe('vf_setting_cat_collapsed', false),
+    isSettingRecurringCollapsed: typeof isRecurringCollapsed !== 'undefined'
+      ? isRecurringCollapsed : readBoolStorageSafe('vf_setting_rec_collapsed', false),
+    isCustomParamCollapsed: typeof isCustomParamCollapsed !== 'undefined'
+      ? isCustomParamCollapsed : readBoolStorageSafe('vf_setting_param_collapsed', false),
+    isSettingGoalsCollapsed: typeof isSettingGoalsCollapsed !== 'undefined'
+      ? isSettingGoalsCollapsed : readBoolStorageSafe('vf_setting_goals_collapsed', false),
+    isSettingInvestmentsCollapsed: typeof isSettingInvestmentsCollapsed !== 'undefined'
+      ? isSettingInvestmentsCollapsed : readBoolStorageSafe('vf_setting_inv_collapsed', false),
+    isSettingTemplatesCollapsed: typeof isSettingTemplatesCollapsed !== 'undefined'
+      ? isSettingTemplatesCollapsed : readBoolStorageSafe('vf_setting_tpl_collapsed', false),
+    isSettingBackupCollapsed: typeof isSettingBackupCollapsed !== 'undefined'
+      ? isSettingBackupCollapsed : readBoolStorageSafe('vf_setting_backup_collapsed', false),
+    fsBackupDelaySeconds: fsDelay
+  });
+}
+
+function applySettingPrefs(raw) {
+  const norm = normalizeSettingPrefs(raw);
+  try { localStorage.setItem('vf_setting_rec_view_mode', norm.recurringViewMode); } catch (_) {}
+  try { localStorage.setItem('vf_setting_acc_collapsed', JSON.stringify(norm.isSettingAccountCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_cat_collapsed', JSON.stringify(norm.isSettingCategoryCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_rec_collapsed', JSON.stringify(norm.isSettingRecurringCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_param_collapsed', JSON.stringify(norm.isCustomParamCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_goals_collapsed', JSON.stringify(norm.isSettingGoalsCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_inv_collapsed', JSON.stringify(norm.isSettingInvestmentsCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_tpl_collapsed', JSON.stringify(norm.isSettingTemplatesCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_backup_collapsed', JSON.stringify(norm.isSettingBackupCollapsed)); } catch (_) {}
+
+  if (typeof recurringViewMode !== 'undefined') recurringViewMode = norm.recurringViewMode;
+  if (typeof isSettingAccountCollapsed !== 'undefined') isSettingAccountCollapsed = norm.isSettingAccountCollapsed;
+  if (typeof isSettingCategoryCollapsed !== 'undefined') isSettingCategoryCollapsed = norm.isSettingCategoryCollapsed;
+  if (typeof isRecurringCollapsed !== 'undefined') isRecurringCollapsed = norm.isSettingRecurringCollapsed;
+  if (typeof isCustomParamCollapsed !== 'undefined') isCustomParamCollapsed = norm.isCustomParamCollapsed;
+  if (typeof isSettingGoalsCollapsed !== 'undefined') isSettingGoalsCollapsed = norm.isSettingGoalsCollapsed;
+  if (typeof isSettingInvestmentsCollapsed !== 'undefined') isSettingInvestmentsCollapsed = norm.isSettingInvestmentsCollapsed;
+  if (typeof isSettingTemplatesCollapsed !== 'undefined') isSettingTemplatesCollapsed = norm.isSettingTemplatesCollapsed;
+  if (typeof isSettingBackupCollapsed !== 'undefined') isSettingBackupCollapsed = norm.isSettingBackupCollapsed;
+  if (typeof fsBackupConfig !== 'undefined' && fsBackupConfig) {
+    fsBackupConfig.delaySeconds = norm.fsBackupDelaySeconds;
+    try { localStorage.setItem('vf_fs_backup_config', JSON.stringify(fsBackupConfig)); } catch (_) {}
+  }
+
+  if (typeof applySettingAccountCollapseUI === 'function') applySettingAccountCollapseUI();
+  if (typeof applySettingCategoryCollapseUI === 'function') applySettingCategoryCollapseUI();
+  if (typeof applyRecurringCollapseUI === 'function') applyRecurringCollapseUI();
+  if (typeof applyCustomParamCollapseUI === 'function') applyCustomParamCollapseUI();
+  if (typeof applyGoalsCollapseUI === 'function') applyGoalsCollapseUI();
+  if (typeof applyInvestmentsCollapseUI === 'function') applyInvestmentsCollapseUI();
+  if (typeof applyTemplatesCollapseUI === 'function') applyTemplatesCollapseUI();
+  if (typeof applySettingBackupCollapseUI === 'function') applySettingBackupCollapseUI();
 }
 	
 	// ==================== INDEPENDENT SCROLL RETENTION PER MENU ====================

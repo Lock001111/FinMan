@@ -861,7 +861,7 @@
                   <span class="sm:hidden">Kalender</span>
                 </button>
 
-                <button type="button" onclick="resetTransactionFilterToCurrent()" data-tooltip="Kembali ke bulan saat ini" class="w-full sm:w-auto h-9 px-3 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200/90 rounded-lg transition inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap">
+                <button type="button" onclick="resetTransactionFilterToCurrent()" data-tooltip="Kembali ke bulan saat ini" class="w-full sm:w-auto h-9 px-3 text-xs font-semibold text-slate-700 bg-emerald-50 hover:bg-slate-100 border border-slate-200/90 rounded-lg transition inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap">
                   <i data-lucide="rotate-ccw" class="w-3.5 h-3.5 text-slate-500"></i>
                   <span>Bulan Ini</span>
                 </button>
@@ -879,14 +879,14 @@
           </div>
           
           <div class="hidden sm:flex items-center gap-2 flex-wrap">
-            <label class="cursor-pointer bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition border border-slate-200/90 shadow-2xs">
+            <label class="cursor-pointer bg-[#f2f6ff] hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition border border-slate-200/90 shadow-2xs">
               <i data-lucide="file-up" class="w-4 h-4 text-slate-500"></i> Impor Excel / CSV
               <input type="file" id="unified-tx-import-input" accept=".xlsx, .xls, .csv, text/csv" class="hidden" onchange="handleUnifiedTxImportFile(event)" />
             </label>
-            <button onclick="openExportModal('excel')" class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 text-xs sm:text-sm font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition shadow-2xs">
+            <button onclick="openExportModal('excel')" class="bg-emerald-50 hover:bg-slate-50 text-slate-700 border border-slate-200/90 text-xs sm:text-sm font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition shadow-2xs">
               <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600/80"></i> Ekspor Excel
             </button>
-            <button onclick="openExportModal('pdf')" class="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200/90 text-xs sm:text-sm font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition shadow-2xs">
+            <button onclick="openExportModal('pdf')" class="bg-rose-50 hover:bg-slate-50 text-slate-700 border border-slate-200/90 text-xs sm:text-sm font-semibold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition shadow-2xs">
               <i data-lucide="file-text" class="w-4 h-4 text-rose-500/80"></i> Ekspor PDF
             </button>
           </div>
@@ -956,107 +956,149 @@
             </div>
           </div>
 
-          <!-- BARIS FILTER SEARCHABLE (BISA DIKETIK / CARI HURUF DEPAN) -->
+          <!-- BARIS FILTER SEARCHABLE (BISA DIKETIK LANGSUNG SEPERTI POP UP TRANSAKSI) -->
           <div class="grid grid-cols-2 gap-2 md:flex md:flex-nowrap md:items-center">
             
             <!-- 1. FILTER REKENING -->
-            <div class="relative w-full md:w-auto searchable-filter-wrap" id="wrap-filter-account">
+            <div class="relative w-full md:flex-1 md:min-w-[130px] searchable-filter-wrap" id="wrap-filter-account">
               <input type="hidden" id="filter-account" value="ALL" />
-              <button type="button" onclick="toggleSearchableDropdown('filter-account', event)" class="w-full md:w-auto min-w-[130px] flex items-center justify-between gap-1.5 text-xs sm:text-sm border border-slate-200/90 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/60 transition text-left">
-                <span id="label-filter-account" class="truncate font-medium">Semua Rekening</span>
-                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
-              </button>
-              <div id="dropdown-filter-account" class="hidden absolute left-0 top-full mt-1 w-56 max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-2 space-y-1.5 text-xs">
-                <div class="relative">
-                  <input type="text" id="input-search-filter-account" oninput="onSearchableDropdownInput('filter-account')" onkeydown="onSearchableDropdownKeydown('filter-account', event)" placeholder="Ketik rekening..." class="w-full pl-7 pr-2 py-1 text-xs border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-slate-300 bg-slate-50 font-medium" />
-                  <i data-lucide="search" class="w-3.5 h-3.5 absolute left-2 top-2 text-slate-400 pointer-events-none"></i>
-                </div>
+              <div class="relative">
+                <input type="text" id="label-filter-account" autocomplete="off" enterkeyhint="done"
+                  onfocus="openInlineFilterDropdown('filter-account')"
+                  oninput="onSearchableDropdownInput('filter-account')"
+                  onkeydown="onSearchableDropdownKeydown('filter-account', event)"
+                  onbeforeinput="onInlineFilterBeforeInput('filter-account', event)"
+                  onchange="onInlineFilterChange('filter-account')"
+                  onblur="onInlineFilterBlur('filter-account')"
+                  value="Semua Rekening"
+                  placeholder="Cari Rekening..."
+                  class="w-full h-9 pl-2.5 pr-7 text-xs sm:text-sm border border-slate-200/90 rounded-lg bg-white text-slate-700 font-medium outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                <button type="button" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('filter-account', event)" aria-label="Buka daftar rekening" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                  <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+              <div id="dropdown-filter-account" class="hidden absolute left-0 top-full mt-1 w-full min-w-[200px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
                 <div id="list-filter-account" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
               </div>
             </div>
 
             <!-- 2. FILTER KATEGORI (HANYA MUNCUL JIKA ADA DI TRANSAKSI) -->
-            <div class="relative w-full md:w-auto searchable-filter-wrap" id="wrap-filter-category">
+            <div class="relative w-full md:flex-1 md:min-w-[130px] searchable-filter-wrap" id="wrap-filter-category">
               <input type="hidden" id="filter-category" value="ALL" />
-              <button type="button" onclick="toggleSearchableDropdown('filter-category', event)" class="w-full md:w-auto min-w-[130px] flex items-center justify-between gap-1.5 text-xs sm:text-sm border border-slate-200/90 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/60 transition text-left">
-                <span id="label-filter-category" class="truncate font-medium">Semua Kategori</span>
-                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
-              </button>
-              <div id="dropdown-filter-category" class="hidden absolute left-0 top-full mt-1 w-56 max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-2 space-y-1.5 text-xs">
-                <div class="relative">
-                  <input type="text" id="input-search-filter-category" oninput="onSearchableDropdownInput('filter-category')" onkeydown="onSearchableDropdownKeydown('filter-category', event)" placeholder="Ketik kategori..." class="w-full pl-7 pr-2 py-1 text-xs border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-slate-300 bg-slate-50 font-medium" />
-                  <i data-lucide="search" class="w-3.5 h-3.5 absolute left-2 top-2 text-slate-400 pointer-events-none"></i>
-                </div>
+              <div class="relative">
+                <input type="text" id="label-filter-category" autocomplete="off" enterkeyhint="done"
+                  onfocus="openInlineFilterDropdown('filter-category')"
+                  oninput="onSearchableDropdownInput('filter-category')"
+                  onkeydown="onSearchableDropdownKeydown('filter-category', event)"
+                  onbeforeinput="onInlineFilterBeforeInput('filter-category', event)"
+                  onchange="onInlineFilterChange('filter-category')"
+                  onblur="onInlineFilterBlur('filter-category')"
+                  value="Semua Kategori"
+                  placeholder="Cari Kategori..."
+                  class="w-full h-9 pl-2.5 pr-7 text-xs sm:text-sm border border-slate-200/90 rounded-lg bg-white text-slate-700 font-medium outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                <button type="button" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('filter-category', event)" aria-label="Buka daftar kategori" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                  <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+              <div id="dropdown-filter-category" class="hidden absolute left-0 top-full mt-1 w-full min-w-[200px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
                 <div id="list-filter-category" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
               </div>
             </div>
 
             <!-- 3. FILTER SUBKATEGORI (HANYA MUNCUL JIKA ADA DI TRANSAKSI) -->
-            <div class="relative w-full md:w-auto searchable-filter-wrap" id="wrap-filter-subcategory">
+            <div class="relative w-full md:flex-1 md:min-w-[130px] searchable-filter-wrap" id="wrap-filter-subcategory">
               <input type="hidden" id="filter-subcategory" value="ALL" />
-              <button type="button" onclick="toggleSearchableDropdown('filter-subcategory', event)" class="w-full md:w-auto min-w-[130px] flex items-center justify-between gap-1.5 text-xs sm:text-sm border border-slate-200/90 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/60 transition text-left">
-                <span id="label-filter-subcategory" class="truncate font-medium">Semua Subkategori</span>
-                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
-              </button>
-              <div id="dropdown-filter-subcategory" class="hidden absolute left-0 top-full mt-1 w-56 max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-2 space-y-1.5 text-xs">
-                <div class="relative">
-                  <input type="text" id="input-search-filter-subcategory" oninput="onSearchableDropdownInput('filter-subcategory')" onkeydown="onSearchableDropdownKeydown('filter-subcategory', event)" placeholder="Ketik subkategori..." class="w-full pl-7 pr-2 py-1 text-xs border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-slate-300 bg-slate-50 font-medium" />
-                  <i data-lucide="search" class="w-3.5 h-3.5 absolute left-2 top-2 text-slate-400 pointer-events-none"></i>
-                </div>
+              <div class="relative">
+                <input type="text" id="label-filter-subcategory" autocomplete="off" enterkeyhint="done"
+                  onfocus="openInlineFilterDropdown('filter-subcategory')"
+                  oninput="onSearchableDropdownInput('filter-subcategory')"
+                  onkeydown="onSearchableDropdownKeydown('filter-subcategory', event)"
+                  onbeforeinput="onInlineFilterBeforeInput('filter-subcategory', event)"
+                  onchange="onInlineFilterChange('filter-subcategory')"
+                  onblur="onInlineFilterBlur('filter-subcategory')"
+                  value="Semua Subkategori"
+                  placeholder="Cari Subkategori..."
+                  class="w-full h-9 pl-2.5 pr-7 text-xs sm:text-sm border border-slate-200/90 rounded-lg bg-white text-slate-700 font-medium outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                <button type="button" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('filter-subcategory', event)" aria-label="Buka daftar subkategori" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                  <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+              <div id="dropdown-filter-subcategory" class="hidden absolute left-0 top-full mt-1 w-full min-w-[200px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
                 <div id="list-filter-subcategory" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
               </div>
             </div>
 
             <!-- 4. FILTER TIPE -->
-            <div class="relative w-full md:w-auto searchable-filter-wrap" id="wrap-filter-type">
+            <div class="relative w-full md:flex-1 md:min-w-[115px] searchable-filter-wrap" id="wrap-filter-type">
               <input type="hidden" id="filter-type" value="ALL" />
-              <button type="button" onclick="toggleSearchableDropdown('filter-type', event)" class="w-full md:w-auto min-w-[115px] flex items-center justify-between gap-1.5 text-xs sm:text-sm border border-slate-200/90 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/60 transition text-left">
-                <span id="label-filter-type" class="truncate font-medium">Semua Tipe</span>
-                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
-              </button>
-              <div id="dropdown-filter-type" class="hidden absolute left-0 top-full mt-1 w-48 max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-2 space-y-1.5 text-xs">
-                <div class="relative">
-                  <input type="text" id="input-search-filter-type" oninput="onSearchableDropdownInput('filter-type')" onkeydown="onSearchableDropdownKeydown('filter-type', event)" placeholder="Cari tipe..." class="w-full pl-7 pr-2 py-1 text-xs border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-slate-300 bg-slate-50 font-medium" />
-                  <i data-lucide="search" class="w-3.5 h-3.5 absolute left-2 top-2 text-slate-400 pointer-events-none"></i>
-                </div>
+              <div class="relative">
+                <input type="text" id="label-filter-type" autocomplete="off" enterkeyhint="done"
+                  onfocus="openInlineFilterDropdown('filter-type')"
+                  oninput="onSearchableDropdownInput('filter-type')"
+                  onkeydown="onSearchableDropdownKeydown('filter-type', event)"
+                  onbeforeinput="onInlineFilterBeforeInput('filter-type', event)"
+                  onchange="onInlineFilterChange('filter-type')"
+                  onblur="onInlineFilterBlur('filter-type')"
+                  value="Semua Tipe"
+                  placeholder="Cari Tipe..."
+                  class="w-full h-9 pl-2.5 pr-7 text-xs sm:text-sm border border-slate-200/90 rounded-lg bg-white text-slate-700 font-medium outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                <button type="button" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('filter-type', event)" aria-label="Buka daftar tipe" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                  <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+              <div id="dropdown-filter-type" class="hidden absolute left-0 top-full mt-1 w-full min-w-[180px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
                 <div id="list-filter-type" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
               </div>
             </div>
 
             <!-- 5. FILTER KLASIFIKASI -->
-            <div class="relative w-full md:w-auto searchable-filter-wrap" id="wrap-filter-expense-class">
+            <div class="relative w-full md:flex-1 md:min-w-[135px] searchable-filter-wrap" id="wrap-filter-expense-class">
               <input type="hidden" id="filter-expense-class" value="ALL" />
-              <button type="button" onclick="toggleSearchableDropdown('filter-expense-class', event)" class="w-full md:w-auto min-w-[135px] flex items-center justify-between gap-1.5 text-xs sm:text-sm border border-slate-200/90 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 font-medium hover:border-slate-300 hover:bg-slate-50/60 transition text-left">
-                <span id="label-filter-expense-class" class="truncate font-medium">Semua Klasifikasi</span>
-                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
-              </button>
-              <div id="dropdown-filter-expense-class" class="hidden absolute left-0 top-full mt-1 w-52 max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-2 space-y-1.5 text-xs">
-                <div class="relative">
-                  <input type="text" id="input-search-filter-expense-class" oninput="onSearchableDropdownInput('filter-expense-class')" onkeydown="onSearchableDropdownKeydown('filter-expense-class', event)" placeholder="Cari klasifikasi..." class="w-full pl-7 pr-2 py-1 text-xs border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-slate-300 bg-slate-50 font-medium" />
-                  <i data-lucide="search" class="w-3.5 h-3.5 absolute left-2 top-2 text-slate-400 pointer-events-none"></i>
-                </div>
+              <div class="relative">
+                <input type="text" id="label-filter-expense-class" autocomplete="off" enterkeyhint="done"
+                  onfocus="openInlineFilterDropdown('filter-expense-class')"
+                  oninput="onSearchableDropdownInput('filter-expense-class')"
+                  onkeydown="onSearchableDropdownKeydown('filter-expense-class', event)"
+                  onbeforeinput="onInlineFilterBeforeInput('filter-expense-class', event)"
+                  onchange="onInlineFilterChange('filter-expense-class')"
+                  onblur="onInlineFilterBlur('filter-expense-class')"
+                  value="Semua Klasifikasi"
+                  placeholder="Cari Klasifikasi..."
+                  class="w-full h-9 pl-2.5 pr-7 text-xs sm:text-sm border border-slate-200/90 rounded-lg bg-white text-slate-700 font-medium outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                <button type="button" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('filter-expense-class', event)" aria-label="Buka daftar klasifikasi" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                  <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+              <div id="dropdown-filter-expense-class" class="hidden absolute left-0 top-full mt-1 w-full min-w-[190px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
                 <div id="list-filter-expense-class" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
               </div>
             </div>
 
             <!-- 6. FILTER TAG / LABEL -->
-            <div class="relative w-full md:w-auto searchable-filter-wrap" id="wrap-filter-tag">
+            <div class="relative w-full md:flex-1 md:min-w-[115px] searchable-filter-wrap" id="wrap-filter-tag">
               <input type="hidden" id="filter-tag" value="ALL" />
-              <button type="button" onclick="toggleSearchableDropdown('filter-tag', event)" class="w-full md:w-auto min-w-[115px] flex items-center justify-between gap-1.5 text-xs sm:text-sm border border-slate-200/90 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 font-medium hover:border-slate-300 hover:bg-slate-50/60 transition text-left">
-                <span id="label-filter-tag" class="truncate font-medium">Semua Tag</span>
-                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
-              </button>
-              <div id="dropdown-filter-tag" class="hidden absolute left-0 top-full mt-1 w-52 max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-2 space-y-1.5 text-xs">
-                <div class="relative">
-                  <input type="text" id="input-search-filter-tag" oninput="onSearchableDropdownInput('filter-tag')" onkeydown="onSearchableDropdownKeydown('filter-tag', event)" placeholder="Cari #tag..." class="w-full pl-7 pr-2 py-1 text-xs border border-slate-200 rounded-lg outline-none focus:ring-2 focus:ring-slate-300 bg-slate-50 font-medium" />
-                  <i data-lucide="search" class="w-3.5 h-3.5 absolute left-2 top-2 text-slate-400 pointer-events-none"></i>
-                </div>
+              <div class="relative">
+                <input type="text" id="label-filter-tag" autocomplete="off" enterkeyhint="done"
+                  onfocus="openInlineFilterDropdown('filter-tag')"
+                  oninput="onSearchableDropdownInput('filter-tag')"
+                  onkeydown="onSearchableDropdownKeydown('filter-tag', event)"
+                  onbeforeinput="onInlineFilterBeforeInput('filter-tag', event)"
+                  onchange="onInlineFilterChange('filter-tag')"
+                  onblur="onInlineFilterBlur('filter-tag')"
+                  value="Semua Tag"
+                  placeholder="Cari #tag..."
+                  class="w-full h-9 pl-2.5 pr-7 text-xs sm:text-sm border border-slate-200/90 rounded-lg bg-white text-slate-700 font-medium outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                <button type="button" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('filter-tag', event)" aria-label="Buka daftar tag" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                  <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+              <div id="dropdown-filter-tag" class="hidden absolute left-0 top-full mt-1 w-full min-w-[190px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
                 <div id="list-filter-tag" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
               </div>
             </div>
 
             <!-- TOMBOL RESET FILTER -->
-            <button onclick="resetTransactionFilters()" title="Kembalikan semua filter ke awal" class="text-xs sm:text-sm font-semibold text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 px-3 py-1.5 rounded-lg transition flex items-center justify-center gap-1 w-full md:w-auto shrink-0">
+            <button onclick="resetTransactionFilters()" title="Kembalikan semua filter ke awal" class="h-9 text-xs sm:text-sm font-semibold text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 px-3 rounded-lg transition flex items-center justify-center gap-1 w-full md:w-auto shrink-0 whitespace-nowrap">
               <i data-lucide="rotate-ccw" class="w-3.5 h-3.5 text-slate-500"></i> Reset Filter
             </button>
           </div>
@@ -2347,6 +2389,7 @@
           </div>
         </div>
         <div id="setting-tpl-body" class="p-4 sm:p-6 space-y-4">
+          <div id="settings-template-suggestions" class="hidden"></div>
           <div id="settings-templates-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
         </div>
       </div>
@@ -2617,7 +2660,7 @@
   <footer class="max-w-7xl w-full mx-auto px-4 py-3 flex items-center justify-end text-[11px] text-slate-400 select-none">
     <div class="flex items-center gap-1.5 bg-slate-100/80 px-2.5 py-1 rounded-full border border-slate-200">
       <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-      <span id="app-installed-version">v1.3.0</span>
+      <span id="app-installed-version">v1.3.1</span>
     </div>
   </footer>
 
@@ -3003,10 +3046,13 @@
                       <label class="text-xs font-semibold text-slate-600 block mb-1">Kategori</label>
                       <select id="tx-category" tabindex="-1" onchange="populateSubcategoriesDropdown()" class="hidden"></select>
                       <div class="relative" id="tx-cat-combo-wrap">
-                        <input type="text" id="tx-category-search" tabindex="4" autocomplete="off"
+                        <input type="text" id="tx-category-search" tabindex="4" autocomplete="off" enterkeyhint="done"
                           onfocus="openTxCatSubcatDropdown('category')"
                           oninput="onTxCatSubcatSearchInput('category')"
                           onkeydown="onTxCatSubcatKeydown('category', event)"
+                          onkeyup="onTxCatSubcatKeyup('category', event)"
+                          onbeforeinput="onTxCatSubcatBeforeInput('category', event)"
+                          onchange="onTxCatSubcatChange('category')"
                           onblur="onTxCatSubcatBlur('category')"
                           placeholder="-- Pilih / Cari Kategori --"
                           class="w-full h-9 pl-2.5 pr-7 border border-slate-300 rounded-lg text-slate-800 text-xs sm:text-sm focus:ring-2 focus:ring-emerald-500 outline-none bg-white font-medium truncate" />
@@ -3021,10 +3067,13 @@
                       <select id="tx-subcategory" tabindex="-1" onchange="updateTxCustomParameterFields()" class="hidden"></select>
                       <div class="flex items-center gap-1.5 min-w-0">
                         <div class="relative flex-1 min-w-0" id="tx-subcat-combo-wrap">
-                          <input type="text" id="tx-subcategory-search" tabindex="5" autocomplete="off"
+                          <input type="text" id="tx-subcategory-search" tabindex="5" autocomplete="off" enterkeyhint="done"
                             onfocus="openTxCatSubcatDropdown('subcategory')"
                             oninput="onTxCatSubcatSearchInput('subcategory')"
                             onkeydown="onTxCatSubcatKeydown('subcategory', event)"
+                            onkeyup="onTxCatSubcatKeyup('subcategory', event)"
+                            onbeforeinput="onTxCatSubcatBeforeInput('subcategory', event)"
+                            onchange="onTxCatSubcatChange('subcategory')"
                             onblur="onTxCatSubcatBlur('subcategory')"
                             placeholder="Tanpa Subkategori"
                             class="w-full h-9 pl-2.5 pr-7 border border-slate-300 rounded-lg text-slate-800 text-xs sm:text-sm focus:ring-2 focus:ring-emerald-500 outline-none bg-white font-medium truncate" />
@@ -4447,7 +4496,7 @@
     <!-- Bar Atas: Tombol X Tutup (Kiri) & Label Field Aktif -->
     <div class="flex items-center justify-between px-1 pb-2 mb-1.5 border-b border-slate-100 text-xs">
       <div class="flex items-center gap-2">
-        <button type="button" onclick="closeInAppNumpad()" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-700 font-bold transition flex items-center gap-1" title="Tutup Keyboard">
+        <button type="button" onclick="closeInAppNumpad(true, true)" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 active:bg-slate-300 text-slate-700 font-bold transition flex items-center gap-1" title="Tutup Keyboard">
           <i data-lucide="x" class="w-4 h-4"></i>
           <span>Tutup</span>
         </button>
@@ -4492,7 +4541,7 @@
       </button>
 
       <!-- Baris 5: Tombol Centang Selesai Memanjang Penuh (Col-span 4) -->
-      <button type="button" onclick="closeInAppNumpad()" class="col-span-4 h-[54px] bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white rounded-xl font-bold text-sm shadow-md shadow-emerald-600/30 transition flex items-center justify-center gap-2">
+      <button type="button" onclick="closeInAppNumpad(true, true)" class="col-span-4 h-[54px] bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white rounded-xl font-bold text-sm shadow-md shadow-emerald-600/30 transition flex items-center justify-center gap-2">
         <i data-lucide="check" class="w-6 h-6 stroke-[3]"></i>
         <span>Selesai</span>
       </button>
@@ -4777,23 +4826,23 @@
   </div>
 
   <!-- ==================== APPLICATION LOGIC ==================== -->
-  <script src="./js/core-helpers.js?v=1.3.0"></script>
-  <script src="./js/state-storage.js?v=1.3.0"></script>
-  <script src="./js/dashboard.js?v=1.3.0"></script>
-  <script src="./js/transactions.js?v=1.3.0"></script>
-  <script src="./js/analysis.js?v=1.3.0"></script>
-  <script src="./js/import-export.js?v=1.3.0"></script>
-  <script src="./js/budgets.js?v=1.3.0"></script>
-  <script src="./js/trends.js?v=1.3.0"></script>
-  <script src="./js/settings-accounts.js?v=1.3.0"></script>
-  <script src="./js/reminders.js?v=1.3.0"></script>
-  <script src="./js/custom-params.js?v=1.3.0"></script>
-  <script src="./js/goals-assets.js?v=1.3.0"></script>
-  <script src="./js/backup-restore.js?v=1.3.0"></script>
-  <script src="./js/navigation-ui.js?v=1.3.0"></script>
-  <script src="./js/cloud-sync.js?v=1.3.0"></script>
-  <script src="./js/applock-fs.js?v=1.3.0"></script>
-  <script src="./js/pwa-numpad.js?v=1.3.0"></script>
-  <script src="./js/app-init.js?v=1.3.0"></script>
+  <script src="./js/core-helpers.js?v=1.3.1"></script>
+  <script src="./js/state-storage.js?v=1.3.1"></script>
+  <script src="./js/dashboard.js?v=1.3.1"></script>
+  <script src="./js/transactions.js?v=1.3.1"></script>
+  <script src="./js/analysis.js?v=1.3.1"></script>
+  <script src="./js/import-export.js?v=1.3.1"></script>
+  <script src="./js/budgets.js?v=1.3.1"></script>
+  <script src="./js/trends.js?v=1.3.1"></script>
+  <script src="./js/settings-accounts.js?v=1.3.1"></script>
+  <script src="./js/reminders.js?v=1.3.1"></script>
+  <script src="./js/custom-params.js?v=1.3.1"></script>
+  <script src="./js/goals-assets.js?v=1.3.1"></script>
+  <script src="./js/backup-restore.js?v=1.3.1"></script>
+  <script src="./js/navigation-ui.js?v=1.3.1"></script>
+  <script src="./js/cloud-sync.js?v=1.3.1"></script>
+  <script src="./js/applock-fs.js?v=1.3.1"></script>
+  <script src="./js/pwa-numpad.js?v=1.3.1"></script>
+  <script src="./js/app-init.js?v=1.3.1"></script>
 </body>
 </html>
