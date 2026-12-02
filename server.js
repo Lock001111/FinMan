@@ -12,6 +12,11 @@ app.use((req, res, next) => {
   if (req.path === '/server.js' || req.path.startsWith('/package')) {
     return res.status(404).end();
   }
+  if (req.path === '/sw.js') {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Service-Worker-Allowed', '/');
+  }
   next();
 });
 

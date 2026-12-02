@@ -124,6 +124,16 @@ function triggerPwaInstall() {
   }
 }
 
+function safeSwUpdate(reg) {
+  if (!reg || typeof reg.update !== 'function') return Promise.resolve();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve();
+  try {
+    return Promise.resolve(reg.update()).catch(() => {});
+  } catch (_) {
+    return Promise.resolve();
+  }
+}
+
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((registration) => {
@@ -135,7 +145,7 @@ if ('serviceWorker' in navigator) {
       }
 
       setInterval(() => {
-        registration.update().catch(() => {});
+        safeSwUpdate(registration);
       }, 30 * 60 * 1000);
 
       registration.addEventListener('updatefound', () => {
@@ -309,7 +319,14 @@ async function fetchAppVersionFromSW(options = {}) {
       });
 
       if (response.ok) {
+        const contentType = String(response.headers?.get('content-type') || '').toLowerCase();
+        if (contentType.includes('text/html')) {
+          return null;
+        }
         const content = await response.text();
+        if (/^\s*<!doctype|^\s*<html/i.test(content)) {
+          return null;
+        }
         const matchVar = content.match(/(?:CACHE_NAME|VERSION|APP_VERSION|CACHE_VERSION|CACHE_KEY)\s*=\s*['"`](.*?)['"`]/i);
         const rawString = matchVar ? matchVar[1] : content;
         const verMatch = rawString.match(/v?\d+\.\d+(?:\.\d+)?/i);
@@ -390,12 +407,13 @@ document.addEventListener('visibilitychange', () => {
       const nowMs = Date.now();
       if (nowMs - lastSwVersionCheckAt > 60 * 1000) {
         lastSwVersionCheckAt = nowMs;
-        fetchAppVersionFromSW();
-        if ('serviceWorker' in navigator) {
-          navigator.serviceWorker.getRegistration().then((reg) => {
-            if (reg) reg.update();
-          }).catch(() => {});
-        }
+        fetchAppVersionFromSW().then((ver) => {
+          if (ver && 'serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistration().then((reg) => {
+              return safeSwUpdate(reg);
+            }).catch(() => {});
+          }
+        }).catch(() => {});
       }
     }
     if (typeof checkDueRecurringNotifications === 'function') {
