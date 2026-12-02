@@ -39,6 +39,19 @@ function getComparableSettingPrefs(raw) {
   };
 }
 
+function getComparableUiPrefs(raw) {
+  const norm = typeof normalizeUiPrefs === 'function'
+    ? normalizeUiPrefs(raw)
+    : (raw || {});
+  return {
+    accentTheme: norm.accentTheme || 'emerald',
+    dashboardPieMode: norm.dashboardPieMode === 'compare_bar' ? 'compare_bar' : 'donut',
+    customPaydayDate: Number(norm.customPaydayDate || 1),
+    dismissedTemplateSuggestions: Array.isArray(norm.dismissedTemplateSuggestions) ? norm.dismissedTemplateSuggestions : [],
+    dashboardLayout: Array.isArray(norm.dashboardLayout) ? norm.dashboardLayout : []
+  };
+}
+
 function buildCloudDataFingerprint(payload) {
   const d = payload?.data || {};
   const normalized = {
@@ -57,7 +70,7 @@ function buildCloudDataFingerprint(payload) {
     savingsGoals: Array.isArray(d.savingsGoals) ? d.savingsGoals : [],
     txTemplates: Array.isArray(d.txTemplates) ? d.txTemplates : [],
     investmentAssets: Array.isArray(d.investmentAssets) ? d.investmentAssets : [],
-    uiPrefs: normalizeUiPrefs(d.uiPrefs),
+    uiPrefs: getComparableUiPrefs(d.uiPrefs),
     appLockConfig: typeof normalizeAppLockConfig === 'function'
       ? normalizeAppLockConfig(d.appLockConfig)
       : (d.appLockConfig || { enabled: false, pinHash: '', salt: '', idleMinutes: 2 }),
@@ -328,16 +341,10 @@ function computeNonTxConflicts(cloudPayload) {
     });
   }
 
-  const localUi = normalizeUiPrefs(uiPrefs);
-  const cloudUi = normalizeUiPrefs(cd.uiPrefs);
+  const localUi = getComparableUiPrefs(uiPrefs);
+  const cloudUi = getComparableUiPrefs(cd.uiPrefs);
   if (stableSerializeForSync(localUi) !== stableSerializeForSync(cloudUi)) {
     const ch = [];
-    if (Boolean(localUi.darkMode) !== Boolean(cloudUi.darkMode)) {
-      ch.push(`Tema: ${localUi.darkMode ? 'Gelap' : 'Terang'} vs ${cloudUi.darkMode ? 'Gelap' : 'Terang'}`);
-    }
-    if (Boolean(localUi.globalPrivacyMasked) !== Boolean(cloudUi.globalPrivacyMasked)) {
-      ch.push(`Privasi Global: ${localUi.globalPrivacyMasked ? 'Aktif' : 'Nonaktif'} vs ${cloudUi.globalPrivacyMasked ? 'Aktif' : 'Nonaktif'}`);
-    }
     if (localUi.dashboardPieMode !== cloudUi.dashboardPieMode) {
       ch.push(`Grafik Pengeluaran: ${localUi.dashboardPieMode} vs ${cloudUi.dashboardPieMode}`);
     }
@@ -444,7 +451,12 @@ function applyCloudPayloadState(payload, cloudModifiedTime) {
     txPreferences = Object.assign({}, defaultTxPreferences, d.txPreferences);
   }
   if (d.uiPrefs !== undefined) {
-    uiPrefs = normalizeUiPrefs(d.uiPrefs);
+    const prevLocalDark = Boolean(uiPrefs?.darkMode);
+    const prevLocalMasked = Boolean(uiPrefs?.globalPrivacyMasked);
+    const nextUi = normalizeUiPrefs(d.uiPrefs);
+    nextUi.darkMode = prevLocalDark;
+    nextUi.globalPrivacyMasked = prevLocalMasked;
+    uiPrefs = nextUi;
   }
   if (d.appLockConfig !== undefined && typeof appLockConfig !== 'undefined') {
     appLockConfig = typeof normalizeAppLockConfig === 'function'

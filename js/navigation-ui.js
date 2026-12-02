@@ -361,8 +361,7 @@ function applyThemeSettings() {
 
 function toggleDarkMode() {
   uiPrefs.darkMode = !uiPrefs.darkMode;
-  if (typeof persistState === 'function') persistState(true);
-  else try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
+  try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
   applyThemeSettings();
 
   if (typeof renderDashboard === 'function') renderDashboard();
@@ -393,8 +392,7 @@ function updateGlobalPrivacyUI() {
 
 function toggleGlobalPrivacy() {
   uiPrefs.globalPrivacyMasked = !uiPrefs.globalPrivacyMasked;
-  if (typeof persistState === 'function') persistState(true);
-  else try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
+  try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
   updateGlobalPrivacyUI();
 
   if (typeof renderAll === 'function') renderAll();

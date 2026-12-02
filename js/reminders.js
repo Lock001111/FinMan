@@ -1529,9 +1529,7 @@ function saveRecurringBill(e) {
     cycleInterval = 1;
   }
 
-  if (notify && 'Notification' in window && Notification.permission === 'default') {
-    Notification.requestPermission().then(() => checkDueRecurringNotifications()).catch(() => {});
-  }
+  const needsPermissionPrompt = Boolean(notify && typeof Notification !== 'undefined' && Notification.permission === 'default');
 
   let customDueDate = document.getElementById('rec-next-due')?.value;
   if (!customDueDate || customDueDate.trim() === '') {
@@ -1574,7 +1572,13 @@ function saveRecurringBill(e) {
   persistState(true);
   closeModal('recurring-bill-modal');
   renderRecurringBillsWidget();
-  checkDueRecurringNotifications(notify ? { forceBillId: savedId } : {});
+  if (needsPermissionPrompt) {
+    Notification.requestPermission()
+      .then(() => checkDueRecurringNotifications({ forceBillId: savedId }))
+      .catch(() => checkDueRecurringNotifications({ forceBillId: savedId }));
+  } else {
+    checkDueRecurringNotifications(notify ? { forceBillId: savedId } : {});
+  }
   showAppAlert('Pengingat tagihan berhasil disimpan!');
 }
 
@@ -1672,16 +1676,17 @@ function saveRecurringNotifLog(logObj) {
   } catch (e) {}
 }
 
-async function waitForActiveServiceWorkerReg(timeoutMs = 1500) {
+async function waitForActiveServiceWorkerReg(timeoutMs = 5000) {
   if (!('serviceWorker' in navigator)) return null;
   try {
     const existing = await navigator.serviceWorker.getRegistration();
-    if (existing && (existing.active || existing.waiting || existing.installing)) {
-      if (existing.active) return existing;
-    }
-    const readyPromise = navigator.serviceWorker.ready;
-    const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(existing || null), timeoutMs));
-    return await Promise.race([readyPromise, timeoutPromise]);
+    if (existing && existing.active) return existing;
+    const readyPromise = navigator.serviceWorker.ready.catch(() => null);
+    const timeoutPromise = new Promise(resolve => setTimeout(() => resolve(null), timeoutMs));
+    const readyReg = await Promise.race([readyPromise, timeoutPromise]);
+    if (readyReg && readyReg.active) return readyReg;
+    const latest = await navigator.serviceWorker.getRegistration().catch(() => null);
+    return (latest && latest.active) ? latest : null;
   } catch (_) {
     return null;
   }
@@ -1689,20 +1694,18 @@ async function waitForActiveServiceWorkerReg(timeoutMs = 1500) {
 
 async function sendSystemNotification(title, body, tag, options = {}) {
   const allowRenotify = Boolean(options && options.renotify);
-  const onlyWhenHidden = options && options.onlyWhenHidden !== undefined ? Boolean(options.onlyWhenHidden) : true;
+  const onlyWhenHidden = Boolean(options && options.onlyWhenHidden);
   const forceSystemBanner = Boolean(options && options.forceSystemBanner);
 
-  // Saat aplikasi sedang terbuka & terlihat aktif, cukup tampilkan notifikasi in-app (showAppToast)
-  // agar browser/OS tidak memunculkan pop-up sistem yang menampilkan alamat host/GitHub.
   if (onlyWhenHidden && !forceSystemBanner && typeof document !== 'undefined' && document.visibilityState === 'visible') {
-    return;
+    return false;
   }
 
-  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
   try {
     if ('serviceWorker' in navigator) {
-      const reg = await waitForActiveServiceWorkerReg(1500);
-      if (reg && typeof reg.showNotification === 'function') {
+      const reg = await waitForActiveServiceWorkerReg(5000);
+      if (reg && reg.active && typeof reg.showNotification === 'function') {
         await reg.showNotification(title, {
           body,
           icon: './icon-192.png',
@@ -1711,11 +1714,9 @@ async function sendSystemNotification(title, body, tag, options = {}) {
           renotify: allowRenotify,
           data: { url: './index.html' }
         });
-        return;
+        return true;
       }
-      // Jika Service Worker didukung namun belum aktif, jangan jatuh ke new Notification()
-      // agar tidak menampilkan badge domain halaman di browser.
-      return;
+      return false;
     }
     new Notification(title, {
       body,
@@ -1723,8 +1724,10 @@ async function sendSystemNotification(title, body, tag, options = {}) {
       badge: './badge-96.png',
       tag
     });
+    return true;
   } catch (err) {
     console.warn('Notifikasi sistem tidak tersedia, pengingat tetap ditampilkan di aplikasi:', err);
+    return false;
   }
 }
 
@@ -1741,7 +1744,7 @@ async function deliverReminderNotification(title, body, item, tone = 'amber', op
   });
 
   // 2. Kirim juga notifikasi sistem (PC/HP) apabila izin notifikasi diaktifkan
-  await sendSystemNotification(title, body, tag, options);
+  return await sendSystemNotification(title, body, tag, options);
 }
 
 async function checkDueRecurringNotifications(options = {}) {
@@ -1777,39 +1780,57 @@ async function checkDueRecurringNotifications(options = {}) {
     const itemId = String(item.id);
     const isForced = forceAll || (forceBillId && forceBillId === itemId);
 
-    if (!isForced && notifLog[itemId] && notifLog[itemId].key === notifKey) {
+    const buildNotifCopy = () => {
+      if (diffDays < 0) {
+        const overdueDays = Math.abs(diffDays);
+        return {
+          title: 'FinTrack: Tagihan Lewat Jatuh Tempo!',
+          body: `Tagihan "${item.name}" (${formatCurrency(item.amount)}) sudah lewat jatuh tempo ${overdueDays} hari! Segera lunasi.`,
+          tone: 'rose'
+        };
+      }
+      if (diffDays === 1) {
+        return {
+          title: 'FinTrack: Pengingat Tagihan H-1',
+          body: `Tagihan "${item.name}" (${formatCurrency(item.amount)}) akan jatuh tempo besok!`,
+          tone: 'amber'
+        };
+      }
+      return {
+        title: 'FinTrack: Tagihan Jatuh Tempo Hari Ini',
+        body: `Tagihan "${item.name}" (${formatCurrency(item.amount)}) jatuh tempo hari ini! Segera lakukan pembayaran.`,
+        tone: 'rose'
+      };
+    };
+
+    const existingLog = notifLog[itemId];
+    if (!isForced && existingLog && existingLog.key === notifKey) {
+      // Jika toast in-app hari ini sudah tercatat tetapi notifikasi sistem belum pernah terkirim (mis. izin baru aktif atau tertahan), kirim notifikasi sistem 1x
+      if (!existingLog.sysSent && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        const copy = buildNotifCopy();
+        const sysDelivered = await sendSystemNotification(copy.title, copy.body, `fintrack-rec-${item.id}`, { renotify: false });
+        if (sysDelivered) {
+          existingLog.sysSent = true;
+          logChanged = true;
+        }
+      }
       continue;
     }
 
     // Catat lebih dulu sebelum await async notification agar pemanggilan paralel tidak memicu notif ganda
-    notifLog[itemId] = { key: notifKey, sentAt: Date.now() };
+    notifLog[itemId] = { key: notifKey, sentAt: Date.now(), sysSent: false };
     logChanged = true;
 
-    if (diffDays < 0) {
-      const overdueDays = Math.abs(diffDays);
-      await deliverReminderNotification(
-        'FinTrack: Tagihan Lewat Jatuh Tempo!',
-        `Tagihan "${item.name}" (${formatCurrency(item.amount)}) sudah lewat jatuh tempo ${overdueDays} hari! Segera lunasi.`,
-        item,
-        'rose',
-        { renotify: isForced }
-      );
-    } else if (diffDays === 1) {
-      await deliverReminderNotification(
-        'FinTrack: Pengingat Tagihan H-1',
-        `Tagihan "${item.name}" (${formatCurrency(item.amount)}) akan jatuh tempo besok!`,
-        item,
-        'amber',
-        { renotify: isForced }
-      );
-    } else {
-      await deliverReminderNotification(
-        'FinTrack: Tagihan Jatuh Tempo Hari Ini',
-        `Tagihan "${item.name}" (${formatCurrency(item.amount)}) jatuh tempo hari ini! Segera lakukan pembayaran.`,
-        item,
-        'rose',
-        { renotify: isForced }
-      );
+    const copy = buildNotifCopy();
+    const sysDelivered = await deliverReminderNotification(
+      copy.title,
+      copy.body,
+      item,
+      copy.tone,
+      { renotify: isForced }
+    );
+    if (sysDelivered) {
+      notifLog[itemId].sysSent = true;
     }
   }
 
