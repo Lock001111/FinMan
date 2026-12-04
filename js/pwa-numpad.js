@@ -1,7 +1,7 @@
 // ==================== PWA Install/Update Engine, Lifecycle Sync & Mobile In-App Numpad ====================
 
 // ==================== PWA INSTALLATION & UPDATE ENGINE ====================
-const APP_VERSION = 'v1.3.2';
+const APP_VERSION = 'v1.4.0';
 
 let deferredInstallPrompt = null;
 let pwaWaitingWorker = null;
@@ -450,6 +450,21 @@ function isMobileDevice() {
   return window.innerWidth < 768;
 }
 
+function setupMobileMoneyInput(el, label = 'Nominal Uang') {
+  if (!el) return;
+  if (isMobileDevice()) {
+    el.setAttribute('readonly', 'true');
+    el.setAttribute('inputmode', 'none');
+  } else {
+    el.removeAttribute('readonly');
+    el.setAttribute('inputmode', 'numeric');
+  }
+  el.onpointerdown = null;
+  el.onclick = () => {
+    if (isMobileDevice()) openInAppNumpad(el, label);
+  };
+}
+
 function setupMoneyInputsForNumpad() {
   const moneyInputs = [
     { id: 'tx-amount', label: 'Nominal Transaksi' },
@@ -464,36 +479,22 @@ function setupMoneyInputsForNumpad() {
     { id: 'inv-current-value', label: 'Nilai Aset Saat Ini' },
     { id: 'tpl-amount', label: 'Nominal Template' },
     { id: 'tpl-admin-fee', label: 'Biaya Admin Template' },
+    { id: 'rec-amount', label: 'Nominal Tagihan (Rp)' },
     { id: 'reconcile-actual-balance', label: 'Saldo Aktual Rekening' }
   ];
 
   moneyInputs.forEach(item => {
     const el = document.getElementById(item.id);
-    if (!el) return;
-
-    if (isMobileDevice()) {
-      el.setAttribute('readonly', 'true');
-      el.setAttribute('inputmode', 'none');
-    } else {
-      el.removeAttribute('readonly');
-      el.setAttribute('inputmode', 'numeric');
-    }
-
-    el.onpointerdown = () => {
-      if (isMobileDevice()) openInAppNumpad(el, item.label);
-    };
-
-    el.onclick = () => {
-      if (isMobileDevice()) openInAppNumpad(el, item.label);
-    };
+    if (el) setupMobileMoneyInput(el, item.label);
   });
 }
 
 function openInAppNumpad(targetEl, label) {
   if (!isMobileDevice() || !targetEl) return;
 
-  activeNumpadTarget = targetEl;
   const numpad = document.getElementById('global-inapp-numpad');
+  const wasSameOpen = activeNumpadTarget === targetEl && numpad && !numpad.classList.contains('hidden');
+  activeNumpadTarget = targetEl;
   const labelEl = document.getElementById('numpad-target-label');
   if (labelEl) labelEl.textContent = label || 'Nominal Uang';
 
@@ -524,21 +525,23 @@ function openInAppNumpad(targetEl, label) {
   activeNumpadTarget.classList.add('numpad-active-ring', 'ring-2', 'ring-emerald-500');
 
   // Posisikan kursor di akhir angka
-  const len = activeNumpadTarget.value.length;
-  activeNumpadTarget.setSelectionRange(len, len);
+  if (!wasSameOpen) {
+    const len = activeNumpadTarget.value.length;
+    try { activeNumpadTarget.setSelectionRange(len, len); } catch (_) {}
 
-  const targetToScroll = activeNumpadTarget;
-  setTimeout(() => {
-    if (activeNumpadTarget === targetToScroll && targetToScroll && typeof targetToScroll.scrollIntoView === 'function') {
-      targetToScroll.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, 100);
+    const targetToScroll = activeNumpadTarget;
+    setTimeout(() => {
+      if (activeNumpadTarget === targetToScroll && targetToScroll && typeof targetToScroll.scrollIntoView === 'function') {
+        targetToScroll.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 100);
+  }
 }
 
 function focusCategoryAfterTxAmountNumpad() {
-  if (!isMobileDevice()) return;
   const txModal = document.getElementById('transaction-modal');
   if (!txModal || txModal.classList.contains('hidden')) return;
+  if (typeof shouldAutoAdvanceNewTx === 'function' && !shouldAutoAdvanceNewTx()) return;
   const txType = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
   const isSplit = Boolean(document.getElementById('tx-is-split-chk')?.checked);
   if (txType === 'transfer' || isSplit) return;
@@ -546,16 +549,22 @@ function focusCategoryAfterTxAmountNumpad() {
   const catWrap = document.getElementById('tx-cat-subcat-wrap');
   const catSearch = document.getElementById('tx-category-search');
   if (catSearch && (!catWrap || !catWrap.classList.contains('hidden'))) {
-    try {
-      catSearch.focus();
-      if (typeof catSearch.scrollIntoView === 'function') {
-        catSearch.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    } catch (_) {}
+    setTimeout(() => {
+      try {
+        catSearch.focus();
+        if (typeof openTxCatSubcatDropdown === 'function') {
+          openTxCatSubcatDropdown('category');
+        }
+        if (typeof catSearch.scrollIntoView === 'function') {
+          catSearch.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      } catch (_) {}
+    }, 45);
   }
 }
 
 function closeInAppNumpad(triggerHistoryBack = true, moveNextFocus = false) {
+  numpadZeroPointerCancel();
   const numpad = document.getElementById('global-inapp-numpad');
   if (numpad) numpad.classList.add('hidden');
 
@@ -655,12 +664,53 @@ function numpadInputDigit(digitStr) {
 
   activeNumpadTarget.setSelectionRange(newCursorPos, newCursorPos);
   activeNumpadTarget.dispatchEvent(new Event('input', { bubbles: true }));
+}
 
-  // Auto-tutup numpad di HP jika menekan 00/000 dan nominal sudah mencapai minimal 4 digit
-  const numericVal = parseInt(newRawDigits, 10) || 0;
-  if ((digitStr === '00' || digitStr === '000') && String(numericVal).length >= 4 && typeof isMobileDevice === 'function' && isMobileDevice()) {
-    closeInAppNumpad(true, true);
+// Dukungan Long-Press pada tombol 00 / 000:
+// Ketuk biasa = tambah nol tanpa tutup; Tekan & tahan (~350ms) = tambah nol & lanjut ke Kategori (khusus Catat Transaksi Baru)
+let numpadZeroHoldTimer = null;
+let numpadZeroLongPressed = false;
+let numpadZeroSuppressClickUntil = 0;
+
+function numpadZeroPointerDown(digitStr, event) {
+  numpadZeroPointerCancel();
+  if (event && event.button && event.button !== 0) return;
+  numpadZeroLongPressed = false;
+  numpadZeroHoldTimer = setTimeout(() => {
+    numpadZeroHoldTimer = null;
+    numpadZeroLongPressed = true;
+    numpadZeroSuppressClickUntil = Date.now() + 450;
+    numpadInputDigit(digitStr);
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(25);
+      }
+    } catch (_) {}
+    const shouldMove = typeof shouldAutoAdvanceNewTx === 'function' ? shouldAutoAdvanceNewTx() : true;
+    closeInAppNumpad(true, shouldMove);
+  }, 350);
+}
+
+function numpadZeroPointerUp(digitStr, event) {
+  if (numpadZeroHoldTimer) {
+    clearTimeout(numpadZeroHoldTimer);
+    numpadZeroHoldTimer = null;
   }
+}
+
+function numpadZeroPointerCancel() {
+  if (numpadZeroHoldTimer) {
+    clearTimeout(numpadZeroHoldTimer);
+    numpadZeroHoldTimer = null;
+  }
+}
+
+function numpadZeroClick(digitStr) {
+  if (numpadZeroLongPressed || Date.now() < numpadZeroSuppressClickUntil) {
+    numpadZeroLongPressed = false;
+    return;
+  }
+  numpadInputDigit(digitStr);
 }
 
 // Hapus Angka pada Posisi Kursor Aktif

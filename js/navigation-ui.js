@@ -3,7 +3,6 @@
 // ==================== DROPDOWN & FORM SELECTORS ====================
 function populateDropdowns() {
   const txAccSelect = document.getElementById('tx-account');
-  const prefAcc = document.getElementById('pref-default-account');
 
   const allSortedAccounts = [...accounts].sort((a, b) => a.name.localeCompare(b.name, 'id'));
   const activeAccounts = typeof getActiveAccounts === 'function'
@@ -21,17 +20,26 @@ function populateDropdowns() {
     txAccSelect.innerHTML = `<option value="">-- Pilih Rekening --</option>` + listForNewTx.map(a =>
       `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`
     ).join('');
+    if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tx-account');
   }
 
-  // Dropdown preferensi akun di pengaturan (opsi pertama: Tidak Dipilih)
-  if (prefAcc) {
-    prefAcc.innerHTML = `<option value="">-- Tidak Dipilih (Pilih Manual) --</option>` + activeAccOptions;
-    const prefAccId = txPreferences.defaultAccountId;
-    const validPref = (prefAccId && formAccounts.some(a => a.id === prefAccId && !a.isArchived))
-      ? prefAccId
+  // Dropdown preferensi akun di pengaturan (Pengeluaran, Pemasukan, Transfer)
+  const prefAccConfigs = [
+    { id: 'pref-default-account', val: txPreferences.defaultAccountId },
+    { id: 'pref-default-income-account', val: txPreferences.defaultIncomeAccountId },
+    { id: 'pref-default-transfer-from', val: txPreferences.defaultTransferFromAccountId },
+    { id: 'pref-default-transfer-to', val: txPreferences.defaultTransferToAccountId }
+  ];
+  prefAccConfigs.forEach(cfg => {
+    const sel = document.getElementById(cfg.id);
+    if (!sel) return;
+    sel.innerHTML = `<option value="">-- Tidak Dipilih (Pilih Manual) --</option>` + activeAccOptions;
+    const validPref = (cfg.val && formAccounts.some(a => a.id === cfg.val && !a.isArchived))
+      ? cfg.val
       : '';
-    prefAcc.value = validPref;
-  }
+    sel.value = validPref;
+    if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay(cfg.id);
+  });
 
   // 1. Masukkan opsi rekening ke data dropdown pencarian transaksi (tetap tampilkan rekening arsip untuk riwayat)
   searchableFilterData['filter-account'] = [
@@ -82,17 +90,30 @@ function populateDropdowns() {
   }
 
   updateTrendSubcategoryDropdown();
+  if (typeof updateTrendTagDropdown === 'function') {
+    updateTrendTagDropdown();
+  }
 
-  // Dropdown preferensi kategori di menu Pengaturan (opsi pertama: Tidak Dipilih)
+  // Dropdown preferensi kategori di menu Pengaturan (Pengeluaran & Pemasukan terpisah)
+  const incomeCatsSorted = categories.filter(c => c.type === 'income').sort((a, b) => compareLabelsAsc(a.name, b.name));
   const prefCat = document.getElementById('pref-default-category');
   if (prefCat) {
-    const sortedAllCats = [...categories].sort((a, b) => compareLabelsAsc(a.name, b.name));
-    prefCat.innerHTML = `<option value="">-- Tidak Dipilih (Pilih Manual) --</option>` + sortedAllCats.map(c => `<option value="${c.id}">${escapeHtml(c.name)} (${c.type === 'income' ? 'Pemasukan' : 'Pengeluaran'})</option>`).join('');
-    prefCat.value = (txPreferences.defaultCategoryId && categories.some(c => c.id === txPreferences.defaultCategoryId))
+    prefCat.innerHTML = `<option value="">-- Tidak Dipilih (Pilih Manual) --</option>` + expenseCatsSorted.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+    prefCat.value = (txPreferences.defaultCategoryId && expenseCatsSorted.some(c => c.id === txPreferences.defaultCategoryId))
       ? txPreferences.defaultCategoryId
       : '';
     if (typeof syncSearchableSelectDisplay === 'function') {
       syncSearchableSelectDisplay('pref-default-category');
+    }
+  }
+  const prefIncCat = document.getElementById('pref-default-income-category');
+  if (prefIncCat) {
+    prefIncCat.innerHTML = `<option value="">-- Tidak Dipilih (Pilih Manual) --</option>` + incomeCatsSorted.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+    prefIncCat.value = (txPreferences.defaultIncomeCategoryId && incomeCatsSorted.some(c => c.id === txPreferences.defaultIncomeCategoryId))
+      ? txPreferences.defaultIncomeCategoryId
+      : '';
+    if (typeof syncSearchableSelectDisplay === 'function') {
+      syncSearchableSelectDisplay('pref-default-income-category');
     }
   }
 
@@ -106,6 +127,9 @@ function populateDropdowns() {
   }
 
   // Dropdown sumber dana di menu Tren (tetap sertakan rekening arsip agar tren historis utuh)
+  const accountOptionsHtml = `<option value="ALL">Semua Rekening</option>` +
+    allSortedAccounts.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})${a.isArchived ? ' [Diarsipkan]' : ''}</option>`).join('');
+
   const trendSourceSelect = document.getElementById('trend-source-select');
   if (trendSourceSelect) {
     const prevVal = trendSourceSelect.value || 'ALL';
@@ -114,15 +138,79 @@ function populateDropdowns() {
     if ([...trendSourceSelect.options].some(o => o.value === prevVal)) {
       trendSourceSelect.value = prevVal;
     }
+    if (typeof syncSearchableSelectDisplay === 'function') {
+      syncSearchableSelectDisplay('trend-source-select');
+    }
   }
+
+  ['trend-expense-account-filter', 'trend-cashflow-account', 'cmp-account-filter'].forEach(selId => {
+    const selEl = document.getElementById(selId);
+    if (selEl) {
+      const prevVal = selEl.value || 'ALL';
+      selEl.innerHTML = accountOptionsHtml;
+      if ([...selEl.options].some(o => o.value === prevVal)) {
+        selEl.value = prevVal;
+      }
+      if (typeof syncSearchableSelectDisplay === 'function') {
+        syncSearchableSelectDisplay(selId);
+      }
+    }
+  });
 
   onTxTypeChange();
 }
 
-function onTxTypeChange() {
+function applyDefaultTxPrefsForType(type) {
+  const activeAccs = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
+  const accPool = activeAccs.length > 0 ? activeAccs : accounts;
+  const txAccSelect = document.getElementById('tx-account');
+  const toAccSelect = document.getElementById('tx-to-account');
+
+  if (type === 'transfer') {
+    const prefFrom = txPreferences?.defaultTransferFromAccountId || '';
+    const validFrom = (prefFrom && accPool.some(a => a.id === prefFrom)) ? prefFrom : '';
+    if (txAccSelect) {
+      txAccSelect.value = validFrom;
+      if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tx-account');
+    }
+
+    const prefTo = txPreferences?.defaultTransferToAccountId || '';
+    const validTo = (prefTo && prefTo !== validFrom && accPool.some(a => a.id === prefTo)) ? prefTo : '';
+    if (toAccSelect) {
+      toAccSelect.value = validTo;
+      if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tx-to-account');
+    }
+    return;
+  }
+
+  const prefAccId = (type === 'income')
+    ? (txPreferences?.defaultIncomeAccountId || '')
+    : (txPreferences?.defaultAccountId || '');
+  const validAcc = (prefAccId && accPool.some(a => a.id === prefAccId)) ? prefAccId : '';
+  if (txAccSelect) {
+    txAccSelect.value = validAcc;
+    if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tx-account');
+  }
+
+  const prefCatId = (type === 'income')
+    ? (txPreferences?.defaultIncomeCategoryId || '')
+    : (txPreferences?.defaultCategoryId || '');
+  const validCat = (prefCatId && categories.some(c => c.id === prefCatId && c.type === type)) ? prefCatId : '';
+  const txCatEl = document.getElementById('tx-category');
+  if (txCatEl) {
+    txCatEl.value = validCat;
+  }
+  populateSubcategoriesDropdown();
+  if (typeof syncTxCatSubcatDisplays === 'function') syncTxCatSubcatDisplays();
+}
+
+function onTxTypeChange(applyDefaults = false) {
   const typeRadio = document.querySelector('input[name="tx-type"]:checked');
   if (!typeRadio) return;
   const type = typeRadio.value;
+  const isNewManualTx = Boolean(applyDefaults)
+    && !(document.getElementById('tx-id')?.value)
+    && !(typeof activePayingReminderId !== 'undefined' && activePayingReminderId);
 
   const catSubcatWrap = document.getElementById('tx-cat-subcat-wrap');
   const splitToggleWrap = document.getElementById('tx-split-toggle-wrap');
@@ -142,13 +230,18 @@ function onTxTypeChange() {
     if (accLabel) accLabel.textContent = 'Rekening Asal (Dari)';
 
     if (toAccSelect && txAccSelect) {
-      const fromAccId = txAccSelect.value;
       const activeAccs = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
       const listForTransfer = activeAccs.length > 0 ? activeAccs : accounts;
       toAccSelect.innerHTML = `<option value="">-- Pilih Rekening Tujuan --</option>` + listForTransfer.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`).join('');
-      if (fromAccId) {
-        const altAcc = listForTransfer.find(a => a.id !== fromAccId);
-        if (altAcc) toAccSelect.value = altAcc.id;
+      if (isNewManualTx) {
+        applyDefaultTxPrefsForType('transfer');
+      } else {
+        const fromAccId = txAccSelect.value;
+        if (fromAccId && !toAccSelect.value) {
+          const altAcc = listForTransfer.find(a => a.id !== fromAccId);
+          if (altAcc) toAccSelect.value = altAcc.id;
+        }
+        if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tx-to-account');
       }
     }
   } else {
@@ -167,12 +260,16 @@ function onTxTypeChange() {
         .sort((a, b) => compareLabelsAsc(a.name, b.name));
       txCatSelect.innerHTML = `<option value="">-- Pilih Kategori --</option>` + filtered.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
     }
-    populateSubcategoriesDropdown();
+    if (isNewManualTx) {
+      applyDefaultTxPrefsForType(type);
+    } else {
+      populateSubcategoriesDropdown();
+      if (typeof syncTxCatSubcatDisplays === 'function') {
+        syncTxCatSubcatDisplays();
+      }
+    }
     if (isSplitActive && typeof refreshTxSplitRowsForType === 'function') {
       refreshTxSplitRowsForType(type);
-    }
-    if (typeof syncTxCatSubcatDisplays === 'function') {
-      syncTxCatSubcatDisplays();
     }
   }
   if (typeof applyTxParamPanelState === 'function') {
@@ -262,7 +359,15 @@ function syncNavTabActiveClasses(activeTab) {
 
 function switchTab(tabName, isBackNavigation = false) {
   if (!tabName) tabName = 'dashboard';
-  if (currentActiveTab === tabName && !isBackNavigation) return;
+  if (currentActiveTab === tabName && !isBackNavigation) {
+    if (navigator.onLine && typeof isGdriveSessionActive === 'function' && isGdriveSessionActive()
+      && typeof onTabSwitchCloudSync === 'function'
+      && ((typeof gdriveNeedsGestureRefresh !== 'undefined' && gdriveNeedsGestureRefresh)
+          || (typeof isGdriveTokenValid === 'function' && !isGdriveTokenValid(180000)))) {
+      onTabSwitchCloudSync(tabName);
+    }
+    return;
+  }
 
   // AUTO-RESET: Jika sedang meninggalkan menu Transaksi yang dibuka dari grafik, bersihkan filter
   if (isDrillDownFilter && currentActiveTab === 'transactions' && tabName !== 'transactions') {
@@ -274,8 +379,12 @@ function switchTab(tabName, isBackNavigation = false) {
     tabScrollPositions[currentActiveTab] = window.scrollY || document.documentElement.scrollTop || 0;
   }
 
-  // Upload instan jika ada pending data lokal
-  flushPendingCloudPush();
+  // Sinkronisasi Cloud terkoordinasi (refresh token bila perlu + upload pending + pull update)
+  if (typeof onTabSwitchCloudSync === 'function') {
+    onTabSwitchCloudSync(tabName);
+  } else if (typeof flushPendingCloudPush === 'function') {
+    flushPendingCloudPush();
+  }
 
   if (!isBackNavigation) {
     const targetHash = (tabName === 'dashboard') ? '#app' : '#' + tabName;
@@ -286,12 +395,9 @@ function switchTab(tabName, isBackNavigation = false) {
   syncNavTabActiveClasses(tabName);
   closeMobileMenu();
 
-  // Render dan sinkronisasi tab tujuan
+  // Render tab tujuan
   if (tabName === 'transactions') {
     renderTransactions();
-    if (navigator.onLine && isGdriveSessionActive()) {
-      autoPullFromCloud();
-    }
   }
 
   if (tabName === 'analysis') {
@@ -299,9 +405,12 @@ function switchTab(tabName, isBackNavigation = false) {
     setTimeout(syncHabitTrackerHeight, 100);
   }
   if (tabName === 'trends') {
+    if (typeof populateCustomParamTrendOptions === 'function') populateCustomParamTrendOptions();
     if (trendAccordionState.source) renderSourceTrendChart();
+    if (trendAccordionState.cashflow && typeof renderCashflowTrendChart === 'function') renderCashflowTrendChart();
     if (trendAccordionState.category) renderTrendsChart();
     if (trendAccordionState.class) renderClassTrendChart();
+    if (trendAccordionState.customParam && typeof renderCustomParamTrendChart === 'function') renderCustomParamTrendChart();
   }
   if (tabName === 'budgets') renderBudgets();
   if (tabName === 'dashboard') {
@@ -369,8 +478,10 @@ function toggleDarkMode() {
   if (currentActiveTab === 'analysis' && typeof renderAnalysisView === 'function') renderAnalysisView();
   if (currentActiveTab === 'trends') {
     if (typeof renderSourceTrendChart === 'function') renderSourceTrendChart();
+    if (typeof renderCashflowTrendChart === 'function') renderCashflowTrendChart();
     if (typeof renderTrendsChart === 'function') renderTrendsChart();
     if (typeof renderClassTrendChart === 'function') renderClassTrendChart();
+    if (typeof renderCustomParamTrendChart === 'function') renderCustomParamTrendChart();
   }
   if (typeof lucide !== 'undefined') lucide.createIcons();
 }
@@ -398,8 +509,10 @@ function toggleGlobalPrivacy() {
   if (typeof renderAll === 'function') renderAll();
   if (currentActiveTab === 'trends') {
     if (typeof renderSourceTrendChart === 'function') renderSourceTrendChart();
+    if (typeof renderCashflowTrendChart === 'function') renderCashflowTrendChart();
     if (typeof renderTrendsChart === 'function') renderTrendsChart();
     if (typeof renderClassTrendChart === 'function') renderClassTrendChart();
+    if (typeof renderCustomParamTrendChart === 'function') renderCustomParamTrendChart();
   }
   if (typeof showAppToast === 'function') {
     showAppToast(

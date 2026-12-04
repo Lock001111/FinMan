@@ -63,17 +63,23 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 
 function initPickers() {
-  setVal('dash-month-selector', dashboardSelectedMonth);
-  setVal('filter-month', dashboardSelectedMonth);
-  setVal('budget-month-selector', dashboardSelectedMonth);
+  const activeReportingMonth = typeof getCurrentReportingMonthStr === 'function'
+    ? getCurrentReportingMonthStr()
+    : `${curYear}-${curMonth}`;
+  dashboardSelectedMonth = activeReportingMonth;
+
+  setVal('dash-month-selector', activeReportingMonth);
+  setVal('filter-month', activeReportingMonth);
+  setVal('budget-month-selector', activeReportingMonth);
   setVal('tx-date', getLocalDateStr());
   
-  setVal('trend-month-input', dashboardSelectedMonth);
-  setVal('analysis-month-picker', dashboardSelectedMonth);
-  setVal('export-month-input', dashboardSelectedMonth);
+  setVal('trend-month-input', activeReportingMonth);
+  setVal('analysis-month-picker', activeReportingMonth);
+  setVal('export-month-input', `${curYear}-${curMonth}`);
 
   setVal('dash-year-selector', dashboardSelectedYear);
   setVal('trend-source-year', curYear);
+  setVal('trend-cashflow-year', curYear);
   setVal('trend-year-select', curYear);
   setVal('trend-class-year', curYear);
   setVal('export-year-select', curYear);
@@ -88,20 +94,70 @@ function initPickers() {
 }
 
 function initNoteKeydownListener() {
+  let lastNoteSubmitTs = 0;
+  const triggerNoteSubmit = () => {
+    const now = Date.now();
+    if (now - lastNoteSubmitTs < 350) return;
+    lastNoteSubmitTs = now;
+    if (typeof cancelTxAutoAdvance === 'function') cancelTxAutoAdvance();
+    const submitBtn = document.getElementById('btn-tx-submit');
+    if (submitBtn) submitBtn.click();
+  };
+
   const noteInput = document.getElementById('tx-note');
   if (noteInput) {
     noteInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
+      const isEnter = e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.keyCode === 13;
+      if (isEnter) {
         if (e.shiftKey) {
           // Shift+Enter creates a new line
         } else {
           e.preventDefault();
-          const submitBtn = document.getElementById('btn-tx-submit');
-          if (submitBtn) submitBtn.click();
+          triggerNoteSubmit();
+        }
+      }
+    });
+    // Fallback untuk keyboard virtual HP Android/iOS pada textarea
+    noteInput.addEventListener('beforeinput', (e) => {
+      if (e && e.inputType === 'insertLineBreak') {
+        e.preventDefault();
+        triggerNoteSubmit();
+      }
+    });
+  }
+
+  // Dukungan tombol Enter pada kolom Nominal di PC untuk auto-advance Catat Transaksi Baru
+  const amtInput = document.getElementById('tx-amount');
+  if (amtInput) {
+    amtInput.addEventListener('keydown', (e) => {
+      const isEnter = e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.keyCode === 13;
+      if (isEnter && typeof shouldAutoAdvanceNewTx === 'function' && shouldAutoAdvanceNewTx()) {
+        e.preventDefault();
+        if (typeof focusCategoryAfterTxAmountNumpad === 'function') {
+          focusCategoryAfterTxAmountNumpad();
         }
       }
     });
   }
+
+  // Batalkan auto-advance apabila pengguna memilih/mengisi opsi atau fitur lainnya di modal
+  ['tx-tags-input', 'tx-is-split-chk', 'tx-custom-params-fields'].forEach(elId => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    el.addEventListener('focusin', () => {
+      if (typeof cancelTxAutoAdvance === 'function') cancelTxAutoAdvance();
+    });
+    el.addEventListener('change', () => {
+      if (typeof cancelTxAutoAdvance === 'function') cancelTxAutoAdvance();
+    });
+  });
+  document.querySelectorAll('input[name="tx-type"]').forEach(r => {
+    r.addEventListener('change', () => {
+      if (r.value === 'transfer' && typeof cancelTxAutoAdvance === 'function') {
+        cancelTxAutoAdvance();
+      }
+    });
+  });
 }
 
 function renderAll() {
@@ -113,6 +169,7 @@ function renderAll() {
   renderTransactions();
   renderAnalysisView();
   renderBudgets();
+  if (typeof renderCashflowTrendChart === 'function') renderCashflowTrendChart();
   renderTrendsChart();
   renderSettings();
   if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
@@ -133,7 +190,9 @@ function stepDashboardMonth(delta) {
 }
 
 function resetDashboardToCurrentMonth() {
-  dashboardSelectedMonth = `${curYear}-${curMonth}`;
+  dashboardSelectedMonth = typeof getCurrentReportingMonthStr === 'function'
+    ? getCurrentReportingMonthStr()
+    : `${curYear}-${curMonth}`;
   setVal('dash-month-selector', dashboardSelectedMonth);
   renderDashboard();
 }
@@ -161,7 +220,10 @@ function stepAnalysisMonth(delta) {
 function resetAnalysisMonthToCurrent() {
 	  activeHighlightedHabitItem = null;
 	  isHabitTrackerExpanded = false;
-  setVal('analysis-month-picker', `${curYear}-${curMonth}`);
+  const targetM = typeof getCurrentReportingMonthStr === 'function'
+    ? getCurrentReportingMonthStr()
+    : `${curYear}-${curMonth}`;
+  setVal('analysis-month-picker', targetM);
   renderAnalysisView();
 }
 
@@ -185,7 +247,10 @@ function stepBudgetMonth(delta) {
 }
 
 function resetBudgetMonthToCurrent() {
-  setVal('budget-month-selector', `${curYear}-${curMonth}`);
+  const targetM = typeof getCurrentReportingMonthStr === 'function'
+    ? getCurrentReportingMonthStr()
+    : `${curYear}-${curMonth}`;
+  setVal('budget-month-selector', targetM);
   renderBudgets();
 }
 
@@ -247,8 +312,12 @@ function selectPickerMonth(monthIndex) {
 
 function setPickerCurrentMonth() {
   const input = document.getElementById(activeCalendarTargetInputId);
+  const cycleTargets = new Set(['dash-month-selector', 'analysis-month-picker', 'budget-month-selector']);
+  const currentVal = (cycleTargets.has(activeCalendarTargetInputId) && typeof getCurrentReportingMonthStr === 'function')
+    ? getCurrentReportingMonthStr()
+    : `${curYear}-${curMonth}`;
   if (input) {
-    input.value = `${curYear}-${curMonth}`;
+    input.value = currentVal;
     if (activeCalendarCallback) activeCalendarCallback();
   }
   closeModal('calendar-picker-modal');

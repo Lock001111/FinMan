@@ -48,7 +48,7 @@ async function verifyUnlockPin() {
     document.getElementById('app-lock-overlay')?.classList.add('hidden');
     lastUserActionTimestamp = Date.now();
   } else {
-    alert("PIN salah! Silakan coba lagi.");
+    showAppAlert("PIN salah! Silakan coba lagi.", 'PIN Salah');
     const pinInput = document.getElementById('applock-input-pin');
     if (pinInput) {
       pinInput.value = '';
@@ -76,25 +76,62 @@ function initInactivityListeners() {
 function forgotPinViaGoogle() {
   const clientId = localStorage.getItem('vf_gdrive_client_id');
   if (!clientId) {
-    alert("Aplikasi belum terhubung dengan Google Client ID di Pengaturan.");
+    showAppAlert("Aplikasi belum terhubung dengan Google Client ID di Pengaturan.");
     return;
   }
 
   if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
-    alert("Pustaka Google API belum termuat. Periksa koneksi internet Anda.");
+    showAppAlert("Pustaka Google API belum termuat. Periksa koneksi internet Anda.");
     return;
   }
 
   const tokenClient = google.accounts.oauth2.initTokenClient({
     client_id: clientId,
     scope: 'https://www.googleapis.com/auth/drive.appdata',
-    callback: (res) => {
-      if (res.access_token) {
+    callback: async (res) => {
+      if (!res || !res.access_token) {
+        showAppAlert("Autentikasi akun Google gagal.");
+        return;
+      }
+      try {
+        const expectedPid = localStorage.getItem('vf_gdrive_owner_pid') || '';
+        const expectedEmail = (localStorage.getItem('vf_gdrive_owner_email') || '').toLowerCase();
+
+        const aboutRes = await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,permissionId)', {
+          headers: { Authorization: `Bearer ${res.access_token}` }
+        });
+        const aboutData = aboutRes.ok ? await aboutRes.json() : null;
+        const curPid = aboutData?.user?.permissionId ? String(aboutData.user.permissionId) : '';
+        const curEmail = aboutData?.user?.emailAddress ? String(aboutData.user.emailAddress).toLowerCase() : '';
+
+        if (expectedPid && curPid && curPid !== expectedPid) {
+          showAppAlert("Akun Google yang dipilih tidak cocok dengan pemilik sinkronisasi Cloud di perangkat ini.");
+          return;
+        }
+        if (!expectedPid && expectedEmail && curEmail && curEmail !== expectedEmail) {
+          showAppAlert("Email Google yang dipilih tidak cocok dengan akun sinkronisasi Cloud di perangkat ini.");
+          return;
+        }
+        if (!expectedPid && !expectedEmail) {
+          // Belum ada cache identitas pemilik lokal -> pastikan akun Google ini memiliki file cadangan FinTrack
+          const q = encodeURIComponent("(name='katalog_keuangan_secure.backup' or name='fintrack_encrypted_backup.json') and 'appDataFolder' in parents and trashed=false");
+          const filesRes = await fetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id)`, {
+            headers: { Authorization: `Bearer ${res.access_token}` }
+          });
+          const filesData = filesRes.ok ? await filesRes.json() : null;
+          if (!filesData || !Array.isArray(filesData.files) || filesData.files.length === 0) {
+            showAppAlert("Akun Google ini tidak memiliki cadangan FinTrack maupun catatan kepemilikan di perangkat ini.");
+            return;
+          }
+          if (curPid) localStorage.setItem('vf_gdrive_owner_pid', curPid);
+          if (curEmail) localStorage.setItem('vf_gdrive_owner_email', curEmail);
+        }
+
         document.getElementById('app-lock-overlay')?.classList.add('hidden');
         openModal('applock-reset-modal');
         lucide.createIcons();
-      } else {
-        alert("Autentikasi akun Google gagal.");
+      } catch (_) {
+        showAppAlert("Gagal memverifikasi kepemilikan akun Google.");
       }
     }
   });
@@ -104,7 +141,7 @@ function forgotPinViaGoogle() {
 async function submitResetNewPin() {
   const newPin = document.getElementById('reset-new-pin-val')?.value.trim();
   if (!newPin || newPin.length < 4) {
-    alert("PIN minimal 4 angka.");
+    showAppAlert("PIN minimal 4 angka.");
     return;
   }
 
@@ -121,13 +158,14 @@ async function submitResetNewPin() {
   closeModal('applock-reset-modal');
   isAppCurrentlyLocked = false;
   renderAppLockSettingsUI();
-  alert("PIN berhasil direset! Aplikasi telah terbuka.");
+  showAppAlert("PIN berhasil direset! Aplikasi telah terbuka.");
 }
 
 function renderAppLockSettingsUI() {
   const chk = document.getElementById('applock-toggle');
   const badge = document.getElementById('applock-status-badge');
   const detail = document.getElementById('applock-settings-detail');
+  const disabledInfo = document.getElementById('applock-disabled-info');
   const select = document.getElementById('applock-timeout-select');
 
   if (chk) chk.checked = appLockConfig.enabled;
@@ -136,15 +174,17 @@ function renderAppLockSettingsUI() {
   if (appLockConfig.enabled) {
     if (badge) {
       badge.textContent = 'Aktif';
-      badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800';
+      badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200/80 whitespace-nowrap shrink-0';
     }
     if (detail) detail.classList.remove('hidden');
+    if (disabledInfo) disabledInfo.classList.add('hidden');
   } else {
     if (badge) {
       badge.textContent = 'Nonaktif';
-      badge.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500';
+      badge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0';
     }
     if (detail) detail.classList.add('hidden');
+    if (disabledInfo) disabledInfo.classList.remove('hidden');
   }
 }
 
@@ -179,7 +219,7 @@ async function toggleAppLockEnable() {
 async function saveAppLockPin() {
   const pin = document.getElementById('applock-new-pin')?.value.trim();
   if (!pin || pin.length < 4) {
-    alert("PIN minimal 4 angka.");
+    showAppAlert("PIN minimal 4 angka.");
     return;
   }
   const salt = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
@@ -190,7 +230,7 @@ async function saveAppLockPin() {
   setVal('applock-new-pin', '');
   renderAppLockSettingsUI();
   if (typeof persistState === 'function') persistState(true);
-  alert("PIN pengunci aplikasi berhasil diperbarui!");
+  showAppAlert("PIN pengunci aplikasi berhasil diperbarui!", 'PIN Diperbarui');
 }
 
 function updateAppLockTimeout() {
@@ -337,7 +377,7 @@ function updateFsStatusUI(isGranted) {
 
 async function connectFsTarget() {
   if (!('showSaveFilePicker' in window)) {
-    alert('Fitur File System Access API memerlukan browser Chromium (Chrome, Edge, Opera, Brave).');
+    showAppAlert('Fitur File System Access API memerlukan browser Chromium (Chrome, Edge, Opera, Brave).');
     return;
   }
   try {
@@ -358,11 +398,11 @@ async function connectFsTarget() {
     await writeFsAutoBackupFile();
     persistState(false);
     updateFsStatusUI(true);
-    alert(`Berhasil terhubung ke "${handle.name}".`);
+    showAppAlert(`Berhasil terhubung ke "${handle.name}".`, 'Auto-Backup Terhubung');
   } catch(err) {
     if (err.name !== 'AbortError') {
       console.error(err);
-      alert('Gagal menghubungkan file di File Explorer.');
+      showAppAlert('Gagal menghubungkan file di File Explorer.');
     }
   }
 }

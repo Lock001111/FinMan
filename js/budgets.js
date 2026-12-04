@@ -9,14 +9,19 @@ function calculateCategoryAnalytics(catId, targetMonthStr) {
   const refYear = (targetMonth <= 3) ? (targetYear - 1) : targetYear;
   const refYearStr = String(refYear);
 
-  const elapsed = getElapsedMonthsCount(refYear);
+  const elapsed = typeof getElapsedReportingPeriodsCount === 'function'
+    ? getElapsedReportingPeriodsCount(refYear)
+    : getElapsedMonthsCount(refYear);
   const maxAllowed = (refYear === targetYear) ? Math.min(targetMonth, elapsed) : elapsed;
 
   const monthlySpends = [];
   for (let m = 1; m <= maxAllowed; m++) {
     const mKey = `${refYearStr}-${String(m).padStart(2, '0')}`;
     const total = transactions.reduce((sum, tx) => {
-      if (tx.type === 'expense' && tx.date && tx.date.startsWith(mKey)) {
+      const inPeriod = tx.date && (typeof isDateInReportingPeriod === 'function'
+        ? isDateInReportingPeriod(tx.date, mKey)
+        : tx.date.startsWith(mKey));
+      if (tx.type === 'expense' && inPeriod) {
         const entries = typeof getTxCategoryEntries === 'function' ? getTxCategoryEntries(tx) : [{ categoryId: tx.categoryId, amount: tx.amount }];
         const matched = entries.reduce((s, en) => en.categoryId === catId ? s + (parseFloat(en.amount) || 0) : s, 0);
         return sum + matched;
@@ -105,9 +110,24 @@ function renderBudgets() {
   const countEl = document.getElementById('budget-filter-count');
   if (countEl) countEl.textContent = `Menampilkan ${expenseCats.length} kategori`;
 
+  const periodRange = typeof getReportingPeriodRange === 'function' ? getReportingPeriodRange(month) : null;
+  const cycleBadgeEl = document.getElementById('budget-cycle-range-badge');
+  if (cycleBadgeEl) {
+    if (periodRange && periodRange.isCustomCycle) {
+      cycleBadgeEl.textContent = `Siklus ${periodRange.paydayLabel || ('Tgl ' + periodRange.paydayDay)}: ${periodRange.shortRangeLabel}`;
+      cycleBadgeEl.classList.remove('hidden');
+    } else {
+      cycleBadgeEl.classList.add('hidden');
+      cycleBadgeEl.textContent = '';
+    }
+  }
+
   const spending = {};
   transactions.forEach(tx => {
-    if (tx.type === 'expense' && tx.date && tx.date.startsWith(month)) {
+    const inPeriod = tx.date && (typeof isDateInReportingPeriod === 'function'
+      ? isDateInReportingPeriod(tx.date, month)
+      : tx.date.startsWith(month));
+    if (tx.type === 'expense' && inPeriod) {
       const entries = typeof getTxCategoryEntries === 'function' ? getTxCategoryEntries(tx) : [{ categoryId: tx.categoryId, amount: tx.amount }];
       entries.forEach(en => {
         if (en.categoryId) {
@@ -283,8 +303,14 @@ function openSetBudgetModal(selectedCatId = null) {
   const selYear = parts[0] || curYear;
   const selMonth = parts[1] || parseInt(curMonth);
   const monthLabel = `${monthNamesID[selMonth - 1]} ${selYear}`;
+  const periodRange = typeof getReportingPeriodRange === 'function' ? getReportingPeriodRange(targetMonthStr) : null;
 
-  setText('budget-scope-single-text', `Hanya Bulan Ini (${monthLabel})`);
+  setText(
+    'budget-scope-single-text',
+    periodRange && periodRange.isCustomCycle
+      ? `Hanya Periode Ini (${monthLabel}: ${periodRange.shortRangeLabel})`
+      : `Hanya Bulan Ini (${monthLabel})`
+  );
   setText('budget-scope-year-text', `Seluruh 12 Bulan di Tahun ${selYear}`);
 
   // 1. Isi opsi kategori ke dalam dropdown dan pilih kategori target
@@ -397,7 +423,8 @@ function saveBudget(e) {
       for (let m = 1; m <= 12; m++) {
         const mKey = `${selYear}-${String(m).padStart(2, '0')}`;
         if (!budgets[mKey]) budgets[mKey] = {};
-        budgets[mKey][catId] = amount;
+        if (amount <= 0) delete budgets[mKey][catId];
+        else budgets[mKey][catId] = amount;
       }
       budgetHistory.unshift({
         id: 'bh-' + Date.now(),
@@ -409,7 +436,8 @@ function saveBudget(e) {
       });
     } else {
       if (!budgets[targetMonthStr]) budgets[targetMonthStr] = {};
-      budgets[targetMonthStr][catId] = amount;
+      if (amount <= 0) delete budgets[targetMonthStr][catId];
+      else budgets[targetMonthStr][catId] = amount;
 
       budgetHistory.unshift({
         id: 'bh-' + Date.now(),
@@ -443,7 +471,10 @@ function openBudgetHistoryModal() {
     tbody.innerHTML = budgetHistory.map(item => {
       const t = new Date(item.timestamp).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
       const diff = item.newLimit - item.oldLimit;
-      const isRaised = diff > 0;
+      const badgeCls = diff > 0
+        ? 'bg-emerald-100 text-emerald-800'
+        : (diff < 0 ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-600');
+      const diffLabel = diff > 0 ? `+${formatCurrency(diff)}` : (diff < 0 ? formatCurrency(diff) : 'Tetap (Rp 0)');
       const hideHist = isMaskActive(dashPrivacy.expense);
       return `
         <tr class="hover:bg-slate-50 transition">
@@ -453,8 +484,8 @@ function openBudgetHistoryModal() {
           <td class="px-3.5 py-2.5 text-right whitespace-nowrap">
             <span class="text-slate-400 line-through text-[10px] mr-1">${hideHist ? 'Rp ••••••' : formatCurrency(item.oldLimit)}</span>
             <span class="font-bold text-slate-900">${hideHist ? 'Rp ••••••' : formatCurrency(item.newLimit)}</span>
-            <span class="text-[9px] font-extrabold ml-1 px-1.5 py-0.5 rounded ${isRaised ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">
-              ${hideHist ? 'Rp ••••••' : (isRaised ? `+${formatCurrency(diff)}` : formatCurrency(diff))}
+            <span class="text-[9px] font-extrabold ml-1 px-1.5 py-0.5 rounded ${badgeCls}">
+              ${hideHist ? 'Rp ••••••' : diffLabel}
             </span>
           </td>
         </tr>

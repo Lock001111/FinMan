@@ -32,6 +32,300 @@ function parseLocalDate(dateStr) {
   return d;
 }
 
+// --- CUSTOM PAYDAY / REPORTING CYCLE HELPERS ---
+function getCustomPaydayDate() {
+  const raw = (typeof uiPrefs !== 'undefined' && uiPrefs) ? parseInt(uiPrefs.customPaydayDate, 10) : 1;
+  return (!isNaN(raw) && raw >= 1 && raw <= 31) ? raw : 1;
+}
+
+function getCustomPaydaySpec(overrideSpec = null) {
+  let rawMode = 'date';
+  let rawDate = 1;
+  let rawOffset = 1;
+
+  if (typeof overrideSpec === 'number') {
+    rawMode = 'date';
+    rawDate = parseInt(overrideSpec, 10);
+  } else if (typeof overrideSpec === 'string') {
+    const trimmed = overrideSpec.trim();
+    if (trimmed.startsWith('eom:')) {
+      rawMode = 'eom';
+      rawOffset = parseInt(trimmed.slice(4), 10);
+    } else {
+      rawMode = 'date';
+      rawDate = parseInt(trimmed, 10);
+    }
+  } else if (overrideSpec && typeof overrideSpec === 'object') {
+    rawMode = overrideSpec.mode === 'eom' || overrideSpec.customPaydayMode === 'eom' ? 'eom' : 'date';
+    rawDate = parseInt(overrideSpec.date ?? overrideSpec.paydayDay ?? overrideSpec.customPaydayDate ?? 1, 10);
+    rawOffset = parseInt(overrideSpec.eomOffset ?? overrideSpec.paydayEomOffset ?? overrideSpec.customPaydayEomOffset ?? 1, 10);
+  } else if (typeof uiPrefs !== 'undefined' && uiPrefs) {
+    rawMode = uiPrefs.customPaydayMode === 'eom' ? 'eom' : 'date';
+    rawDate = parseInt(uiPrefs.customPaydayDate, 10);
+    rawOffset = parseInt(uiPrefs.customPaydayEomOffset, 10);
+  }
+
+  const mode = rawMode === 'eom' ? 'eom' : 'date';
+  const date = (!isNaN(rawDate) && rawDate >= 1 && rawDate <= 31) ? rawDate : 1;
+  const eomOffset = (!isNaN(rawOffset) && rawOffset >= 0 && rawOffset <= 15) ? rawOffset : 1;
+  const isCustom = mode === 'eom' || date > 1;
+  const optionValue = mode === 'eom' ? `eom:${eomOffset}` : String(date);
+  const shortLabel = mode === 'eom'
+    ? (eomOffset === 0 ? 'Akhir Bulan (H-0)' : `H-${eomOffset} Akhir Bulan`)
+    : (date === 1 ? 'Tgl 1' : `Tgl ${date}`);
+
+  return { mode, date, eomOffset, isCustom, optionValue, shortLabel };
+}
+
+function isCustomPaydayCycleActive(overrideSpec = null) {
+  return Boolean(getCustomPaydaySpec(overrideSpec).isCustom);
+}
+
+function getReportingPeriodRange(monthStr, paydaySpec = null) {
+  const spec = getCustomPaydaySpec(paydaySpec);
+  const fallbackNow = new Date();
+  let y = fallbackNow.getFullYear();
+  let m = fallbackNow.getMonth() + 1;
+  if (typeof monthStr === 'string' && /^\d{4}-\d{2}/.test(monthStr)) {
+    const parts = monthStr.slice(0, 7).split('-').map(Number);
+    if (!isNaN(parts[0]) && parts[0] > 1900) y = parts[0];
+    if (!isNaN(parts[1]) && parts[1] >= 1 && parts[1] <= 12) m = parts[1];
+  }
+  const monthKey = `${y}-${String(m).padStart(2, '0')}`;
+  const mNames = typeof monthNamesID !== 'undefined' ? monthNamesID : ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  const mShort = typeof monthShortID !== 'undefined' ? monthShortID : ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const label = `${mNames[m - 1]} ${y}`;
+
+  if (!spec.isCustom) {
+    const lastDay = new Date(y, m, 0).getDate();
+    const startDate = `${monthKey}-01`;
+    const endDate = `${monthKey}-${String(lastDay).padStart(2, '0')}`;
+    return {
+      monthKey,
+      year: y,
+      month: m,
+      paydayMode: 'date',
+      paydayDay: 1,
+      paydayEomOffset: 0,
+      paydayLabel: 'Tgl 1',
+      isCustomCycle: false,
+      startDate,
+      endDate,
+      daysInPeriod: lastDay,
+      label,
+      shortRangeLabel: `1–${lastDay} ${mShort[m - 1]} ${y}`
+    };
+  }
+
+  const prevMonthFirst = new Date(y, m - 2, 1);
+  const prevY = prevMonthFirst.getFullYear();
+  const prevM = prevMonthFirst.getMonth() + 1;
+  const lastDayPrev = new Date(prevY, prevM, 0).getDate();
+  const lastDayCur = new Date(y, m, 0).getDate();
+
+  let startDay, endDay;
+  if (spec.mode === 'eom') {
+    startDay = Math.max(1, lastDayPrev - spec.eomOffset);
+    const nextStartDay = Math.max(1, lastDayCur - spec.eomOffset);
+    endDay = Math.max(1, nextStartDay - 1);
+  } else {
+    startDay = Math.min(spec.date, lastDayPrev);
+    endDay = Math.max(1, Math.min(spec.date, lastDayCur) - 1);
+  }
+
+  const startDateObj = new Date(prevY, prevM - 1, startDay);
+  startDateObj.setHours(0, 0, 0, 0);
+
+  const endDateObj = new Date(y, m - 1, endDay);
+  endDateObj.setHours(0, 0, 0, 0);
+
+  const daysInPeriod = Math.max(1, Math.round((endDateObj.getTime() - startDateObj.getTime()) / 86400000) + 1);
+  const startDate = getLocalDateStr(startDateObj);
+  const endDate = getLocalDateStr(endDateObj);
+  const prevYearSuffix = (prevY !== y) ? ` ${prevY}` : '';
+  const shortRangeLabel = `${startDay} ${mShort[prevM - 1]}${prevYearSuffix} – ${endDay} ${mShort[m - 1]} ${y}`;
+
+  return {
+    monthKey,
+    year: y,
+    month: m,
+    paydayMode: spec.mode,
+    paydayDay: spec.date,
+    paydayEomOffset: spec.eomOffset,
+    paydayLabel: spec.shortLabel,
+    isCustomCycle: true,
+    startDate,
+    endDate,
+    daysInPeriod,
+    label,
+    shortRangeLabel
+  };
+}
+
+function getReportingYearRange(yearInput, paydaySpec = null) {
+  const spec = getCustomPaydaySpec(paydaySpec);
+  const y = parseInt(yearInput, 10) || new Date().getFullYear();
+  const cycles = [];
+  for (let m = 1; m <= 12; m++) {
+    cycles.push(getReportingPeriodRange(`${y}-${String(m).padStart(2, '0')}`, spec));
+  }
+  const startDate = cycles[0].startDate;
+  const endDate = cycles[11].endDate;
+  const daysInPeriod = Math.max(1, Math.round((parseLocalDate(endDate).getTime() - parseLocalDate(startDate).getTime()) / 86400000) + 1);
+  const mShort = typeof monthShortID !== 'undefined' ? monthShortID : ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const sParts = startDate.split('-').map(Number);
+  const eParts = endDate.split('-').map(Number);
+  const shortRangeLabel = !spec.isCustom
+    ? `1 Jan – 31 Des ${y}`
+    : `${sParts[2]} ${mShort[sParts[1] - 1]} ${sParts[0]} – ${eParts[2]} ${mShort[eParts[1] - 1]} ${eParts[0]}`;
+
+  return {
+    year: y,
+    yearKey: String(y),
+    paydayMode: spec.mode,
+    paydayDay: spec.date,
+    paydayEomOffset: spec.eomOffset,
+    paydayLabel: spec.shortLabel,
+    isCustomCycle: spec.isCustom,
+    startDate,
+    endDate,
+    daysInPeriod,
+    cycles,
+    shortRangeLabel
+  };
+}
+
+function isDateInReportingPeriod(dateStr, periodPrefix, paydaySpec = null) {
+  if (!dateStr || !periodPrefix) return false;
+  const cleanDate = String(dateStr).slice(0, 10);
+  const prefix = String(periodPrefix).trim();
+  const spec = getCustomPaydaySpec(paydaySpec);
+
+  if (/^\d{4}-\d{2}$/.test(prefix)) {
+    if (!spec.isCustom) return cleanDate.startsWith(prefix);
+    const range = getReportingPeriodRange(prefix, spec);
+    return cleanDate >= range.startDate && cleanDate <= range.endDate;
+  }
+  if (/^\d{4}$/.test(prefix)) {
+    if (!spec.isCustom) return cleanDate.startsWith(prefix);
+    const yRange = getReportingYearRange(prefix, spec);
+    return cleanDate >= yRange.startDate && cleanDate <= yRange.endDate;
+  }
+  return cleanDate.startsWith(prefix);
+}
+
+function getReportingPeriodForDate(dateInput = new Date(), paydaySpec = null) {
+  const spec = getCustomPaydaySpec(paydaySpec);
+  const cleanDate = (dateInput instanceof Date)
+    ? getLocalDateStr(dateInput)
+    : String(dateInput || getLocalDateStr()).slice(0, 10);
+  const parts = cleanDate.split('-').map(Number);
+  const y = parts[0] || new Date().getFullYear();
+  const m = parts[1] || (new Date().getMonth() + 1);
+  const curKey = `${y}-${String(m).padStart(2, '0')}`;
+  if (!spec.isCustom) return curKey;
+
+  const nextObj = new Date(y, m, 1);
+  const nextKey = `${nextObj.getFullYear()}-${String(nextObj.getMonth() + 1).padStart(2, '0')}`;
+  const prevObj = new Date(y, m - 2, 1);
+  const prevKey = `${prevObj.getFullYear()}-${String(prevObj.getMonth() + 1).padStart(2, '0')}`;
+
+  if (isDateInReportingPeriod(cleanDate, curKey, spec)) return curKey;
+  if (isDateInReportingPeriod(cleanDate, nextKey, spec)) return nextKey;
+  if (isDateInReportingPeriod(cleanDate, prevKey, spec)) return prevKey;
+  return curKey;
+}
+
+function getCurrentReportingMonthStr(paydaySpec = null) {
+  return getReportingPeriodForDate(getLocalDateStr(), paydaySpec);
+}
+
+function getElapsedReportingPeriodsCount(yearInput, paydaySpec = null) {
+  const y = parseInt(yearInput, 10) || new Date().getFullYear();
+  const spec = getCustomPaydaySpec(paydaySpec);
+  const todayStr = getLocalDateStr();
+  const yRange = getReportingYearRange(y, spec);
+  return yRange.cycles.filter(c => c.startDate <= todayStr).length;
+}
+
+function getRolling12MonthKeys(anchorMonthKey = null, paydaySpec = null) {
+  const spec = getCustomPaydaySpec(paydaySpec);
+  const fallbackMonth = getCurrentReportingMonthStr(spec);
+  const anchor = (typeof anchorMonthKey === 'string' && /^\d{4}-\d{2}/.test(anchorMonthKey))
+    ? anchorMonthKey.slice(0, 7)
+    : fallbackMonth;
+  const parts = anchor.split('-').map(Number);
+  const anchorY = (!isNaN(parts[0]) && parts[0] > 1900) ? parts[0] : new Date().getFullYear();
+  const anchorM = (!isNaN(parts[1]) && parts[1] >= 1 && parts[1] <= 12) ? parts[1] : (new Date().getMonth() + 1);
+  const mShort = typeof monthShortID !== 'undefined' ? monthShortID : ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+
+  const items = [];
+  for (let offset = -11; offset <= 0; offset++) {
+    const d = new Date(anchorY, anchorM - 1 + offset, 1);
+    const y = d.getFullYear();
+    const m = d.getMonth() + 1;
+    const key = `${y}-${String(m).padStart(2, '0')}`;
+    const range = getReportingPeriodRange(key, spec);
+    items.push({
+      key,
+      year: y,
+      month: m,
+      label: `${mShort[m - 1]} ${String(y).slice(-2)}`,
+      fullLabel: `${mShort[m - 1]} ${y}`,
+      range
+    });
+  }
+  return items;
+}
+
+function getAvailableTransactionYears(minRecentYears = 3, paydaySpec = null) {
+  const spec = getCustomPaydaySpec(paydaySpec);
+  const nowY = new Date().getFullYear();
+  const yearSet = new Set();
+  for (let i = minRecentYears - 1; i >= 0; i--) {
+    yearSet.add(nowY - i);
+  }
+  if (typeof transactions !== 'undefined' && Array.isArray(transactions)) {
+    transactions.forEach(tx => {
+      if (!tx || !tx.date) return;
+      const pKey = spec.isCustom ? getReportingPeriodForDate(tx.date, spec) : String(tx.date).slice(0, 7);
+      const y = parseInt(pKey.slice(0, 4), 10);
+      if (!isNaN(y) && y >= 1970 && y <= nowY + 5) {
+        yearSet.add(y);
+      }
+    });
+  }
+  return Array.from(yearSet).sort((a, b) => a - b);
+}
+
+function getPeriodDailyDates(monthKey, paydaySpec = null) {
+  const spec = getCustomPaydaySpec(paydaySpec);
+  const range = getReportingPeriodRange(monthKey, spec);
+  const todayStr = getLocalDateStr();
+  const mShort = typeof monthShortID !== 'undefined' ? monthShortID : ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const startObj = parseLocalDate(range.startDate);
+  const endObj = parseLocalDate(range.endDate);
+  const days = [];
+  const cursor = new Date(startObj.getTime());
+  let guard = 0;
+  while (cursor <= endObj && guard < 40) {
+    const dStr = getLocalDateStr(cursor);
+    const dayNum = cursor.getDate();
+    const monNum = cursor.getMonth() + 1;
+    const label = spec.isCustom ? `${dayNum} ${mShort[monNum - 1]}` : `Tgl ${dayNum}`;
+    days.push({
+      dateStr: dStr,
+      dayNum,
+      label,
+      isFuture: dStr > todayStr
+    });
+    cursor.setDate(cursor.getDate() + 1);
+    guard++;
+  }
+  const elapsedDaysCount = days.filter(d => !d.isFuture).length;
+  return { range, todayStr, days, daysInPeriod: days.length, elapsedDaysCount };
+}
+
 // --- NON-BLOCKING IN-APP TOAST & DIALOG HELPERS ---
 function showAppToast(title, body, options = {}) {
   const stack = document.getElementById('app-toast-stack');
@@ -378,6 +672,7 @@ function compareLabelsAsc(a, b) {
 const SEARCHABLE_SELECT_IDS = [
   'param-filter-category',
   'pref-default-category',
+  'pref-default-income-category',
   'qcat-target-cat',
   'budget-cat-select',
   'tpl-category',
@@ -388,7 +683,27 @@ const SEARCHABLE_SELECT_IDS = [
   'param-modal-subcategory',
   'bulk-edit-category-select',
   'bulk-edit-subcategory-select',
-  'ext-default-expense-cat'
+  'ext-default-expense-cat',
+  'trend-source-select',
+  'trend-cashflow-account',
+  'trend-expense-account-filter',
+  'cmp-account-filter',
+  'trend-custom-param-select',
+  'pref-default-account',
+  'pref-default-income-account',
+  'pref-default-transfer-from',
+  'pref-default-transfer-to',
+  'tx-account',
+  'tx-to-account',
+  'tpl-account',
+  'tpl-to-account',
+  'bulk-edit-account-select',
+  'ext-default-account',
+  'goal-linked-account',
+  'goal-action-account',
+  'inv-linked-account',
+  'rec-history-account-filter',
+  'inv-history-asset-select'
 ];
 
 const searchableSelectState = {};
@@ -493,7 +808,7 @@ function renderSearchableSelectDropdown(selectId) {
     const encId = encodeURIComponent(selectId);
     return `
       <button type="button" data-ss-idx="${idx}"
-        onmousedown="event.preventDefault(); selectSearchableSelectOption(decodeURIComponent('${encId}'), decodeURIComponent('${encVal}'))"
+        onmousedown="event.preventDefault()"
         onclick="selectSearchableSelectOption(decodeURIComponent('${encId}'), decodeURIComponent('${encVal}'))"
         class="w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition text-xs ${
           isHighlighted
@@ -509,9 +824,50 @@ function renderSearchableSelectDropdown(selectId) {
   if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
+function positionSearchableSelectDropdown(selectId) {
+  const dd = document.getElementById(`${selectId}-dropdown`);
+  const inp = document.getElementById(`${selectId}-search`);
+  if (!dd || !inp) return;
+
+  const inpRect = inp.getBoundingClientRect();
+  const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+  let clipTop = 8;
+  let clipBottom = (typeof window !== 'undefined' ? window.innerHeight : 800) - (isMobile ? 74 : 12);
+
+  let parent = inp.parentElement;
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    const cs = window.getComputedStyle(parent);
+    const ovY = cs ? (cs.overflowY || cs.overflow || '') : '';
+    if (/(hidden|auto|scroll|clip)/.test(ovY)) {
+      const pRect = parent.getBoundingClientRect();
+      clipTop = Math.max(clipTop, pRect.top + 4);
+      clipBottom = Math.min(clipBottom, pRect.bottom - 4);
+    }
+    parent = parent.parentElement;
+  }
+
+  const spaceBelow = Math.max(0, clipBottom - inpRect.bottom - 4);
+  const spaceAbove = Math.max(0, inpRect.top - clipTop - 4);
+  const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
+
+  dd.classList.remove('top-full', 'mt-1', 'bottom-full', 'mb-1');
+  if (openUpward) {
+    dd.classList.add('bottom-full', 'mb-1');
+    dd.style.maxHeight = `${Math.max(100, Math.min(192, Math.floor(spaceAbove)))}px`;
+  } else {
+    dd.classList.add('top-full', 'mt-1');
+    dd.style.maxHeight = `${Math.max(100, Math.min(192, Math.floor(spaceBelow)))}px`;
+  }
+}
+
 function closeSearchableSelectDropdown(selectId, restoreDisplay = true) {
   const dd = document.getElementById(`${selectId}-dropdown`);
-  if (dd) dd.classList.add('hidden');
+  if (dd) {
+    dd.classList.add('hidden');
+    dd.classList.remove('bottom-full', 'mb-1');
+    dd.classList.add('top-full', 'mt-1');
+    dd.style.maxHeight = '';
+  }
   const st = getSearchableSelectState(selectId);
   st.searchActive = false;
   st.activeIndex = -1;
@@ -537,6 +893,7 @@ function openSearchableSelectDropdown(selectId) {
 
   st.searchActive = false;
   st.activeIndex = -1;
+  positionSearchableSelectDropdown(selectId);
   dd.classList.remove('hidden');
   renderSearchableSelectDropdown(selectId);
   if (inp && typeof inp.select === 'function') {
@@ -610,20 +967,32 @@ function ensureSearchableSelectCombobox(selectId) {
   }
 
   const wrap = document.createElement('div');
-  const isInlineFilterToolbar = selectId === 'param-filter-category';
-  wrap.className = isInlineFilterToolbar
-    ? 'relative min-w-[160px] sm:min-w-[175px] searchable-select-wrap'
-    : 'relative w-full searchable-select-wrap';
+  const origCls = sel.className || '';
+  const isInlineFilterToolbar = [
+    'param-filter-category',
+    'trend-source-select',
+    'trend-cashflow-account',
+    'trend-expense-account-filter',
+    'cmp-account-filter',
+    'rec-history-account-filter'
+  ].includes(selectId);
+  const hasFlex1 = /\bflex-1\b/.test(origCls);
+  wrap.className = hasFlex1
+    ? 'relative flex-1 min-w-0 searchable-select-wrap'
+    : (isInlineFilterToolbar
+        ? 'relative min-w-[160px] sm:min-w-[185px] searchable-select-wrap'
+        : 'relative w-full searchable-select-wrap');
   wrap.id = `${selectId}-combo-wrap`;
 
-  const origCls = sel.className || '';
-  const hasH9 = /\bh-9\b/.test(origCls);
+  const heightCls = /\bh-8\b/.test(origCls) ? 'h-8' : 'h-9';
   const roundedCls = /\brounded-xl\b/.test(origCls) ? 'rounded-xl' : 'rounded-lg';
   const focusCls = /\bfocus:ring-amber-500\b/.test(origCls)
     ? 'focus:ring-amber-500'
     : (/\bfocus:ring-sky-500\b/.test(origCls)
         ? 'focus:ring-sky-500'
-        : (/\bfocus:ring-teal-500\b/.test(origCls) ? 'focus:ring-teal-500' : 'focus:ring-emerald-500'));
+        : (/\bfocus:ring-indigo-500\b/.test(origCls)
+            ? 'focus:ring-indigo-500'
+            : (/\bfocus:ring-teal-500\b/.test(origCls) ? 'focus:ring-teal-500' : 'focus:ring-emerald-500')));
   const textSizeCls = /\btext-sm\b/.test(origCls) ? 'text-xs sm:text-sm' : 'text-xs';
 
   const inp = document.createElement('input');
@@ -632,7 +1001,7 @@ function ensureSearchableSelectCombobox(selectId) {
   inp.autocomplete = 'off';
   inp.setAttribute('enterkeyhint', 'done');
   inp.placeholder = '-- Pilih / Cari --';
-  inp.className = `w-full ${hasH9 ? 'h-9' : 'h-9'} pl-2.5 pr-7 border border-slate-300 ${roundedCls} bg-white text-slate-800 ${textSizeCls} font-medium outline-none focus:ring-2 ${focusCls} truncate transition`;
+  inp.className = `w-full ${heightCls} pl-2.5 pr-7 border border-slate-300 ${roundedCls} bg-white text-slate-800 ${textSizeCls} font-medium outline-none focus:ring-2 ${focusCls} truncate transition`;
 
   const chevBtn = document.createElement('button');
   chevBtn.type = 'button';
@@ -666,6 +1035,7 @@ function ensureSearchableSelectCombobox(selectId) {
     const st = getSearchableSelectState(selectId);
     st.searchActive = true;
     st.activeIndex = 0;
+    positionSearchableSelectDropdown(selectId);
     dd.classList.remove('hidden');
     renderSearchableSelectDropdown(selectId);
   });

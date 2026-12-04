@@ -46,6 +46,10 @@ const defaultBackupConfig = {
 const defaultTxPreferences = {
   defaultAccountId: 'acc-3',
   defaultCategoryId: 'cat-1',
+  defaultIncomeAccountId: '',
+  defaultIncomeCategoryId: '',
+  defaultTransferFromAccountId: '',
+  defaultTransferToAccountId: '',
   promptCustomParamOnQuickTpl: true
 };
 
@@ -62,6 +66,9 @@ let budgetHistory = [];
 let savingsGoals = [];
 let txTemplates = [];
 let investmentAssets = [];
+let deletedTransactions = [];
+let reconcileLogs = [];
+const TRASH_RETENTION_DAYS = 30;
 
 // State Privasi Dashboard
 let dashPrivacy = {
@@ -85,7 +92,9 @@ const defaultUiPrefs = {
   accentTheme: 'emerald',
   globalPrivacyMasked: false,
   dashboardPieMode: 'donut',
+  customPaydayMode: 'date',
   customPaydayDate: 1,
+  customPaydayEomOffset: 1,
   dismissedTemplateSuggestions: [],
   dashboardLayout: defaultDashboardLayout
 };
@@ -95,8 +104,11 @@ let uiPrefs = JSON.parse(JSON.stringify(defaultUiPrefs));
 function normalizeUiPrefs(raw) {
   const src = (raw && typeof raw === 'object') ? raw : {};
   const validPieMode = (src.dashboardPieMode === 'compare_bar') ? 'compare_bar' : 'donut';
+  const customPaydayMode = (src.customPaydayMode === 'eom') ? 'eom' : 'date';
   const rawPayday = parseInt(src.customPaydayDate, 10);
   const customPaydayDate = (!isNaN(rawPayday) && rawPayday >= 1 && rawPayday <= 31) ? rawPayday : 1;
+  const rawEomOffset = parseInt(src.customPaydayEomOffset, 10);
+  const customPaydayEomOffset = (!isNaN(rawEomOffset) && rawEomOffset >= 0 && rawEomOffset <= 15) ? rawEomOffset : 1;
   const rawDismissed = Array.isArray(src.dismissedTemplateSuggestions) ? src.dismissedTemplateSuggestions : [];
   const dismissedSet = new Set();
   const dismissedTemplateSuggestions = [];
@@ -134,7 +146,9 @@ function normalizeUiPrefs(raw) {
     accentTheme: 'emerald',
     globalPrivacyMasked: Boolean(src.globalPrivacyMasked),
     dashboardPieMode: validPieMode,
+    customPaydayMode,
     customPaydayDate,
+    customPaydayEomOffset,
     dismissedTemplateSuggestions,
     dashboardLayout: normalizedLayout
   };
@@ -256,6 +270,8 @@ function applySettingPrefs(raw) {
   if (typeof applyGoalsCollapseUI === 'function') applyGoalsCollapseUI();
   if (typeof applyInvestmentsCollapseUI === 'function') applyInvestmentsCollapseUI();
   if (typeof applyTemplatesCollapseUI === 'function') applyTemplatesCollapseUI();
+  if (typeof applySettingTxPrefCollapseUI === 'function') applySettingTxPrefCollapseUI();
+  if (typeof applySettingPaydayCollapseUI === 'function') applySettingPaydayCollapseUI();
   if (typeof applySettingBackupCollapseUI === 'function') applySettingBackupCollapseUI();
 }
 	
@@ -384,9 +400,15 @@ let trendEntity = 'category';
 let compareType = 'month';
 let compareEntity = 'category';
 
-let trendAccordionState = { source: false, category: true, class: false };
+let trendAccordionState = { source: false, cashflow: true, category: true, class: false, customParam: false };
 let trendShowAvg = true;
 let trendShowBudget = true;
+let trendShowCumulative = false;
+let trendTop5Only = false;
+let trendSourceScope = 'year';
+let trendClassScope = 'year';
+let trendCashflowScope = 'rolling12';
+let trendShowSavingsRate = true;
 let trendClassChartType = 'bar';
 
 let yearlyCatSort = { by: 'nominal', dir: 'desc' };
@@ -435,7 +457,10 @@ const allModalIds = [
   'bulk-edit-tx-modal',
   'external-import-mapper-modal',
   'reminder-calendar-modal',
-  'quick-tpl-param-modal'
+  'quick-tpl-param-modal',
+  'trash-bin-modal',
+  'reconcile-history-modal',
+  'investment-history-modal'
 ];
 
 // Data Siklus Tagihan Berulang Berbasis Masa Berlaku Hari
@@ -491,11 +516,8 @@ function sanitizeState() {
     c.subcategories.sort((a, b) => a.localeCompare(b, 'id'));
   });
 
-  try {
-    transactions = JSON.parse(localStorage.getItem('vf_idr_transactions')) || defaultTransactions;
-  } catch(e) { transactions = defaultTransactions; }
-  if (!Array.isArray(transactions)) transactions = JSON.parse(JSON.stringify(defaultTransactions));
-  transactions.forEach((t, i) => {
+  const sanitizeTxRecord = (t, i) => {
+    if (!t || typeof t !== 'object') return null;
     if (!t.id) t.id = 'tx-' + (i + 1);
     t.amount = parseFloat(t.amount) || 0;
     t.adminFee = parseFloat(t.adminFee) || 0;
@@ -533,10 +555,20 @@ function sanitizeState() {
       } else {
         delete t.splits;
       }
-      if (!t.categoryId || !categories.some(c => c.id === t.categoryId)) t.categoryId = categories[0].id;
+      if (!t.categoryId || !categories.some(c => c.id === t.categoryId)) {
+        const sameTypeCat = categories.find(c => c.type === t.type);
+        t.categoryId = (sameTypeCat || categories[0]).id;
+      }
     }
     t.tags = typeof normalizeTxTags === 'function' ? normalizeTxTags(t.tags) : (Array.isArray(t.tags) ? t.tags.filter(Boolean) : []);
-  });
+    return t;
+  };
+
+  try {
+    transactions = JSON.parse(localStorage.getItem('vf_idr_transactions')) || defaultTransactions;
+  } catch(e) { transactions = defaultTransactions; }
+  if (!Array.isArray(transactions)) transactions = JSON.parse(JSON.stringify(defaultTransactions));
+  transactions = transactions.map((t, i) => sanitizeTxRecord(t, i)).filter(Boolean);
 
   try {
     budgets = JSON.parse(localStorage.getItem('vf_idr_budgets')) || {};
@@ -577,15 +609,38 @@ function sanitizeState() {
   }
   const activeAccList = accounts.filter(a => !a.isArchived);
   const accFallbackPool = activeAccList.length > 0 ? activeAccList : accounts;
+  const sanitizePrefAcc = (val) => (val && accFallbackPool.some(a => a.id === val)) ? val : '';
+
   if (txPreferences.defaultAccountId === undefined) {
     txPreferences.defaultAccountId = accFallbackPool[0]?.id || '';
-  } else if (txPreferences.defaultAccountId !== '' && !accFallbackPool.some(a => a.id === txPreferences.defaultAccountId)) {
-    txPreferences.defaultAccountId = '';
+  } else {
+    txPreferences.defaultAccountId = sanitizePrefAcc(txPreferences.defaultAccountId);
   }
-  if (txPreferences.defaultCategoryId === undefined) {
-    txPreferences.defaultCategoryId = categories[0]?.id || '';
-  } else if (txPreferences.defaultCategoryId !== '' && !categories.some(c => c.id === txPreferences.defaultCategoryId)) {
+
+  const legacyPrefCat = txPreferences.defaultCategoryId
+    ? categories.find(c => c.id === txPreferences.defaultCategoryId)
+    : null;
+  if (legacyPrefCat && legacyPrefCat.type === 'income') {
+    if (!txPreferences.defaultIncomeCategoryId) {
+      txPreferences.defaultIncomeCategoryId = legacyPrefCat.id;
+    }
     txPreferences.defaultCategoryId = '';
+  }
+
+  if (txPreferences.defaultCategoryId === undefined) {
+    txPreferences.defaultCategoryId = categories.find(c => c.type === 'expense')?.id || '';
+  } else if (txPreferences.defaultCategoryId !== '' && !categories.some(c => c.id === txPreferences.defaultCategoryId && c.type === 'expense')) {
+    txPreferences.defaultCategoryId = '';
+  }
+
+  txPreferences.defaultIncomeAccountId = sanitizePrefAcc(txPreferences.defaultIncomeAccountId);
+  if (txPreferences.defaultIncomeCategoryId !== '' && !categories.some(c => c.id === txPreferences.defaultIncomeCategoryId && c.type === 'income')) {
+    txPreferences.defaultIncomeCategoryId = '';
+  }
+  txPreferences.defaultTransferFromAccountId = sanitizePrefAcc(txPreferences.defaultTransferFromAccountId);
+  txPreferences.defaultTransferToAccountId = sanitizePrefAcc(txPreferences.defaultTransferToAccountId);
+  if (txPreferences.defaultTransferFromAccountId && txPreferences.defaultTransferFromAccountId === txPreferences.defaultTransferToAccountId) {
+    txPreferences.defaultTransferToAccountId = '';
   }
 
   try {
@@ -723,17 +778,116 @@ function sanitizeState() {
     investmentAssets = JSON.parse(localStorage.getItem('vf_investment_assets')) || [];
   } catch (e) { investmentAssets = []; }
   if (!Array.isArray(investmentAssets)) investmentAssets = [];
-  investmentAssets = investmentAssets.filter(a => a && typeof a === 'object').map((a, idx) => ({
-    id: a.id || ('inv-' + Date.now() + '-' + idx),
-    name: String(a.name || 'Aset Investasi').trim(),
-    assetType: String(a.assetType || 'Emas').trim(),
-    initialValue: Math.max(0, parseFloat(a.initialValue) || 0),
-    currentValue: Math.max(0, parseFloat(a.currentValue) || 0),
-    units: String(a.units || '').trim(),
-    linkedAccountId: (a.linkedAccountId && accounts.some(acc => acc.id === a.linkedAccountId)) ? a.linkedAccountId : '',
-    notes: String(a.notes || '').trim(),
-    updatedAt: a.updatedAt || new Date().toISOString()
-  }));
+  investmentAssets = investmentAssets.filter(a => a && typeof a === 'object').map((a, idx) => {
+    const invId = a.id || ('inv-' + Date.now() + '-' + idx);
+    const initVal = Math.max(0, parseFloat(a.initialValue) || 0);
+    const curVal = Math.max(0, parseFloat(a.currentValue) || 0);
+    const updatedAt = a.updatedAt || new Date().toISOString();
+    const rawHist = Array.isArray(a.history) ? a.history : [];
+    const cleanHist = rawHist
+      .filter(h => h && typeof h === 'object' && h.date)
+      .map((h, hIdx) => ({
+        id: h.id || ('invh-' + invId + '-' + hIdx),
+        date: String(h.date).slice(0, 10),
+        value: Math.max(0, parseFloat(h.value) || 0),
+        initialValue: Math.max(0, parseFloat(h.initialValue !== undefined ? h.initialValue : initVal) || 0),
+        note: String(h.note || '').trim()
+      }))
+      .filter(h => /^\d{4}-\d{2}-\d{2}$/.test(h.date))
+      .sort((x, y) => x.date.localeCompare(y.date));
+
+    if (cleanHist.length === 0) {
+      const fallbackDate = /^\d{4}-\d{2}-\d{2}/.test(String(updatedAt)) ? String(updatedAt).slice(0, 10) : getLocalDateStr();
+      cleanHist.push({
+        id: 'invh-' + invId + '-init',
+        date: fallbackDate,
+        value: curVal,
+        initialValue: initVal,
+        note: 'Nilai awal tercatat'
+      });
+    }
+
+    return {
+      id: invId,
+      name: String(a.name || 'Aset Investasi').trim(),
+      assetType: String(a.assetType || 'Emas').trim(),
+      initialValue: initVal,
+      currentValue: curVal,
+      units: String(a.units || '').trim(),
+      linkedAccountId: (a.linkedAccountId && accounts.some(acc => acc.id === a.linkedAccountId)) ? a.linkedAccountId : '',
+      notes: String(a.notes || '').trim(),
+      updatedAt,
+      history: cleanHist
+    };
+  });
+
+  try {
+    deletedTransactions = JSON.parse(localStorage.getItem('vf_deleted_transactions')) || [];
+  } catch (e) { deletedTransactions = []; }
+  if (!Array.isArray(deletedTransactions)) deletedTransactions = [];
+  const nowMs = Date.now();
+  const maxTrashAgeMs = TRASH_RETENTION_DAYS * 86400000;
+  deletedTransactions = deletedTransactions
+    .map((item, idx) => {
+      if (!item || typeof item !== 'object') return null;
+      const cloned = Object.assign({}, item);
+      const delTs = cloned.deletedAt && !isNaN(Date.parse(cloned.deletedAt))
+        ? new Date(cloned.deletedAt).toISOString()
+        : new Date().toISOString();
+      if ((nowMs - Date.parse(delTs)) > maxTrashAgeMs) return null;
+      delete cloned.deletedAt;
+      const sanitizedTx = sanitizeTxRecord(cloned, idx);
+      if (!sanitizedTx) return null;
+      sanitizedTx.deletedAt = delTs;
+      return sanitizedTx;
+    })
+    .filter(Boolean)
+    .sort((a, b) => Date.parse(b.deletedAt) - Date.parse(a.deletedAt));
+
+  try {
+    reconcileLogs = JSON.parse(localStorage.getItem('vf_reconcile_logs')) || [];
+  } catch (e) { reconcileLogs = []; }
+  if (!Array.isArray(reconcileLogs)) reconcileLogs = [];
+  reconcileLogs = reconcileLogs
+    .filter(l => l && typeof l === 'object')
+    .map((l, idx) => {
+      const ts = l.timestamp && !isNaN(Date.parse(l.timestamp)) ? new Date(l.timestamp).toISOString() : new Date().toISOString();
+      const sysBal = parseFloat(l.systemBalance) || 0;
+      const actBal = parseFloat(l.actualBalance) || 0;
+      const diffVal = l.diff !== undefined ? (parseFloat(l.diff) || 0) : (actBal - sysBal);
+      const matchedAcc = accounts.find(a => a.id === l.accountId);
+      return {
+        id: l.id || ('reclog-' + Date.now() + '-' + idx),
+        timestamp: ts,
+        date: l.date ? String(l.date).slice(0, 10) : ts.slice(0, 10),
+        accountId: l.accountId || '',
+        accountName: String(l.accountName || matchedAcc?.name || 'Rekening').trim(),
+        accountType: String(l.accountType || matchedAcc?.type || '-').trim(),
+        systemBalance: sysBal,
+        actualBalance: actBal,
+        diff: diffVal,
+        note: String(l.note || '').trim(),
+        txId: l.txId || ''
+      };
+    })
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+}
+
+function purgeExpiredDeletedTransactions() {
+  if (!Array.isArray(deletedTransactions)) {
+    deletedTransactions = [];
+    return 0;
+  }
+  const nowMs = Date.now();
+  const maxAgeMs = TRASH_RETENTION_DAYS * 86400000;
+  const prevLen = deletedTransactions.length;
+  deletedTransactions = deletedTransactions.filter(item => {
+    if (!item || !item.deletedAt) return false;
+    const ms = Date.parse(item.deletedAt);
+    if (isNaN(ms)) return true;
+    return (nowMs - ms) <= maxAgeMs;
+  });
+  return prevLen - deletedTransactions.length;
 }
 
 sanitizeState();
@@ -960,14 +1114,37 @@ function toggleDashCardPrivacy(type) {
   }
 }
 
-function updateDefaultTxPreferences() {
+function updateDefaultTxPreferences(changedField = '') {
   const accSel = document.getElementById('pref-default-account');
   const catSel = document.getElementById('pref-default-category');
-  if (accSel && catSel) {
-    txPreferences.defaultAccountId = accSel.value;
-    txPreferences.defaultCategoryId = catSel.value;
-    persistState(true);
+  const incAccSel = document.getElementById('pref-default-income-account');
+  const incCatSel = document.getElementById('pref-default-income-category');
+  const trfFromSel = document.getElementById('pref-default-transfer-from');
+  const trfToSel = document.getElementById('pref-default-transfer-to');
+
+  if (accSel) txPreferences.defaultAccountId = accSel.value || '';
+  if (catSel) txPreferences.defaultCategoryId = catSel.value || '';
+  if (incAccSel) txPreferences.defaultIncomeAccountId = incAccSel.value || '';
+  if (incCatSel) txPreferences.defaultIncomeCategoryId = incCatSel.value || '';
+  if (trfFromSel) txPreferences.defaultTransferFromAccountId = trfFromSel.value || '';
+  if (trfToSel) txPreferences.defaultTransferToAccountId = trfToSel.value || '';
+
+  if (txPreferences.defaultTransferFromAccountId && txPreferences.defaultTransferFromAccountId === txPreferences.defaultTransferToAccountId) {
+    if (changedField === 'transferFrom' && trfToSel) {
+      txPreferences.defaultTransferToAccountId = '';
+      trfToSel.value = '';
+      if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('pref-default-transfer-to');
+    } else if (trfFromSel) {
+      txPreferences.defaultTransferFromAccountId = '';
+      trfFromSel.value = '';
+      if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('pref-default-transfer-from');
+    }
+    if (typeof showAppToast === 'function') {
+      showAppToast('Rekening Transfer Disesuaikan', 'Rekening asal dan tujuan transfer default tidak boleh sama.', { tone: 'amber', duration: 2800, dedupeKey: 'tx-pref-transfer-same' });
+    }
   }
+
+  persistState(true);
 }
 
 // --- REPOSITORY PERSISTENCE ---
@@ -989,6 +1166,8 @@ function persistState(triggerAutoBackup = true) {
     localStorage.setItem('vf_savings_goals', JSON.stringify(savingsGoals));
     localStorage.setItem('vf_tx_templates', JSON.stringify(txTemplates));
     localStorage.setItem('vf_investment_assets', JSON.stringify(investmentAssets));
+    localStorage.setItem('vf_deleted_transactions', JSON.stringify(deletedTransactions));
+    localStorage.setItem('vf_reconcile_logs', JSON.stringify(reconcileLogs));
     localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs));
   };
 
@@ -1030,5 +1209,8 @@ function persistState(triggerAutoBackup = true) {
 let pieChartInstance = null;
 let dashYearlyChartInstance = null;
 let sourceTrendChartInstance = null;
+let cashflowTrendChartInstance = null;
 let trendsChartInstance = null;
 let classTrendChartInstance = null;
+let customParamTrendChartInstance = null;
+let investmentHistoryChartInstance = null;

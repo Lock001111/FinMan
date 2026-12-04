@@ -104,8 +104,11 @@ function setDashboardPieMode(mode) {
 }
 
 function renderDashboardFreeCashWidget(totalLiquidNetWorth) {
+  const activePeriodKey = typeof getCurrentReportingMonthStr === 'function'
+    ? getCurrentReportingMonthStr()
+    : `${curYear}-${curMonth}`;
   const summary = typeof getCurrentMonthBillObligationSummary === 'function'
-    ? getCurrentMonthBillObligationSummary(`${curYear}-${curMonth}`)
+    ? getCurrentMonthBillObligationSummary(activePeriodKey)
     : { totalDue: 0, count: 0, items: [] };
   const freeCash = totalLiquidNetWorth - summary.totalDue;
   const billsHiddenFlag = typeof isBillsHidden !== 'undefined' && Boolean(isBillsHidden);
@@ -182,9 +185,14 @@ function renderDashboardSparklines(selectedMonthVal) {
   const monthIdxMap = {};
   months.forEach((m, idx) => monthIdxMap[m] = idx);
 
+  const useCycle = typeof isCustomPaydayCycleActive === 'function'
+    ? isCustomPaydayCycleActive()
+    : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
   transactions.forEach(tx => {
     if (!tx.date || tx.date.length < 7) return;
-    const ym = tx.date.slice(0, 7);
+    const ym = (useCycle && typeof getReportingPeriodForDate === 'function')
+      ? getReportingPeriodForDate(tx.date)
+      : tx.date.slice(0, 7);
     const idx = monthIdxMap[ym];
     if (idx === undefined) return;
     const amt = parseFloat(tx.amount) || 0;
@@ -226,13 +234,43 @@ function renderDashboard() {
     if (!isNaN(parts[0])) selY = parts[0];
     if (!isNaN(parts[1])) selM = parts[1];
   }
-  const selMonthLabel = `${monthNamesID[Math.max(0, Math.min(11, selM - 1))]} ${selY}`;
+  const periodRange = typeof getReportingPeriodRange === 'function'
+    ? getReportingPeriodRange(selectedMonthVal)
+    : {
+        monthKey: selectedMonthVal,
+        year: selY,
+        month: selM,
+        paydayDay: 1,
+        isCustomCycle: false,
+        startDate: `${selectedMonthVal}-01`,
+        endDate: `${selectedMonthVal}-${String(new Date(selY, selM, 0).getDate()).padStart(2, '0')}`,
+        daysInPeriod: new Date(selY, selM, 0).getDate(),
+        label: `${monthNamesID[Math.max(0, Math.min(11, selM - 1))]} ${selY}`,
+        shortRangeLabel: ''
+      };
   const prevDateObj = new Date(selY, selM - 2, 1);
   const prevMonthVal = `${prevDateObj.getFullYear()}-${String(prevDateObj.getMonth() + 1).padStart(2, '0')}`;
+  const prevRange = typeof getReportingPeriodRange === 'function'
+    ? getReportingPeriodRange(prevMonthVal)
+    : { startDate: `${prevMonthVal}-01`, endDate: `${prevMonthVal}-31` };
 
-  setText('dash-month-lbl1', selMonthLabel);
-  setText('dash-month-lbl2', selMonthLabel);
-  setText('dash-pie-month-title', selMonthLabel);
+  const compactLabel = periodRange.isCustomCycle
+    ? `${periodRange.label} (${periodRange.shortRangeLabel})`
+    : periodRange.label;
+  setText('dash-month-lbl1', periodRange.isCustomCycle ? periodRange.shortRangeLabel : periodRange.label);
+  setText('dash-month-lbl2', periodRange.isCustomCycle ? periodRange.shortRangeLabel : periodRange.label);
+  setText('dash-pie-month-title', compactLabel);
+
+  const dashCycleBadge = document.getElementById('dash-cycle-range-badge');
+  if (dashCycleBadge) {
+    if (periodRange.isCustomCycle) {
+      dashCycleBadge.textContent = `Siklus ${periodRange.paydayLabel || ('Tgl ' + periodRange.paydayDay)}: ${periodRange.shortRangeLabel}`;
+      dashCycleBadge.classList.remove('hidden');
+    } else {
+      dashCycleBadge.classList.add('hidden');
+      dashCycleBadge.textContent = '';
+    }
+  }
 
   let totalNetWorth = 0;
   const accountBalances = {};
@@ -245,6 +283,9 @@ function renderDashboard() {
 
   transactions.forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
+    const txDate = tx.date ? String(tx.date).slice(0, 10) : '';
+    const inSelectedPeriod = txDate >= periodRange.startDate && txDate <= periodRange.endDate;
+    const inPrevPeriod = txDate >= prevRange.startDate && txDate <= prevRange.endDate;
 
     if (tx.type === 'income') {
       if (accountBalances[tx.accountId] !== undefined) accountBalances[tx.accountId] += amt;
@@ -254,12 +295,12 @@ function renderDashboard() {
       const fee = parseFloat(tx.adminFee) || 0;
       if (accountBalances[tx.accountId] !== undefined) accountBalances[tx.accountId] -= (amt + fee);
       if (accountBalances[tx.toAccountId] !== undefined) accountBalances[tx.toAccountId] += amt;
-      if (tx.date && tx.date.startsWith(selectedMonthVal) && fee > 0) {
+      if (inSelectedPeriod && fee > 0) {
         monthlyExpense += fee;
       }
     }
 
-    if (tx.date && tx.date.startsWith(selectedMonthVal)) {
+    if (inSelectedPeriod) {
       if (tx.type === 'income') {
         monthlyIncome += amt;
       } else if (tx.type === 'expense') {
@@ -271,7 +312,7 @@ function renderDashboard() {
           }
         });
       }
-    } else if (tx.date && tx.date.startsWith(prevMonthVal) && tx.type === 'expense') {
+    } else if (inPrevPeriod && tx.type === 'expense') {
       const entries = typeof getTxCategoryEntries === 'function' ? getTxCategoryEntries(tx) : [{ categoryId: tx.categoryId, amount: amt }];
       entries.forEach(en => {
         if (en.categoryId) {
@@ -348,19 +389,16 @@ function renderDashboard() {
   }
 
   // ==================== KALKULASI BATAS BELANJA HARIAN ====================
-  const today = new Date();
-  const thisYear = today.getFullYear();
-  const thisMonth = String(today.getMonth() + 1).padStart(2, '0');
-  const isViewingCurrentMonth = (selectedMonthVal === `${thisYear}-${thisMonth}`);
-
-  const parts = selectedMonthVal.split('-').map(Number);
-  const daysInSelectedMonth = new Date(parts[0], parts[1], 0).getDate();
+  const todayStr = getLocalDateStr();
+  const isViewingCurrentPeriod = (todayStr >= periodRange.startDate && todayStr <= periodRange.endDate);
 
   let remainingDays = 1;
-  if (isViewingCurrentMonth) {
-    remainingDays = Math.max(1, daysInSelectedMonth - today.getDate() + 1);
+  if (isViewingCurrentPeriod) {
+    const endObj = parseLocalDate(periodRange.endDate);
+    const todayObj = parseLocalDate(todayStr);
+    remainingDays = Math.max(1, Math.round((endObj.getTime() - todayObj.getTime()) / 86400000) + 1);
   } else {
-    remainingDays = daysInSelectedMonth;
+    remainingDays = periodRange.daysInPeriod;
   }
 
   const monthBudgets = budgets[selectedMonthVal] || {};
@@ -506,7 +544,10 @@ function renderDashboardPie(spendMap, prevSpendMap = {}, selectedMonthVal = dash
             showChartDrillDownModal({
               month: targetMonth || selectedMonthVal,
               category: row.name,
-              type: 'expense'
+              type: 'expense',
+              useReportingCycle: typeof isCustomPaydayCycleActive === 'function'
+                ? isCustomPaydayCycleActive()
+                : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1)
             });
           }
         },
@@ -595,7 +636,10 @@ function renderDashboardPie(spendMap, prevSpendMap = {}, selectedMonthVal = dash
             showChartDrillDownModal({
               month: dashboardSelectedMonth,
               category: catName,
-              type: 'expense'
+              type: 'expense',
+              useReportingCycle: typeof isCustomPaydayCycleActive === 'function'
+                ? isCustomPaydayCycleActive()
+                : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1)
             });
           }
         }
@@ -634,19 +678,37 @@ function renderDashboardYearlyChart() {
     ? isMaskActive(dashPrivacy.income || dashPrivacy.expense)
     : false;
 
-  const elapsed = getElapsedMonthsCount(year);
+  const useCycle = typeof isCustomPaydayCycleActive === 'function'
+    ? isCustomPaydayCycleActive()
+    : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
+  const elapsed = (useCycle && typeof getElapsedReportingPeriodsCount === 'function')
+    ? getElapsedReportingPeriodsCount(year)
+    : getElapsedMonthsCount(year);
   const monthlyIncome = new Array(12).fill(0);
   const monthlyExpense = new Array(12).fill(0);
 
   transactions.forEach(tx => {
     if (!tx.date) return;
-    const d = new Date(tx.date);
-    if (d.getFullYear() === year) {
-      const m = d.getMonth();
-      if (m >= 0 && m < 12) {
-        if (tx.type === 'income') monthlyIncome[m] += parseFloat(tx.amount) || 0;
-        else if (tx.type === 'expense') monthlyExpense[m] += parseFloat(tx.amount) || 0;
-        else if (tx.type === 'transfer') monthlyExpense[m] += (parseFloat(tx.adminFee) || 0);
+    if (useCycle && typeof getReportingPeriodForDate === 'function') {
+      const pKey = getReportingPeriodForDate(tx.date);
+      const pParts = pKey.split('-').map(Number);
+      if (pParts[0] === year) {
+        const m = pParts[1] - 1;
+        if (m >= 0 && m < 12) {
+          if (tx.type === 'income') monthlyIncome[m] += parseFloat(tx.amount) || 0;
+          else if (tx.type === 'expense') monthlyExpense[m] += parseFloat(tx.amount) || 0;
+          else if (tx.type === 'transfer') monthlyExpense[m] += (parseFloat(tx.adminFee) || 0);
+        }
+      }
+    } else {
+      const d = new Date(tx.date);
+      if (d.getFullYear() === year) {
+        const m = d.getMonth();
+        if (m >= 0 && m < 12) {
+          if (tx.type === 'income') monthlyIncome[m] += parseFloat(tx.amount) || 0;
+          else if (tx.type === 'expense') monthlyExpense[m] += parseFloat(tx.amount) || 0;
+          else if (tx.type === 'transfer') monthlyExpense[m] += (parseFloat(tx.adminFee) || 0);
+        }
       }
     }
   });
@@ -698,7 +760,8 @@ function renderDashboardYearlyChart() {
           showChartDrillDownModal({
             month: targetMonthStr,
             type: targetType,
-            category: 'ALL'
+            category: 'ALL',
+            useReportingCycle: useCycle
           });
         }
       },

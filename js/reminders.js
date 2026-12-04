@@ -126,7 +126,10 @@ function getCurrentMonthBillObligationSummary(referenceMonthStr = null) {
       resolved.cycleInterval,
       resolved.dueMonth
     );
-    if (!dueDateStr || !dueDateStr.startsWith(targetMonth)) return;
+    const inPeriod = typeof isDateInReportingPeriod === 'function'
+      ? isDateInReportingPeriod(dueDateStr, targetMonth)
+      : dueDateStr.startsWith(targetMonth);
+    if (!dueDateStr || !inPeriod) return;
     const amt = parseFloat(bill.amount) || 0;
     if (amt <= 0) return;
     const dueDate = parseLocalDate(dueDateStr);
@@ -776,7 +779,7 @@ function renderRecurringCalendarView(targetContainerId = 'rec-calendar-container
                           : 'bg-slate-100 text-slate-800 border-slate-200')));
             const prefix = ev.status === 'paid' ? '✓ ' : '';
             return `
-              <button type="button" onclick="payRecurringBillQuick('${ev.bill.id}')" title="${escapeHtml(ev.bill.name)} (${fmtAmt(ev.amount)}) — Klik untuk catat bayar" class="w-full text-left px-1.5 py-0.5 rounded border text-[9px] font-bold truncate hover:opacity-80 transition ${pillCls}">
+              <button type="button" onclick="payRecurringBillQuick('${ev.bill.id}')" data-tooltip="${escapeHtml(ev.bill.name)} (${fmtAmt(ev.amount)}) — Klik untuk catat bayar" class="w-full text-left px-1.5 py-0.5 rounded border text-[9px] font-bold truncate hover:opacity-80 transition ${pillCls}">
                 ${prefix}${escapeHtml(ev.bill.name)}
               </button>
             `;
@@ -994,7 +997,32 @@ function renderRecurringBillsWidget() {
   if (filterCountEl) filterCountEl.textContent = `Menampilkan ${items.length} reminder`;
 
   if (items.length === 0) {
-    container.innerHTML = `<div class="col-span-full py-8 text-center text-xs text-slate-400 italic">Tidak ada reminder yang cocok dengan filter.</div>`;
+    if (!Array.isArray(recurringBills) || recurringBills.length === 0) {
+      container.innerHTML = `
+        <div class="col-span-full p-5 sm:p-6 text-center space-y-3 border border-dashed border-slate-200 rounded-xl bg-slate-50/70">
+          <div class="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center mx-auto">
+            <i data-lucide="calendar-clock" class="w-5 h-5"></i>
+          </div>
+          <div class="space-y-1">
+            <p class="text-xs sm:text-sm font-bold text-slate-800">Belum ada tagihan berulang atau langganan terdaftar</p>
+            <p class="text-xs text-slate-500 max-w-md mx-auto">Catat tagihan rutin seperti WiFi, listrik, kos, atau langganan streaming agar FinTrack mengingatkan sebelum jatuh tempo dan menghitung total biaya tahunan.</p>
+          </div>
+          <div class="max-w-md mx-auto p-3 rounded-xl bg-white border border-slate-200 text-left text-[11px] text-slate-600 space-y-1 shadow-2xs">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-amber-600 block">Contoh Pengisian</span>
+            <div>• Nama: <strong>Internet WiFi Rumah</strong> • Nominal: <code>Rp 350.000</code></div>
+            <div>• Siklus: <strong>Bulanan (Setiap Tgl 20)</strong> • Pengingat: <strong>Aktif</strong></div>
+          </div>
+          <div class="pt-1">
+            <button type="button" onclick="openRecurringModal()" class="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i> Tambah Tagihan Pertama
+            </button>
+          </div>
+        </div>
+      `;
+    } else {
+      container.innerHTML = `<div class="col-span-full py-8 text-center text-xs text-slate-400 italic">Tidak ada reminder yang cocok dengan filter saat ini.</div>`;
+    }
+    lucide.createIcons();
     return;
   }
 
@@ -1572,6 +1600,7 @@ function saveRecurringBill(e) {
   persistState(true);
   closeModal('recurring-bill-modal');
   renderRecurringBillsWidget();
+  if (typeof renderSubscriptionTrackerCard === 'function') renderSubscriptionTrackerCard();
   if (needsPermissionPrompt) {
     Notification.requestPermission()
       .then(() => checkDueRecurringNotifications({ forceBillId: savedId }))
@@ -1926,6 +1955,7 @@ async function deleteRecurringBill(id) {
     recurringBills = recurringBills.filter(r => String(r.id) !== String(id));
     persistState(true);
     renderRecurringBillsWidget();
+    if (typeof renderSubscriptionTrackerCard === 'function') renderSubscriptionTrackerCard();
   }
 }
 
@@ -2012,4 +2042,301 @@ function applySettingCategoryCollapseUI() {
   }
   lucide.createIcons();
 }
+
+// ==================== RINGKASAN & PELACAK LANGGANAN (SUBSCRIPTION TRACKER) ====================
+let cachedDetectedSubscriptions = [];
+const SUBSCRIPTION_KEYWORD_RE = /\b(netflix|spotify|youtube|icloud|google\s*one|disney|vidio|viu|canva|chatgpt|wifi|indihome|biznet|first\s*media|iconnet|myrepublic|oxygen|gym|fitness|langganan|hosting|domain|adobe|microsoft\s*365|apple\s*music|prime\s*video|crunchyroll|zoom)\b/i;
+
+function computeSubscriptionSummary() {
+  const trackedItems = [];
+  const existingKeys = new Set();
+
+  (recurringBills || []).forEach(bill => {
+    if (!bill) return;
+    const resolved = resolveRecurringCycleInfo(bill);
+    const nameKey = String(bill.name || '').trim().toLowerCase();
+    const subKey = String(bill.subcategory || '').trim().toLowerCase();
+    if (nameKey) existingKeys.add(nameKey);
+    if (subKey && bill.categoryId) existingKeys.add(`${bill.categoryId}|${subKey}`);
+
+    // Abaikan tagihan 1 kali saja atau bernilai 0 dalam perhitungan langganan berulang
+    if (resolved.cycleType === 'once') return;
+    const amount = Math.max(0, parseFloat(bill.amount) || 0);
+    if (amount <= 0) return;
+
+    let monthlyCost = 0;
+    let annualCost = 0;
+    let cycleLabel = '';
+
+    if (resolved.cycleType === 'monthly') {
+      const iv = Math.max(1, resolved.cycleInterval || 1);
+      monthlyCost = amount / iv;
+      annualCost = monthlyCost * 12;
+      cycleLabel = iv > 1 ? `Per ${iv} Bulan` : `Bulanan (Tgl ${resolved.dueDay || '-'})`;
+    } else if (resolved.cycleType === 'yearly') {
+      const iv = Math.max(1, resolved.cycleInterval || 1);
+      annualCost = amount / iv;
+      monthlyCost = annualCost / 12;
+      cycleLabel = iv > 1 ? `Per ${iv} Tahun` : 'Tahunan';
+    } else {
+      const days = Math.max(1, resolved.validityDays || 28);
+      annualCost = amount * (365 / days);
+      monthlyCost = annualCost / 12;
+      cycleLabel = `Siklus ${days} Hari`;
+    }
+
+    const cat = (categories || []).find(c => c.id === bill.categoryId);
+    const nextDue = bill.customDueDate || calcDueDateStr(bill);
+    const excluded = Boolean(bill.excludeFromSubscription);
+
+    trackedItems.push({
+      id: String(bill.id),
+      name: bill.name || bill.subcategory || 'Langganan',
+      categoryId: bill.categoryId || '',
+      catName: cat ? cat.name : '-',
+      subcategory: bill.subcategory || '',
+      amount,
+      monthlyCost: Math.round(monthlyCost),
+      annualCost: Math.round(annualCost),
+      cycleType: resolved.cycleType,
+      cycleLabel,
+      nextDue,
+      excluded
+    });
+  });
+
+  // Urutkan: yang aktif dulu berdasarkan biaya tahunan terbesar, lalu yang dikecualikan
+  trackedItems.sort((a, b) => {
+    if (a.excluded !== b.excluded) return a.excluded ? 1 : -1;
+    return b.annualCost - a.annualCost;
+  });
+
+  const activeItems = trackedItems.filter(it => !it.excluded);
+  const totalMonthly = activeItems.reduce((s, it) => s + it.monthlyCost, 0);
+  const totalAnnual = activeItems.reduce((s, it) => s + it.annualCost, 0);
+
+  // Deteksi kandidat langganan dari riwayat transaksi yang belum terdaftar sebagai Tagihan Berulang
+  const candidateMap = new Map();
+  const sortedTxs = [...(transactions || [])]
+    .filter(tx => tx && tx.type === 'expense')
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  sortedTxs.forEach(tx => {
+    const amt = parseFloat(tx.amount) || 0;
+    if (amt <= 0) return;
+    const subLower = String(tx.subcategory || '').trim().toLowerCase();
+    if (subLower === 'rekonsiliasi') return;
+
+    const noteStr = String(tx.note || '').trim();
+    const noteLower = noteStr.toLowerCase();
+    const cat = (categories || []).find(c => c.id === tx.categoryId);
+    const tags = typeof normalizeTxTags === 'function' ? normalizeTxTags(tx.tags) : (Array.isArray(tx.tags) ? tx.tags : []);
+    const hasSubTag = tags.some(t => /langganan|subscription/i.test(String(t)));
+    const isPeriodicCat = cat && cat.expenseClass === 'periodic';
+    const matchesKw = SUBSCRIPTION_KEYWORD_RE.test(noteStr) || SUBSCRIPTION_KEYWORD_RE.test(tx.subcategory || '');
+
+    if (!matchesKw && !hasSubTag && !(isPeriodicCat && (noteStr || subLower))) return;
+
+    // Lewati bila sudah ada di recurringBills
+    if (noteLower && existingKeys.has(noteLower)) return;
+    if (tx.categoryId && subLower && existingKeys.has(`${tx.categoryId}|${subLower}`)) return;
+    for (const key of existingKeys) {
+      if (!key.includes('|') && key.length >= 4 && noteLower && (noteLower.includes(key) || key.includes(noteLower))) {
+        return;
+      }
+    }
+
+    const dedupeKey = `${tx.categoryId || ''}|${subLower || noteLower}`;
+    if (!candidateMap.has(dedupeKey)) {
+      const displayName = noteStr || tx.subcategory || (cat ? cat.name : 'Langganan');
+      candidateMap.set(dedupeKey, {
+        name: displayName,
+        amount: Math.round(amt),
+        categoryId: tx.categoryId || '',
+        catName: cat ? cat.name : '-',
+        subcategory: tx.subcategory || '',
+        lastDate: tx.date || ''
+      });
+    }
+  });
+
+  const detected = Array.from(candidateMap.values()).slice(0, 4);
+
+  return {
+    items: trackedItems,
+    activeCount: activeItems.length,
+    totalMonthly: Math.round(totalMonthly),
+    totalAnnual: Math.round(totalAnnual),
+    detected
+  };
+}
+
+function toggleBillSubscriptionExclude(billId) {
+  const bill = (recurringBills || []).find(r => String(r.id) === String(billId));
+  if (!bill) return;
+  bill.excludeFromSubscription = !Boolean(bill.excludeFromSubscription);
+  persistState(true);
+  renderSubscriptionTrackerCard();
+}
+
+function openDetectedSubscriptionQuickAdd(idx) {
+  const cand = cachedDetectedSubscriptions[idx];
+  if (!cand || typeof openRecurringModal !== 'function') return;
+
+  openRecurringModal(null);
+
+  if (cand.categoryId) {
+    setVal('rec-category', cand.categoryId);
+    populateSubcategoryOptionsForReminder(cand.categoryId, cand.subcategory || '');
+  }
+  setVal('rec-name', cand.name);
+  setVal('rec-amount', formatNumberWithDots(cand.amount));
+  if (cand.lastDate) {
+    setVal('rec-last-paid', cand.lastDate);
+  }
+
+  const radioMonthly = document.querySelector('input[name="rec-cycle-choice"][value="monthly"]');
+  if (radioMonthly) {
+    radioMonthly.checked = true;
+    onRecCycleChoiceChange('monthly');
+  }
+  const lastDay = cand.lastDate ? parseInt(cand.lastDate.slice(8, 10), 10) : new Date().getDate();
+  if (!isNaN(lastDay) && lastDay >= 1 && lastDay <= 31) {
+    setVal('rec-due-day', String(lastDay));
+  }
+  setVal('rec-monthly-interval', '1');
+  if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('rec-category');
+    syncSearchableSelectDisplay('rec-subcategory');
+  }
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function renderSubscriptionTrackerCard() {
+  const sectionEl = document.getElementById('ana-subscriptions-section');
+  if (!sectionEl) return;
+
+  const summary = computeSubscriptionSummary();
+  cachedDetectedSubscriptions = summary.detected;
+
+  const isMasked = typeof isMaskActive === 'function'
+    ? isMaskActive(typeof isBillsHidden !== 'undefined' ? isBillsHidden : false)
+    : false;
+  const fmtAmt = (val) => isMasked ? 'Rp ••••••' : formatCurrency(val);
+
+  const activeOrTrackedHtml = summary.items.length > 0 ? `
+    <div class="divide-y divide-slate-100 rounded-xl border border-slate-200/80 bg-slate-50/50 overflow-hidden">
+      ${summary.items.map(item => {
+        const dueDisplay = item.nextDue
+          ? parseLocalDate(item.nextDue).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
+          : '-';
+        return `
+          <div class="p-3 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${item.excluded ? 'opacity-60 bg-slate-50' : 'bg-white'}">
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-xs sm:text-sm font-bold text-slate-900 truncate">${escapeHtml(item.name)}</span>
+                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">${escapeHtml(item.cycleLabel)}</span>
+                ${item.excluded ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">Dikecualikan</span>' : ''}
+              </div>
+              <div class="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap">
+                <span>${escapeHtml(item.catName)}${item.subcategory ? ' • ' + escapeHtml(item.subcategory) : ''}</span>
+                <span class="text-slate-300">•</span>
+                <span>Jatuh tempo: <strong class="text-slate-700">${escapeHtml(dueDisplay)}</strong></span>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+              <div class="text-left sm:text-right tabular-nums">
+                <div class="text-xs sm:text-sm font-extrabold text-slate-900">${fmtAmt(item.monthlyCost)}<span class="text-[10px] font-medium text-slate-400"> / bln</span></div>
+                <div class="text-[11px] text-slate-500">${fmtAmt(item.annualCost)} / thn</div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="toggleBillSubscriptionExclude('${escapeHtml(item.id)}')" data-tooltip="${item.excluded ? 'Masukkan kembali ke ringkasan langganan' : 'Kecualikan dari total langganan'}" class="h-8 px-2.5 rounded-lg border text-[11px] font-semibold transition whitespace-nowrap ${item.excluded ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200'}">
+                  ${item.excluded ? 'Sertakan' : 'Kecualikan'}
+                </button>
+                <button type="button" onclick="openRecurringModal('${escapeHtml(item.id)}')" data-tooltip="Ubah tagihan" aria-label="Ubah tagihan" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-emerald-50 hover:text-emerald-700 transition shrink-0">
+                  <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  ` : `
+    <div class="p-5 text-center space-y-2.5 border border-dashed border-slate-200 rounded-xl bg-slate-50/60">
+      <p class="text-xs font-bold text-slate-700">Belum ada langganan atau tagihan rutin yang dilacak</p>
+      <p class="text-[11px] text-slate-500 max-w-md mx-auto">Tambahkan WiFi, listrik, kos, atau langganan streaming ke Pengingat Tagihan Berulang agar akumulasi beban bulanan &amp; tahunan Anda langsung terhitung otomatis di sini.</p>
+      <button type="button" onclick="openRecurringModal()" class="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition">
+        <i data-lucide="plus" class="w-3.5 h-3.5"></i> Tambah Langganan / Tagihan
+      </button>
+    </div>
+  `;
+
+  const detectedHtml = summary.detected.length > 0 ? `
+    <div class="p-3.5 rounded-xl border border-amber-200 bg-amber-50/60 space-y-2.5">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="flex items-center gap-2">
+          <i data-lucide="sparkles" class="w-4 h-4 text-amber-600 shrink-0"></i>
+          <span class="text-xs font-bold text-amber-950">Terdeteksi dari Riwayat Transaksi (${summary.detected.length})</span>
+        </div>
+        <span class="text-[11px] text-amber-800">Klik + Lacak untuk memantau biaya rutin ini.</span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+        ${summary.detected.map((cand, idx) => `
+          <div class="p-2.5 rounded-xl bg-white border border-amber-200/70 flex items-center justify-between gap-2 shadow-2xs">
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(cand.name)}</div>
+              <div class="text-[11px] text-slate-500 truncate">${escapeHtml(cand.catName)}${cand.subcategory ? ' • ' + escapeHtml(cand.subcategory) : ''} • <strong class="text-slate-700">${fmtAmt(cand.amount)}</strong></div>
+            </div>
+            <button type="button" onclick="openDetectedSubscriptionQuickAdd(${idx})" class="h-7 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0 transition whitespace-nowrap">
+              <i data-lucide="plus" class="w-3 h-3"></i> Lacak
+            </button>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  ` : '';
+
+  sectionEl.innerHTML = `
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div>
+        <h3 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+          <i data-lucide="repeat" class="w-5 h-5 text-indigo-600 shrink-0"></i>
+          <span>Ringkasan &amp; Pelacak Langganan (Subscription Tracker)</span>
+        </h3>
+        <p class="text-xs text-slate-500 mt-0.5">Akumulasi biaya komitmen rutin per bulan dan per tahun agar evaluasi efisiensi langganan lebih mudah.</p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" onclick="openRecurringModal()" class="h-8 px-3 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i> Tambah Tagihan
+        </button>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1">
+        <span class="text-[11px] font-semibold text-slate-400 block uppercase">Total Langganan / Bulan</span>
+        <div class="text-lg font-extrabold text-indigo-700 tabular-nums">${fmtAmt(summary.totalMonthly)}</div>
+        <span class="text-[10px] text-slate-500">Rata-rata komitmen bulanan</span>
+      </div>
+      <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1">
+        <span class="text-[11px] font-semibold text-slate-400 block uppercase">Total Langganan / Tahun</span>
+        <div class="text-lg font-extrabold text-rose-600 tabular-nums">${fmtAmt(summary.totalAnnual)}</div>
+        <span class="text-[10px] text-slate-500">Proyeksi beban 12 bulan</span>
+      </div>
+      <div class="p-3.5 bg-indigo-50/60 rounded-xl border border-indigo-200 space-y-1">
+        <span class="text-[11px] font-bold text-indigo-900 block uppercase">Langganan Aktif Dilacak</span>
+        <div class="text-lg font-black text-indigo-950 tabular-nums">${summary.activeCount} Item</div>
+        <span class="text-[10px] text-indigo-700">Diurutkan dari beban tahunan terbesar</span>
+      </div>
+    </div>
+
+    ${activeOrTrackedHtml}
+    ${detectedHtml}
+  `;
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
 	

@@ -52,7 +52,9 @@ function getPreviousPeriodPrefixes(scope, filterPrefix) {
 
 function computePeriodCashflowSummary(prefix) {
   if (!prefix) return null;
-  const txs = transactions.filter(t => t.date && t.date.startsWith(prefix));
+  const txs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+    ? isDateInReportingPeriod(t.date, prefix)
+    : t.date.startsWith(prefix)));
   let totalInflow = 0;
   let totalOutflow = 0;
   const expCatSums = {};
@@ -131,7 +133,7 @@ function formatCompareBadgeHtml(tagLabel, curVal, prevSummary, prevVal, opts = {
     ? 'bg-slate-100 text-slate-600'
     : (isGood ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70' : 'bg-rose-50 text-rose-700 border border-rose-200/70');
   const arrow = Math.abs(diff) < 1 ? '=' : (diff > 0 ? '↑' : '↓');
-  return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded ${tone} font-bold" title="Selisih: ${diff >= 0 ? '+' : '-'}${formatCurrency(Math.abs(diff))}">${escapeHtml(tagLabel)}: ${arrow} ${pctText}</span>`;
+  return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded ${tone} font-bold" data-tooltip="Selisih: ${diff >= 0 ? '+' : '-'}${formatCurrency(Math.abs(diff))}">${escapeHtml(tagLabel)}: ${arrow} ${pctText}</span>`;
 }
 
 function renderAnalysisView() {
@@ -142,7 +144,25 @@ function renderAnalysisView() {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
 
-  const periodTxs = transactions.filter(t => t.date && t.date.startsWith(filterPrefix));
+  const paydaySpec = typeof getCustomPaydaySpec === 'function' ? getCustomPaydaySpec() : null;
+  const useCycle = paydaySpec ? paydaySpec.isCustom : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
+  const anaCycleBadge = document.getElementById('ana-cycle-range-badge');
+  if (anaCycleBadge) {
+    if (useCycle && typeof getReportingPeriodRange === 'function' && typeof getReportingYearRange === 'function') {
+      const rangeInfo = analysisScope === 'month'
+        ? getReportingPeriodRange(filterPrefix, paydaySpec)
+        : getReportingYearRange(filterPrefix, paydaySpec);
+      anaCycleBadge.textContent = `Siklus ${rangeInfo.paydayLabel || ('Tgl ' + rangeInfo.paydayDay)}: ${rangeInfo.shortRangeLabel}`;
+      anaCycleBadge.classList.remove('hidden');
+    } else {
+      anaCycleBadge.classList.add('hidden');
+      anaCycleBadge.textContent = '';
+    }
+  }
+
+  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+    ? isDateInReportingPeriod(t.date, filterPrefix, paydaySpec)
+    : t.date.startsWith(filterPrefix)));
 
   let totalInflow = 0;
   let totalOutflow = 0;
@@ -399,7 +419,9 @@ function renderAnalysisView() {
 
   // Biaya hidup wajib per bulan = Pengeluaran Tetap + Pengeluaran Berkala (dibagi bulan berjalan jika mode tahunan)
   const emergencyDivisor = analysisScope === 'year'
-    ? Math.max(1, getElapsedMonthsCount(parseInt(filterPrefix) || curYear))
+    ? Math.max(1, typeof getElapsedReportingPeriodsCount === 'function'
+        ? getElapsedReportingPeriodsCount(parseInt(filterPrefix) || curYear)
+        : getElapsedMonthsCount(parseInt(filterPrefix) || curYear))
     : 1;
   const mandatoryMonthlyCost = ((fixedExpense + periodicExpense) || totalOutflow || emergencyDivisor) / emergencyDivisor;
   const survivalMonths = Math.max(0, (totalLiquidAssets / mandatoryMonthlyCost)).toFixed(1);
@@ -466,6 +488,7 @@ function renderAnalysisView() {
 
   renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary);
   renderAnalysisTagSummary(filterPrefix, periodTxs);
+  if (typeof renderSubscriptionTrackerCard === 'function') renderSubscriptionTrackerCard();
   lucide.createIcons();
 }
 
@@ -505,9 +528,12 @@ function renderAnalysisTagSummary(filterPrefix, periodTxs) {
 
   sectionEl.classList.remove('hidden');
   listEl.innerHTML = sortedTags.map(t => {
+    const useCycle = typeof isCustomPaydayCycleActive === 'function'
+      ? isCustomPaydayCycleActive()
+      : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
     const paramStr = analysisScope === 'year'
-      ? `{ tag: '${escapeHtml(t.name)}', year: '${escapeHtml(filterPrefix)}' }`
-      : `{ tag: '${escapeHtml(t.name)}', month: '${escapeHtml(filterPrefix)}' }`;
+      ? `{ tag: '${escapeHtml(t.name)}', year: '${escapeHtml(filterPrefix)}', useReportingCycle: ${useCycle} }`
+      : `{ tag: '${escapeHtml(t.name)}', month: '${escapeHtml(filterPrefix)}', useReportingCycle: ${useCycle} }`;
     return `
       <div onclick="drillDownToTransactions(${paramStr})" class="p-3.5 rounded-xl border border-indigo-100 bg-indigo-50/40 hover:bg-indigo-50 cursor-pointer transition space-y-2">
         <div class="flex items-center justify-between gap-2 min-w-0">
@@ -548,7 +574,9 @@ function toggleAnalysisCategoryExpand(catId) {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
 
-  const periodTxs = transactions.filter(t => t.date && t.date.startsWith(filterPrefix));
+  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+    ? isDateInReportingPeriod(t.date, filterPrefix)
+    : t.date.startsWith(filterPrefix)));
   const cmpPrefixes = getPreviousPeriodPrefixes(analysisScope, filterPrefix);
   const momSummary = (analysisScope === 'month' && cmpPrefixes.momPrefix)
     ? computePeriodCashflowSummary(cmpPrefixes.momPrefix)
@@ -594,7 +622,10 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = nu
     const parts = filterPrefix.split('-').map(Number);
     const selYear = parts[0] || curYear;
     const selMonth = parts[1] || parseInt(curMonth);
-    const monthLabel = `${monthNamesID[selMonth - 1]} ${selYear}`;
+    const periodRange = typeof getReportingPeriodRange === 'function' ? getReportingPeriodRange(filterPrefix) : null;
+    const monthLabel = periodRange && periodRange.isCustomCycle
+      ? `${monthNamesID[selMonth - 1]} ${selYear} (${periodRange.shortRangeLabel})`
+      : `${monthNamesID[selMonth - 1]} ${selYear}`;
 
     if (titleEl) titleEl.innerHTML = `<i data-lucide="pie-chart" class="w-4 h-4 text-emerald-600 inline mr-1"></i> Rincian Kategori & Subkategori (${monthLabel})`;
     if (subEl) subEl.textContent = 'Klik baris kategori untuk melihat subkategori. Biaya admin transfer & transaksi split dihitung akurat.';
@@ -801,15 +832,23 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = nu
   } else {
     // Mode Tahunan
     const targetYear = filterPrefix || String(curYear);
-    if (titleEl) titleEl.innerHTML = `<i data-lucide="calendar" class="w-4 h-4 text-emerald-600 inline mr-1"></i> Rangkuman Arus Kas 12 Bulan (Tahun ${targetYear})`;
-    if (subEl) subEl.textContent = 'Klik pada baris bulan untuk melihat analisis mendalam bulan tersebut.';
+    const paydaySpec = typeof getCustomPaydaySpec === 'function' ? getCustomPaydaySpec() : null;
+    const useCycle = paydaySpec ? paydaySpec.isCustom : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
+    const yrRange = typeof getReportingYearRange === 'function' ? getReportingYearRange(targetYear, paydaySpec) : null;
+    if (titleEl) titleEl.innerHTML = `<i data-lucide="calendar" class="w-4 h-4 text-emerald-600 inline mr-1"></i> Rangkuman Arus Kas 12 ${useCycle ? 'Siklus' : 'Bulan'} (Tahun ${targetYear})`;
+    if (subEl) subEl.textContent = useCycle
+      ? `Setiap baris mengikuti siklus ${paydaySpec ? paydaySpec.shortLabel : 'gajian kustom'}. Klik baris untuk melihat analisis mendalam.`
+      : 'Klik pada baris bulan untuk melihat analisis mendalam bulan tersebut.';
     if (badgeEl) badgeEl.textContent = 'Mode Tahunan';
 
     const monthRows = [];
     for (let m = 1; m <= 12; m++) {
       const mKey = `${targetYear}-${String(m).padStart(2, '0')}`;
+      const cRange = yrRange ? yrRange.cycles[m - 1] : null;
       let mIn = 0, mOut = 0;
-      transactions.filter(t => t.date && t.date.startsWith(mKey)).forEach(t => {
+      transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+        ? isDateInReportingPeriod(t.date, mKey, paydaySpec)
+        : t.date.startsWith(mKey))).forEach(t => {
         const amt = parseFloat(t.amount) || 0;
         if (t.type === 'income') mIn += amt;
         else if (t.type === 'expense') mOut += amt;
@@ -818,16 +857,28 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = nu
         }
       });
       const mNet = mIn - mOut;
-      monthRows.push({ mNum: m, mName: monthNamesID[m - 1], in: mIn, out: mOut, net: mNet });
+      monthRows.push({
+        mNum: m,
+        mName: monthNamesID[m - 1],
+        shortRange: (useCycle && cRange) ? cRange.shortRangeLabel : '',
+        in: mIn,
+        out: mOut,
+        net: mNet
+      });
     }
 
     const targetYearNum = parseInt(targetYear) || curYear;
-    const elapsed = getElapsedMonthsCount(targetYearNum);
+    const elapsed = typeof getElapsedReportingPeriodsCount === 'function'
+      ? getElapsedReportingPeriodsCount(targetYearNum, paydaySpec)
+      : getElapsedMonthsCount(targetYearNum);
     const divisor = Math.max(1, elapsed);
 
     const yearCatTotals = {};
     transactions.forEach(tx => {
-      if (!tx.date || !tx.date.startsWith(targetYear) || tx.type === 'transfer') return;
+      const inYear = tx.date && (typeof isDateInReportingPeriod === 'function'
+        ? isDateInReportingPeriod(tx.date, targetYear, paydaySpec)
+        : tx.date.startsWith(targetYear));
+      if (!inYear || tx.type === 'transfer') return;
       getTxCategoryEntries(tx).forEach(en => {
         const cat = resolveEffectiveTxCategory(tx.type, en.categoryId);
         const cid = cat ? cat.id : en.categoryId;
@@ -841,9 +892,9 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = nu
       return { id: c.id, name: c.name, type: c.type, total: totalCatSpend, avg: avgSpend };
     });
 
-		const avgSubtitle = (targetYearNum === new Date().getFullYear() && elapsed < 12)
-      ? `Total nominal dibagi ${elapsed} bulan yang telah berjalan.`
-      : `Total nominal tahunan dibagi 12 bulan sebagai referensi anggaran.`;
+		const avgSubtitle = (elapsed < 12 && elapsed > 0)
+      ? `Total nominal dibagi ${elapsed} ${useCycle ? 'siklus' : 'bulan'} yang telah berjalan.`
+      : `Total nominal tahunan dibagi 12 ${useCycle ? 'siklus' : 'bulan'} sebagai referensi anggaran.`;
 
     catAverages.sort((a, b) => {
       if (yearlyCatSort.by === 'name') {
@@ -858,7 +909,7 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = nu
         <table class="w-full text-left text-xs text-slate-700">
           <thead class="bg-slate-50 uppercase text-[10px] text-slate-400 border-b border-slate-200">
             <tr>
-              <th class="px-3.5 py-2.5">Bulan</th>
+              <th class="px-3.5 py-2.5">${useCycle ? 'Periode Siklus' : 'Bulan'}</th>
               <th class="px-3.5 py-2.5 text-right">Pemasukan</th>
               <th class="px-3.5 py-2.5 text-right">Pengeluaran</th>
               <th class="px-3.5 py-2.5 text-right">Arus Kas Bersih</th>
@@ -868,8 +919,9 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = nu
           <tbody class="divide-y divide-slate-100">
             ${monthRows.map(r => `
               <tr onclick="drillDownToAnalysisMonth('${targetYear}', ${r.mNum})" class="hover:bg-emerald-50/70 cursor-pointer transition group">
-                <td class="px-3.5 py-2.5 font-bold text-slate-800 flex items-center gap-1.5">
-                  <span class="group-hover:text-emerald-700">${r.mName}</span>
+                <td class="px-3.5 py-2.5 font-bold text-slate-800">
+                  <span class="group-hover:text-emerald-700 block">${r.mName}</span>
+                  ${r.shortRange ? `<span class="text-[10px] font-medium text-slate-400 block">${escapeHtml(r.shortRange)}</span>` : ''}
                 </td>
                 <td class="px-3.5 py-2.5 text-right text-emerald-600 font-semibold">${isMaskActive(dashPrivacy.income) ? 'Rp ••••••' : `+${formatCurrency(r.in)}`}</td>
                 <td class="px-3.5 py-2.5 text-right text-rose-600 font-semibold">${isMaskActive(dashPrivacy.expense) ? 'Rp ••••••' : `-${formatCurrency(r.out)}`}</td>
@@ -944,7 +996,9 @@ function toggleHabitHighlight(itemName) {
   } else {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
-  const periodTxs = transactions.filter(t => t.date && t.date.startsWith(filterPrefix));
+  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+    ? isDateInReportingPeriod(t.date, filterPrefix)
+    : t.date.startsWith(filterPrefix)));
 
   renderAnalysisCalendarDots(filterPrefix, periodTxs);
   renderAnalysisHabitTracker(periodTxs);
@@ -958,7 +1012,9 @@ function clearHabitHighlight() {
   } else {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
-  const periodTxs = transactions.filter(t => t.date && t.date.startsWith(filterPrefix));
+  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+    ? isDateInReportingPeriod(t.date, filterPrefix)
+    : t.date.startsWith(filterPrefix)));
 
   renderAnalysisCalendarDots(filterPrefix, periodTxs);
   renderAnalysisHabitTracker(periodTxs);
@@ -983,12 +1039,18 @@ function renderAnalysisCalendarDots(filterPrefix, periodTxs) {
   if (weekdaysEl) weekdaysEl.classList.remove('hidden');
   grid.className = 'grid grid-cols-7 gap-1.5 pt-1';
 
+  const periodRange = typeof getReportingPeriodRange === 'function' ? getReportingPeriodRange(filterPrefix) : null;
   const parts = filterPrefix.split('-').map(Number);
   const year = parts[0] || curYear;
   const month = (parts[1] || parseInt(curMonth)) - 1;
 
   // 1. Tampilkan Nama Bulan & Tahun secara dinamis pada Header Kalender
-  setText('ana-calendar-month-year', `${monthNamesID[month]} ${year}`);
+  setText(
+    'ana-calendar-month-year',
+    periodRange && periodRange.isCustomCycle
+      ? `${monthNamesID[month]} ${year} (${periodRange.shortRangeLabel})`
+      : `${monthNamesID[month]} ${year}`
+  );
 
   // 2. Kelola Banner Sorotan
   const highlightBanner = document.getElementById('ana-calendar-highlight-banner');
@@ -1002,8 +1064,13 @@ function renderAnalysisCalendarDots(filterPrefix, periodTxs) {
     }
   }
 
-  const firstDayIdx = (new Date(year, month, 1).getDay() + 6) % 7; // Mulai Senin (0=Senin, 6=Minggu)
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const startDateObj = periodRange
+    ? parseLocalDate(periodRange.startDate)
+    : new Date(year, month, 1);
+  const totalDays = periodRange
+    ? periodRange.daysInPeriod
+    : new Date(year, month + 1, 0).getDate();
+  const firstDayIdx = (startDateObj.getDay() + 6) % 7; // Mulai Senin (0=Senin, 6=Minggu)
 
   // Kumpulkan transaksi per tanggal
   const dayTransactionsMap = {};
@@ -1028,8 +1095,12 @@ function renderAnalysisCalendarDots(filterPrefix, periodTxs) {
     html += `<div class="h-11 rounded-xl bg-slate-50/40 opacity-30"></div>`;
   }
 
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const isCustomCycle = Boolean(periodRange && periodRange.isCustomCycle);
+  for (let offset = 0; offset < totalDays; offset++) {
+    const curDateObj = new Date(startDateObj.getFullYear(), startDateObj.getMonth(), startDateObj.getDate() + offset);
+    const dStr = getLocalDateStr(curDateObj);
+    const d = curDateObj.getDate();
+    const mIdx = curDateObj.getMonth();
     const data = dayTransactionsMap[dStr];
     const isToday = (dStr === todayStr);
 
@@ -1062,7 +1133,7 @@ function renderAnalysisCalendarDots(filterPrefix, periodTxs) {
     const clickable = Boolean(data);
 
     // Penentuan Hari dalam Minggu (0=Senin, 1=Selasa, ..., 5=Sabtu, 6=Minggu)
-    const dayOfWeek = (firstDayIdx + (d - 1)) % 7;
+    const dayOfWeek = (curDateObj.getDay() + 6) % 7;
     const isSaturday = (dayOfWeek === 5);
     const isSunday = (dayOfWeek === 6);
 
@@ -1091,9 +1162,12 @@ function renderAnalysisCalendarDots(filterPrefix, periodTxs) {
       }
     }
 
+    const showMonthTag = isCustomCycle && (offset === 0 || d === 1);
+    const dayText = showMonthTag ? `${d} ${monthShortID[mIdx]}` : String(d);
+
     html += `
-      <div onclick="${clickable ? `openCalendarDateDrillDown('${dStr}')` : ''}" class="h-11 rounded-xl border transition-all flex flex-col items-center justify-center p-0.5 ${cellStyleClass} ${isToday && !isHighlightedDate ? 'ring-2 ring-emerald-500 font-extrabold' : ''}" title="${isHighlightedDate ? `Terdapat transaksi ${escapeHtml(activeHighlightedHabitItem)} di tanggal ini` : ''}">
-        <span class="text-xs ${isHighlightedDate ? 'font-black text-amber-950' : (clickable ? 'font-bold text-slate-800' : 'font-medium')}">${d}</span>
+      <div onclick="${clickable ? `openCalendarDateDrillDown('${dStr}')` : ''}" class="h-11 rounded-xl border transition-all flex flex-col items-center justify-center p-0.5 ${cellStyleClass} ${isToday && !isHighlightedDate ? 'ring-2 ring-emerald-500 font-extrabold' : ''}" data-tooltip="${isHighlightedDate ? `Terdapat transaksi ${escapeHtml(activeHighlightedHabitItem)} di tanggal ini` : dStr}">
+        <span class="${showMonthTag ? 'text-[10px]' : 'text-xs'} leading-tight ${isHighlightedDate ? 'font-black text-amber-950' : (clickable ? 'font-bold text-slate-800' : 'font-medium')}">${dayText}</span>
         ${dotsHtml}
       </div>
     `;
@@ -1111,9 +1185,12 @@ function renderAnalysisMonthlyCalendar(filterPrefix, periodTxs) {
   if (!grid) return;
 
   const targetYear = String(parseInt(filterPrefix) || curYear);
+  const paydaySpec = typeof getCustomPaydaySpec === 'function' ? getCustomPaydaySpec() : null;
+  const useCycle = paydaySpec ? paydaySpec.isCustom : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
+  const yrRange = typeof getReportingYearRange === 'function' ? getReportingYearRange(targetYear, paydaySpec) : null;
 
-  setText('ana-calendar-title-text', 'Kalender Bulanan Transaksi');
-  setText('ana-calendar-month-year', `Tahun ${targetYear}`);
+  setText('ana-calendar-title-text', useCycle ? 'Kalender Siklus Bulanan' : 'Kalender Bulanan Transaksi');
+  setText('ana-calendar-month-year', useCycle && yrRange ? `Tahun ${targetYear} (${yrRange.shortRangeLabel})` : `Tahun ${targetYear}`);
   setText('ana-calendar-subtitle', 'Ketuk bulan untuk melihat rincian transaksi, atau ketuk item frekuensi untuk menandai bulannya.');
 
   // Mode tahunan: sembunyikan legenda titik & header nama hari, ubah grid menjadi 12 bulan tanpa dot
@@ -1137,7 +1214,9 @@ function renderAnalysisMonthlyCalendar(filterPrefix, periodTxs) {
   const monthMap = {};
   periodTxs.forEach(tx => {
     if (!tx.date) return;
-    const mKey = tx.date.slice(0, 7);
+    const mKey = (useCycle && typeof getReportingPeriodForDate === 'function')
+      ? getReportingPeriodForDate(tx.date, paydaySpec)
+      : tx.date.slice(0, 7);
     if (!monthMap[mKey]) {
       monthMap[mKey] = { inSum: 0, outSum: 0, txs: [] };
     }
@@ -1149,7 +1228,9 @@ function renderAnalysisMonthlyCalendar(filterPrefix, periodTxs) {
     monthMap[mKey].txs.push(tx);
   });
 
-  const currentMonthKey = `${curYear}-${curMonth}`;
+  const currentMonthKey = typeof getCurrentReportingMonthStr === 'function'
+    ? getCurrentReportingMonthStr(paydaySpec)
+    : `${curYear}-${curMonth}`;
   let html = '';
 
   for (let m = 1; m <= 12; m++) {
@@ -1192,7 +1273,7 @@ function renderAnalysisMonthlyCalendar(filterPrefix, periodTxs) {
       : `${net >= 0 ? '+' : '-'}${formatCurrency(Math.abs(net))}`;
 
     html += `
-      <div onclick="${clickable ? `openCalendarMonthDrillDown('${mKey}')` : ''}" class="min-h-[68px] rounded-xl border transition-all flex flex-col justify-between p-2.5 ${cellStyleClass} ${isCurrentMonth && !isHighlightedMonth ? 'ring-2 ring-emerald-500' : ''}" title="${isHighlightedMonth ? `Terdapat ${highlightedCount}x ${escapeHtml(activeHighlightedHabitItem)} di bulan ${mName}` : (clickable ? `Ketuk untuk rincian transaksi ${mName} ${targetYear}` : `Belum ada transaksi di ${mName} ${targetYear}`)}">
+      <div onclick="${clickable ? `openCalendarMonthDrillDown('${mKey}')` : ''}" class="min-h-[68px] rounded-xl border transition-all flex flex-col justify-between p-2.5 ${cellStyleClass} ${isCurrentMonth && !isHighlightedMonth ? 'ring-2 ring-emerald-500' : ''}" data-tooltip="${isHighlightedMonth ? `Terdapat ${highlightedCount}x ${escapeHtml(activeHighlightedHabitItem)} di bulan ${mName}` : (clickable ? `Ketuk untuk rincian transaksi ${mName} ${targetYear}` : `Belum ada transaksi di ${mName} ${targetYear}`)}">
         <div class="flex items-center justify-between gap-1">
           <span class="text-xs sm:text-sm ${isHighlightedMonth ? 'font-black text-amber-950' : (clickable ? 'font-bold text-slate-800' : 'font-semibold text-slate-400')}">${mName}</span>
           ${isHighlightedMonth
@@ -1213,10 +1294,13 @@ function renderAnalysisMonthlyCalendar(filterPrefix, periodTxs) {
 
 // ==================== REKAP HARIAN/TAHUNAN (IDE 1) & ARUS MINGGUAN/KUARTALAN (IDE 3) ====================
 function renderCalendarExtraAnalytics(filterPrefix, periodTxs) {
+  const paydaySpec = typeof getCustomPaydaySpec === 'function' ? getCustomPaydaySpec() : null;
+  const useCycle = paydaySpec ? paydaySpec.isCustom : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
   if (analysisScope === 'year') {
     const year = parseInt(filterPrefix) || curYear;
+    const yrRange = typeof getReportingYearRange === 'function' ? getReportingYearRange(year, paydaySpec) : null;
     const isLeapYear = (year % 4 === 0 && year % 100 !== 0) || (year % 400 === 0);
-    const daysInYear = isLeapYear ? 366 : 365;
+    const daysInYear = yrRange ? yrRange.daysInPeriod : (isLeapYear ? 366 : 365);
 
     setText('stat-eval-section-title', `Evaluasi Perilaku Belanja Tahunan (${year})`);
     setText('stat-card1-label', `Bebas Belanja (${year})`);
@@ -1240,7 +1324,9 @@ function renderCalendarExtraAnalytics(filterPrefix, periodTxs) {
 
       if (expenseAmt > 0) {
         dailyExpenseMap[t.date] = (dailyExpenseMap[t.date] || 0) + expenseAmt;
-        const mKey = t.date.slice(0, 7);
+        const mKey = (useCycle && typeof getReportingPeriodForDate === 'function')
+          ? getReportingPeriodForDate(t.date, paydaySpec)
+          : t.date.slice(0, 7);
         monthlyExpenseMap[mKey] = (monthlyExpenseMap[mKey] || 0) + expenseAmt;
         totalYearExpense += expenseAmt;
       }
@@ -1329,10 +1415,12 @@ function renderCalendarExtraAnalytics(filterPrefix, periodTxs) {
   setText('stat-cashflow-section-title', 'Laju Pengeluaran Mingguan (Weekly Cashflow)');
   setText('stat-cashflow-section-sub', 'Total 4 Blok Minggu');
 
+  const periodRange = typeof getReportingPeriodRange === 'function' ? getReportingPeriodRange(filterPrefix, paydaySpec) : null;
   const parts = filterPrefix.split('-').map(Number);
   const year = parts[0] || curYear;
   const month = (parts[1] || parseInt(curMonth)) - 1;
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const startDateObj = periodRange ? parseLocalDate(periodRange.startDate) : new Date(year, month, 1);
+  const daysInMonth = periodRange ? periodRange.daysInPeriod : new Date(year, month + 1, 0).getDate();
 
   // 1. Kumpulkan pengeluaran per hari
   const dailyExpenseMap = {};
@@ -1390,19 +1478,31 @@ function renderCalendarExtraAnalytics(filterPrefix, periodTxs) {
   const weeklyContainer = document.getElementById('stat-weekly-breakdown');
   if (!weeklyContainer) return;
 
+  const formatCycleBlockRange = (startOff, endOff) => {
+    if (!periodRange || !periodRange.isCustomCycle) {
+      return `Tgl ${startOff + 1}–${endOff + 1}`;
+    }
+    const sD = new Date(startDateObj.getFullYear(), startDateObj.getMonth(), startDateObj.getDate() + startOff);
+    const eD = new Date(startDateObj.getFullYear(), startDateObj.getMonth(), startDateObj.getDate() + endOff);
+    if (sD.getMonth() === eD.getMonth()) {
+      return `${sD.getDate()}–${eD.getDate()} ${monthShortID[sD.getMonth()]}`;
+    }
+    return `${sD.getDate()} ${monthShortID[sD.getMonth()]}–${eD.getDate()} ${monthShortID[eD.getMonth()]}`;
+  };
+
   const weeks = [
-    { label: 'Minggu 1', range: 'Tgl 1–7', start: 1, end: 7, total: 0 },
-    { label: 'Minggu 2', range: 'Tgl 8–14', start: 8, end: 14, total: 0 },
-    { label: 'Minggu 3', range: 'Tgl 15–21', start: 15, end: 21, total: 0 },
-    { label: 'Minggu 4+', range: `Tgl 22–${daysInMonth}`, start: 22, end: daysInMonth, total: 0 }
+    { label: 'Minggu 1', range: formatCycleBlockRange(0, 6), total: 0 },
+    { label: 'Minggu 2', range: formatCycleBlockRange(7, 13), total: 0 },
+    { label: 'Minggu 3', range: formatCycleBlockRange(14, 20), total: 0 },
+    { label: 'Minggu 4+', range: formatCycleBlockRange(21, Math.max(21, daysInMonth - 1)), total: 0 }
   ];
 
   Object.keys(dailyExpenseMap).forEach(dStr => {
-    const dayNum = parseInt(dStr.split('-')[2]);
     const amt = dailyExpenseMap[dStr];
-    if (dayNum <= 7) weeks[0].total += amt;
-    else if (dayNum <= 14) weeks[1].total += amt;
-    else if (dayNum <= 21) weeks[2].total += amt;
+    const dayOffset = Math.max(0, Math.round((parseLocalDate(dStr).getTime() - startDateObj.getTime()) / 86400000));
+    if (dayOffset <= 6) weeks[0].total += amt;
+    else if (dayOffset <= 13) weeks[1].total += amt;
+    else if (dayOffset <= 20) weeks[2].total += amt;
     else weeks[3].total += amt;
   });
 
@@ -1436,10 +1536,14 @@ function openCalendarDateDrillDown(dateStr) {
 }
 
 function openCalendarMonthDrillDown(monthStr) {
+  const useCycle = typeof isCustomPaydayCycleActive === 'function'
+    ? isCustomPaydayCycleActive()
+    : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
   showChartDrillDownModal({
     month: monthStr,
     type: 'ALL',
-    category: 'ALL'
+    category: 'ALL',
+    useReportingCycle: useCycle
   });
 }
 
@@ -1455,7 +1559,9 @@ function toggleHabitTrackerExpand() {
   } else {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
-  const periodTxs = transactions.filter(t => t.date && t.date.startsWith(filterPrefix));
+  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+    ? isDateInReportingPeriod(t.date, filterPrefix)
+    : t.date.startsWith(filterPrefix)));
 
   renderAnalysisHabitTracker(periodTxs);
   lucide.createIcons();
@@ -1584,7 +1690,11 @@ function renderAnalysisHabitTracker(periodTxs) {
 // ==================== DATA ANALISA TERSTRUKTUR UNTUK EKSPOR EXCEL & PDF ====================
 function computeAnalysisReportData(scope, filterPrefix) {
   const isYear = (scope === 'year');
-  const periodTxs = transactions.filter(t => t.date && t.date.startsWith(filterPrefix));
+  const paydaySpec = typeof getCustomPaydaySpec === 'function' ? getCustomPaydaySpec() : null;
+  const useCycle = paydaySpec ? paydaySpec.isCustom : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
+  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+    ? isDateInReportingPeriod(t.date, filterPrefix, paydaySpec)
+    : t.date.startsWith(filterPrefix)));
 
   let totalInflow = 0, totalOutflow = 0;
   let fixedIncome = 0, dynamicIncome = 0;
@@ -1677,7 +1787,9 @@ function computeAnalysisReportData(scope, filterPrefix) {
 
       if (t.date) {
         dailyExpenseMap[t.date] = (dailyExpenseMap[t.date] || 0) + amt;
-        const mKey = t.date.slice(0, 7);
+        const mKey = (useCycle && typeof getReportingPeriodForDate === 'function')
+          ? getReportingPeriodForDate(t.date, paydaySpec)
+          : t.date.slice(0, 7);
         monthlyExpenseMap[mKey] = (monthlyExpenseMap[mKey] || 0) + amt;
       }
     } else if (t.type === 'transfer' && fee > 0) {
@@ -1686,7 +1798,9 @@ function computeAnalysisReportData(scope, filterPrefix) {
       totalTransferAdminFee += fee;
       if (t.date) {
         dailyExpenseMap[t.date] = (dailyExpenseMap[t.date] || 0) + fee;
-        const mKey = t.date.slice(0, 7);
+        const mKey = (useCycle && typeof getReportingPeriodForDate === 'function')
+          ? getReportingPeriodForDate(t.date, paydaySpec)
+          : t.date.slice(0, 7);
         monthlyExpenseMap[mKey] = (monthlyExpenseMap[mKey] || 0) + fee;
       }
     }
@@ -1744,7 +1858,9 @@ function computeAnalysisReportData(scope, filterPrefix) {
   });
 
   const targetYearNum = parseInt(filterPrefix.split('-')[0]) || curYear;
-  const elapsedMonths = isYear ? Math.max(1, getElapsedMonthsCount(targetYearNum)) : 1;
+  const elapsedMonths = isYear
+    ? Math.max(1, (typeof getElapsedReportingPeriodsCount === 'function' ? getElapsedReportingPeriodsCount(targetYearNum, paydaySpec) : getElapsedMonthsCount(targetYearNum)))
+    : 1;
   const mandatoryMonthlyCost = ((fixedExpense + periodicExpense) || totalOutflow || elapsedMonths) / elapsedMonths;
   const survivalMonths = Math.max(0, (totalLiquidAssets / mandatoryMonthlyCost));
   let emergencyStatus = 'Kritis (< 1 Bulan)';
@@ -1827,9 +1943,12 @@ function computeAnalysisReportData(scope, filterPrefix) {
   let yearlyCatAverages = [];
 
   if (isYear) {
-    periodLabel = `Tahun ${targetYearNum}`;
+    const yRange = typeof getReportingYearRange === 'function' ? getReportingYearRange(targetYearNum, paydaySpec) : null;
+    periodLabel = yRange && yRange.isCustomCycle
+      ? `Tahun ${targetYearNum} (${yRange.shortRangeLabel})`
+      : `Tahun ${targetYearNum}`;
     const isLeapYear = (targetYearNum % 4 === 0 && targetYearNum % 100 !== 0) || (targetYearNum % 400 === 0);
-    const daysInYear = isLeapYear ? 366 : 365;
+    const daysInYear = yRange ? yRange.daysInPeriod : (isLeapYear ? 366 : 365);
     const activeSpendDays = Object.keys(dailyExpenseMap).length;
     const noSpendDays = Math.max(0, daysInYear - activeSpendDays);
 
@@ -1841,7 +1960,7 @@ function computeAnalysisReportData(scope, filterPrefix) {
       }
     });
     const peakLabel = peakMonthAmount > 0
-      ? `${monthNamesID[(parseInt(peakMonthKey.split('-')[1], 10) || 1) - 1]} ${targetYearNum}`
+      ? `${monthNamesID[(parseInt(peakMonthKey.split('-')[1], 10) || 1) - 1]} ${peakMonthKey.split('-')[0] || targetYearNum}`
       : 'Belum Ada';
     const activeMonthsCount = Object.keys(monthlyExpenseMap).length;
 
@@ -1870,7 +1989,7 @@ function computeAnalysisReportData(scope, filterPrefix) {
     for (let m = 1; m <= 12; m++) {
       const mKey = `${targetYearNum}-${String(m).padStart(2, '0')}`;
       let mIn = 0, mOut = 0, mCount = 0;
-      periodTxs.filter(t => t.date && t.date.startsWith(mKey)).forEach(t => {
+      periodTxs.filter(t => t.date && (typeof isDateInReportingPeriod === 'function' ? isDateInReportingPeriod(t.date, mKey, paydaySpec) : t.date.startsWith(mKey))).forEach(t => {
         mCount++;
         const amt = parseFloat(t.amount) || 0;
         if (t.type === 'income') mIn += amt;
@@ -1898,8 +2017,11 @@ function computeAnalysisReportData(scope, filterPrefix) {
     const parts = filterPrefix.split('-').map(Number);
     const y = parts[0] || curYear;
     const m = parts[1] || parseInt(curMonth);
-    const daysInMonth = new Date(y, m, 0).getDate();
-    periodLabel = `${monthNamesID[m - 1]} ${y}`;
+    const pRange = typeof getReportingPeriodRange === 'function' ? getReportingPeriodRange(filterPrefix, paydaySpec) : null;
+    const daysInMonth = pRange ? pRange.daysInPeriod : new Date(y, m, 0).getDate();
+    periodLabel = pRange && pRange.isCustomCycle
+      ? `${monthNamesID[m - 1]} ${y} (${pRange.shortRangeLabel})`
+      : `${monthNamesID[m - 1]} ${y}`;
 
     const activeSpendDays = Object.keys(dailyExpenseMap).length;
     const noSpendDays = Math.max(0, daysInMonth - activeSpendDays);
@@ -1922,18 +2044,31 @@ function computeAnalysisReportData(scope, filterPrefix) {
     };
 
     const wTotals = [0, 0, 0, 0];
+    const startObj = pRange ? parseLocalDate(pRange.startDate) : new Date(y, m - 1, 1);
+    startObj.setHours(0, 0, 0, 0);
     Object.keys(dailyExpenseMap).forEach(dStr => {
-      const dayNum = parseInt(dStr.split('-')[2], 10);
-      if (dayNum <= 7) wTotals[0] += dailyExpenseMap[dStr];
-      else if (dayNum <= 14) wTotals[1] += dailyExpenseMap[dStr];
-      else if (dayNum <= 21) wTotals[2] += dailyExpenseMap[dStr];
+      const dObj = parseLocalDate(dStr);
+      const dayOffset = Math.floor((dObj.getTime() - startObj.getTime()) / 86400000) + 1;
+      if (dayOffset <= 7) wTotals[0] += dailyExpenseMap[dStr];
+      else if (dayOffset <= 14) wTotals[1] += dailyExpenseMap[dStr];
+      else if (dayOffset <= 21) wTotals[2] += dailyExpenseMap[dStr];
       else wTotals[3] += dailyExpenseMap[dStr];
     });
+    const fmtBlockRange = (fromOffset, toOffset) => {
+      if (!pRange || !pRange.isCustomCycle) {
+        return `Tgl ${fromOffset}–${toOffset}`;
+      }
+      const d1 = new Date(startObj.getTime());
+      d1.setDate(d1.getDate() + fromOffset - 1);
+      const d2 = new Date(startObj.getTime());
+      d2.setDate(d2.getDate() + Math.min(toOffset, daysInMonth) - 1);
+      return `${d1.getDate()} ${monthShortID[d1.getMonth()]}–${d2.getDate()} ${monthShortID[d2.getMonth()]}`;
+    };
     cashflowBlocks = [
-      { label: 'Minggu 1 (Tgl 1–7)', total: wTotals[0], pct: totalOutflow > 0 ? (wTotals[0] / totalOutflow) * 100 : 0 },
-      { label: 'Minggu 2 (Tgl 8–14)', total: wTotals[1], pct: totalOutflow > 0 ? (wTotals[1] / totalOutflow) * 100 : 0 },
-      { label: 'Minggu 3 (Tgl 15–21)', total: wTotals[2], pct: totalOutflow > 0 ? (wTotals[2] / totalOutflow) * 100 : 0 },
-      { label: `Minggu 4+ (Tgl 22–${daysInMonth})`, total: wTotals[3], pct: totalOutflow > 0 ? (wTotals[3] / totalOutflow) * 100 : 0 }
+      { label: `Minggu 1 (${fmtBlockRange(1, 7)})`, total: wTotals[0], pct: totalOutflow > 0 ? (wTotals[0] / totalOutflow) * 100 : 0 },
+      { label: `Minggu 2 (${fmtBlockRange(8, 14)})`, total: wTotals[1], pct: totalOutflow > 0 ? (wTotals[1] / totalOutflow) * 100 : 0 },
+      { label: `Minggu 3 (${fmtBlockRange(15, 21)})`, total: wTotals[2], pct: totalOutflow > 0 ? (wTotals[2] / totalOutflow) * 100 : 0 },
+      { label: `Minggu 4+ (${fmtBlockRange(22, daysInMonth)})`, total: wTotals[3], pct: totalOutflow > 0 ? (wTotals[3] / totalOutflow) * 100 : 0 }
     ];
   }
 

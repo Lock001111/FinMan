@@ -24,6 +24,8 @@ function buildBackupPayload() {
       savingsGoals: savingsGoals,
       txTemplates: txTemplates,
       investmentAssets: investmentAssets,
+      deletedTransactions: deletedTransactions,
+      reconcileLogs: reconcileLogs,
       uiPrefs: uiPrefs,
       appLockConfig: typeof normalizeAppLockConfig === 'function'
         ? normalizeAppLockConfig(typeof appLockConfig !== 'undefined' ? appLockConfig : null)
@@ -159,7 +161,7 @@ function handleRestoreFromFile(event) {
       }
       promptRestoreConfirmation(parsed);
     } catch (err) {
-      alert('Gagal membaca file cadangan! Pastikan file adalah file .backup resmi dari aplikasi FinTrack.');
+      showAppAlert('Gagal membaca file cadangan! Pastikan file adalah file .backup resmi dari aplikasi FinTrack.');
     }
     event.target.value = '';
   };
@@ -173,8 +175,11 @@ function restoreFromSnapshotId(id) {
   }
 }
 
-function promptRestoreConfirmation(payload) {
+let pendingRestoreMeta = null;
+
+function promptRestoreConfirmation(payload, meta = null) {
   pendingRestoreData = payload;
+  pendingRestoreMeta = meta || null;
   const dateStr = new Date(payload.timestamp || Date.now()).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
 
   setText('preview-backup-date', dateStr);
@@ -199,6 +204,8 @@ function executeRestore() {
   savingsGoals = Array.isArray(pendingRestoreData.data.savingsGoals) ? pendingRestoreData.data.savingsGoals : [];
   txTemplates = Array.isArray(pendingRestoreData.data.txTemplates) ? pendingRestoreData.data.txTemplates : [];
   investmentAssets = Array.isArray(pendingRestoreData.data.investmentAssets) ? pendingRestoreData.data.investmentAssets : [];
+  deletedTransactions = Array.isArray(pendingRestoreData.data.deletedTransactions) ? pendingRestoreData.data.deletedTransactions : [];
+  reconcileLogs = Array.isArray(pendingRestoreData.data.reconcileLogs) ? pendingRestoreData.data.reconcileLogs : [];
 	  
   if (pendingRestoreData.data.backupConfig) {
     backupConfig = Object.assign({}, defaultBackupConfig, pendingRestoreData.data.backupConfig);
@@ -228,28 +235,40 @@ function executeRestore() {
     applySettingPrefs(pendingRestoreData.data.settingPrefs);
   }
 
-  createSnapshot('Dipulihkan dari File', false);
+  const restoreMeta = pendingRestoreMeta;
+  persistState(false);
   sanitizeState();
+  createSnapshot(restoreMeta && restoreMeta.source === 'cloud' ? 'Dipulihkan dari Cloud' : 'Dipulihkan dari File', false);
   persistState(false);
   closeModal('restore-confirm-modal');
   pendingRestoreData = null;
+  pendingRestoreMeta = null;
 
-  // =========================================================================
-  // PENGAMAN RESTORE: RESET STATUS SYNC AGAR TIDAK MENIMPA CLOUD
-  // =========================================================================
-  localStorage.setItem('vf_data_restored_offline', 'true');
-  localStorage.removeItem('vf_last_sync_timestamp'); // Batalkan stempel waktu lama
-  localStorage.setItem('vf_local_modified_timestamp', String(Date.now()));
-  // =========================================================================
+  if (restoreMeta && restoreMeta.source === 'cloud' && restoreMeta.cloudSyncTime) {
+    const syncMs = new Date(restoreMeta.cloudSyncTime).getTime() || Date.now();
+    localStorage.setItem('vf_gdrive_last_sync', restoreMeta.cloudSyncTime);
+    localStorage.setItem('vf_last_sync_timestamp', String(syncMs));
+    localStorage.setItem('vf_last_cloud_file_modified_at', String(syncMs));
+    localStorage.setItem('vf_local_modified_timestamp', String(syncMs));
+    localStorage.removeItem('vf_data_restored_offline');
+    if (typeof saveSyncQueueBaseline === 'function') saveSyncQueueBaseline();
+    if (typeof loadGdrivePrefs === 'function') loadGdrivePrefs();
+    if (typeof setSyncBadge === 'function') setSyncBadge('synced');
+  } else {
+    // PENGAMAN RESTORE OFFLINE: RESET STATUS SYNC AGAR TIDAK MENIMPA CLOUD
+    localStorage.setItem('vf_data_restored_offline', 'true');
+    localStorage.removeItem('vf_last_sync_timestamp');
+    localStorage.setItem('vf_local_modified_timestamp', String(Date.now()));
+  }
 
   initPickers();
   if (typeof renderAppLockSettingsUI === 'function') renderAppLockSettingsUI();
   if (typeof applyThemeSettings === 'function') applyThemeSettings();
   renderAll();
-  alert('Data rekening, transaksi, kategori, dan pengaturan berhasil dipulihkan!');
+  showAppAlert('Data rekening, transaksi, kategori, dan pengaturan berhasil dipulihkan!', 'Pemulihan Berhasil');
 
-  // Jika akun Google sedang aktif, langsung cocokkan dengan Cloud saat itu juga
-  if (navigator.onLine && isGdriveSessionActive()) {
+  // Jika akun Google sedang aktif pada restore offline, cocokkan dengan Cloud saat itu juga
+  if (!(restoreMeta && restoreMeta.source === 'cloud') && navigator.onLine && isGdriveSessionActive()) {
     setTimeout(() => {
       autoPullFromCloud();
     }, 500);

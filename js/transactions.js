@@ -28,7 +28,7 @@ function resetTransactionFilterToCurrent() {
   const chk = document.getElementById('filter-all-time');
   if (chk) chk.checked = false;
   togglePeriodFilter();
-  setVal('filter-month', `${curYear}-${curMonth}`);
+  setVal('filter-month', typeof getCurrentReportingMonthStr === 'function' ? getCurrentReportingMonthStr() : `${curYear}-${curMonth}`);
   allTimeCurrentPage = 1;
   updateDynamicTransactionFilters();
   renderTransactions();
@@ -39,13 +39,15 @@ function resetTransactionFilters() {
     isDrillDownFilter = false;
     drillDownSpecificDate = null;
     drillDownYearPrefix = null;
+    drillDownUseReportingCycle = false;
+    drillDownMonthCyclePrefix = null;
 
     const banner = document.getElementById('drilldown-banner');
     if (banner) banner.classList.add('hidden');
 
     const defaultMonth = (typeof dashboardSelectedMonth !== 'undefined' && dashboardSelectedMonth)
       ? dashboardSelectedMonth
-      : `${curYear}-${curMonth}`;
+      : (typeof getCurrentReportingMonthStr === 'function' ? getCurrentReportingMonthStr() : `${curYear}-${curMonth}`);
     setVal('filter-month', defaultMonth);
 
     const chkAllTime = document.getElementById('filter-all-time');
@@ -97,7 +99,10 @@ const searchableFilterData = {
     { value: 'ALL', label: 'Semua Tag' }
   ],
   'trend-category-filter': [],
-  'trend-subcategory-filter': []
+  'trend-subcategory-filter': [],
+  'trend-tag-filter': [
+    { value: 'ALL', label: 'Semua Tag' }
+  ]
 };
 
 const inlineFilterSearchActive = {};
@@ -174,7 +179,7 @@ function openInlineFilterDropdown(filterId) {
 
   const allFilterKeys = [
     'filter-account', 'filter-category', 'filter-subcategory', 'filter-type', 'filter-expense-class', 'filter-tag',
-    'trend-category-filter', 'trend-subcategory-filter'
+    'trend-category-filter', 'trend-subcategory-filter', 'trend-tag-filter'
   ];
   allFilterKeys.forEach(k => {
     if (k !== filterId) {
@@ -230,7 +235,7 @@ function toggleSearchableDropdown(filterId, event) {
   // 1. Tutup dropdown lain yang sedang terbuka
   const allFilterKeys = [
     'filter-account', 'filter-category', 'filter-subcategory', 'filter-type', 'filter-expense-class', 'filter-tag',
-    'trend-category-filter', 'trend-subcategory-filter'
+    'trend-category-filter', 'trend-subcategory-filter', 'trend-tag-filter'
   ];
   allFilterKeys.forEach(k => {
     if (k !== filterId) {
@@ -461,7 +466,7 @@ function selectSearchableOption(filterId, value, label) {
     onFilterCategoryChange();
   } else if (filterId === 'trend-category-filter') {
     onTrendCategoryFilterChange();
-  } else if (filterId === 'trend-subcategory-filter') {
+  } else if (filterId === 'trend-subcategory-filter' || filterId === 'trend-tag-filter') {
     renderTrendsChart();
   } else {
     allTimeCurrentPage = 1;
@@ -473,7 +478,7 @@ function selectSearchableOption(filterId, value, label) {
 document.addEventListener('pointerdown', (e) => {
   const allFilterKeys = [
     'filter-account', 'filter-category', 'filter-subcategory', 'filter-type', 'filter-expense-class', 'filter-tag',
-    'trend-category-filter', 'trend-subcategory-filter'
+    'trend-category-filter', 'trend-subcategory-filter', 'trend-tag-filter'
   ];
   allFilterKeys.forEach(k => {
     const wrap = document.getElementById('wrap-' + k);
@@ -499,8 +504,14 @@ function updateDynamicTransactionFilters() {
   // 1. Ambil seluruh transaksi pada periode aktif
   const periodTxs = transactions.filter(tx => {
     if (typeof drillDownYearPrefix !== 'undefined' && drillDownYearPrefix) {
+      if (drillDownUseReportingCycle && typeof isDateInReportingPeriod === 'function') {
+        return isDateInReportingPeriod(tx.date, drillDownYearPrefix);
+      }
       if (!tx.date || !tx.date.startsWith(drillDownYearPrefix)) return false;
       return true;
+    }
+    if (drillDownUseReportingCycle && drillDownMonthCyclePrefix && !isAllTime && selectedMonth === drillDownMonthCyclePrefix && typeof isDateInReportingPeriod === 'function') {
+      return isDateInReportingPeriod(tx.date, drillDownMonthCyclePrefix);
     }
     if (!isAllTime && selectedMonth && tx.date && !tx.date.startsWith(selectedMonth)) return false;
     return true;
@@ -610,20 +621,25 @@ function onFilterCategoryChange() {
 let isDrillDownFilter = false;
 let drillDownSpecificDate = null;
 let drillDownYearPrefix = null;
+let drillDownUseReportingCycle = false;
+let drillDownMonthCyclePrefix = null;
 
 function drillDownToTransactions(params) {
   isDrillDownFilter = true;
+  drillDownUseReportingCycle = Boolean(params.useReportingCycle);
 
   const chkAllTime = document.getElementById('filter-all-time');
   const monthWrapper = document.getElementById('month-selector-wrapper');
 
   if (params.year) {
     drillDownSpecificDate = null;
+    drillDownMonthCyclePrefix = null;
     drillDownYearPrefix = String(params.year);
     if (chkAllTime) chkAllTime.checked = true;
     if (monthWrapper) monthWrapper.classList.add('opacity-40', 'pointer-events-none');
   } else if (params.date) {
     drillDownYearPrefix = null;
+    drillDownMonthCyclePrefix = null;
     drillDownSpecificDate = params.date;
     if (chkAllTime) chkAllTime.checked = false;
     if (monthWrapper) monthWrapper.classList.remove('opacity-40', 'pointer-events-none');
@@ -631,6 +647,7 @@ function drillDownToTransactions(params) {
   } else {
     drillDownYearPrefix = null;
     drillDownSpecificDate = null;
+    drillDownMonthCyclePrefix = (params.month && params.useReportingCycle) ? params.month : null;
     if (chkAllTime) chkAllTime.checked = false;
     if (monthWrapper) monthWrapper.classList.remove('opacity-40', 'pointer-events-none');
     if (params.month) {
@@ -641,8 +658,10 @@ function drillDownToTransactions(params) {
   setVal('filter-search', '');
   setVal('filter-amount-op', 'ALL');
   setVal('filter-amount-val', '');
-  setVal('filter-expense-class', 'ALL');
-  setSearchableFilterDisplay('filter-expense-class', 'Semua Klasifikasi');
+  const targetExpClass = params.expenseClass || 'ALL';
+  setVal('filter-expense-class', targetExpClass);
+  const expClassOpt = (searchableFilterData['filter-expense-class'] || []).find(o => o.value === targetExpClass);
+  setSearchableFilterDisplay('filter-expense-class', expClassOpt ? expClassOpt.label : 'Semua Klasifikasi');
 
   const targetType = params.type || 'ALL';
   setVal('filter-type', targetType);
@@ -674,8 +693,14 @@ function drillDownToTransactions(params) {
     setSearchableFilterDisplay('filter-tag', 'Semua Tag');
   }
 
-  setVal('filter-account', 'ALL');
-  setSearchableFilterDisplay('filter-account', 'Semua Rekening');
+  if (params.accountId && params.accountId !== 'ALL') {
+    setVal('filter-account', params.accountId);
+    const accOpt = (searchableFilterData['filter-account'] || []).find(o => o.value === params.accountId);
+    setSearchableFilterDisplay('filter-account', accOpt ? accOpt.label : params.accountId);
+  } else {
+    setVal('filter-account', 'ALL');
+    setSearchableFilterDisplay('filter-account', 'Semua Rekening');
+  }
 
   allTimeCurrentPage = 1;
 
@@ -683,16 +708,36 @@ function drillDownToTransactions(params) {
   const banner = document.getElementById('drilldown-banner');
   const desc = document.getElementById('drilldown-desc');
   if (banner && desc) {
+    let periodBadge = '';
+    if (drillDownYearPrefix) {
+      const yInfo = (drillDownUseReportingCycle && typeof getReportingYearRange === 'function')
+        ? getReportingYearRange(drillDownYearPrefix)
+        : null;
+      periodBadge = yInfo && yInfo.isCustomCycle ? `Tahun ${drillDownYearPrefix} (${yInfo.shortRangeLabel})` : `Tahun ${drillDownYearPrefix}`;
+    } else if (params.month) {
+      const mInfo = (drillDownUseReportingCycle && typeof getReportingPeriodRange === 'function')
+        ? getReportingPeriodRange(params.month)
+        : null;
+      periodBadge = mInfo && mInfo.isCustomCycle ? `${params.month} (${mInfo.shortRangeLabel})` : params.month;
+    }
+
     let text = '';
+    const classLabelMap = {
+      fixed: 'Biaya Tetap (Fixed)',
+      periodic: 'Biaya Berkala (Periodic)',
+      dynamic: 'Biaya Dinamis (Dynamic)'
+    };
     if (drillDownSpecificDate) {
       const dObj = new Date(drillDownSpecificDate + 'T00:00:00');
       text = `Tanggal: ${dObj.toLocaleDateString('id-ID', { dateStyle: 'full' })}`;
     } else if (params.tag && params.tag !== 'ALL') {
-      text = `Tag #${params.tag}` + (drillDownYearPrefix ? ` • Tahun ${drillDownYearPrefix}` : (params.month ? ` • ${params.month}` : ''));
+      text = `Tag #${params.tag}` + (periodBadge ? ` • ${periodBadge}` : '');
+    } else if (params.expenseClass && params.expenseClass !== 'ALL') {
+      text = (classLabelMap[params.expenseClass] || params.expenseClass) + (periodBadge ? ` • ${periodBadge}` : '');
     } else {
       text = params.subcategory || (params.category !== 'ALL' ? params.category : '');
       if (params.type && params.type !== 'ALL') text += (text ? ' (' : '') + (params.type === 'income' ? 'Pemasukan' : 'Pengeluaran') + (text ? ')' : '');
-      if (params.month) text += ' • ' + params.month;
+      if (periodBadge) text += (text ? ' • ' : '') + periodBadge;
     }
     desc.textContent = text || 'Rincian Khusus';
     banner.classList.remove('hidden');
@@ -749,7 +794,14 @@ function renderDrillDownModalTabs(activeIdx = 0) {
     const isActive = (idx === activeIdx);
     
     let tabLabel = '';
-    if (item.subcategory && item.subcategory !== 'ALL') {
+    if (item.tabLabel) {
+      tabLabel = item.tabLabel;
+    } else if (item.expenseClass && item.expenseClass !== 'ALL') {
+      const clsTabMap = { fixed: 'Tetap (Fixed)', periodic: 'Berkala (Periodic)', dynamic: 'Dinamis (Dynamic)' };
+      tabLabel = clsTabMap[item.expenseClass] || item.expenseClass;
+    } else if (item.tag && item.tag !== 'ALL') {
+      tabLabel = '#' + item.tag;
+    } else if (item.subcategory && item.subcategory !== 'ALL') {
       tabLabel = item.subcategory;
     } else if (item.category && item.category !== 'ALL') {
       tabLabel = item.category;
@@ -784,21 +836,66 @@ function switchDrillDownModalTab(idx) {
 function renderDrillDownContent(params) {
   activeChartDrillDownParams = params;
 
-  // 1. Filter transaksi sesuai tanggal / bulan yang diklik
+  // 1. Filter transaksi sesuai tanggal / bulan / tahun yang diklik
   const filtered = transactions.filter(tx => {
     if (params.date) {
       if (tx.date !== params.date) return false;
+    } else if (params.year) {
+      if (params.useReportingCycle && typeof isDateInReportingPeriod === 'function') {
+        if (!isDateInReportingPeriod(tx.date, String(params.year))) return false;
+      } else {
+        if (!tx.date || !tx.date.startsWith(String(params.year))) return false;
+      }
     } else if (params.month) {
-      if (!tx.date || !tx.date.startsWith(params.month)) return false;
+      if (params.useReportingCycle && typeof isDateInReportingPeriod === 'function') {
+        if (!isDateInReportingPeriod(tx.date, params.month)) return false;
+      } else {
+        if (!tx.date || !tx.date.startsWith(params.month)) return false;
+      }
     }
 
     if (params.type && params.type !== 'ALL' && tx.type !== params.type) return false;
+
+    if (params.accountId && params.accountId !== 'ALL') {
+      if (tx.accountId !== params.accountId && tx.toAccountId !== params.accountId) return false;
+    }
+
+    if (params.tag && params.tag !== 'ALL') {
+      const targetTag = String(params.tag).trim().replace(/^#+/, '').toLowerCase();
+      if (!Array.isArray(tx.tags) || !tx.tags.some(tg => String(tg).trim().toLowerCase() === targetTag)) {
+        return false;
+      }
+    }
 
     const entries = typeof getTxCategoryEntries === 'function' ? getTxCategoryEntries(tx) : [{ categoryId: tx.categoryId, subcategory: tx.subcategory }];
 
     if (params.subcategory && params.subcategory !== 'ALL') {
       const targetSub = params.subcategory.trim().toLowerCase();
       if (!entries.some(en => (en.subcategory || '').trim().toLowerCase() === targetSub)) return false;
+    }
+
+    if (params.expenseClass && params.expenseClass !== 'ALL') {
+      if (tx.type === 'transfer') {
+        if (!(params.expenseClass === 'dynamic' && (parseFloat(tx.adminFee) || 0) > 0)) return false;
+      } else if (tx.type === 'expense') {
+        const amt = parseFloat(tx.amount) || 0;
+        if (entries.length === 0) {
+          if (params.expenseClass !== 'dynamic') return false;
+        } else {
+          let allocated = 0;
+          const matchedCls = entries.some(en => {
+            allocated += (parseFloat(en.amount) || 0);
+            const cat = typeof resolveEffectiveTxCategory === 'function'
+              ? resolveEffectiveTxCategory('expense', en.categoryId)
+              : categories.find(c => c.id === en.categoryId);
+            return (cat?.expenseClass || 'dynamic') === params.expenseClass;
+          });
+          const hasUnallocatedDynamic = (amt > allocated) && params.expenseClass === 'dynamic';
+          if (!matchedCls && !hasUnallocatedDynamic) return false;
+        }
+      } else {
+        return false;
+      }
     }
 
     if (params.category && params.category !== 'ALL') {
@@ -842,7 +939,7 @@ function renderDrillDownContent(params) {
   const hideIncDD = isMaskActive(dashPrivacy.income);
   const hideNetDD = isMaskActive(dashPrivacy.income || dashPrivacy.expense);
 
-  if (params.type === 'expense') {
+  if (params.type === 'expense' || (params.expenseClass && params.expenseClass !== 'ALL')) {
     totalDisplayStr = hideExpDD ? 'Rp ••••••' : `-${formatCurrency(totalOut)}`;
     totalColorClass = 'text-rose-600';
     if (countLabelEl) countLabelEl.innerHTML = `<span class="font-bold text-slate-700">${filtered.length} Transaksi</span>`;
@@ -894,10 +991,30 @@ function renderDrillDownContent(params) {
     const dObj = new Date(params.date + 'T00:00:00');
     displayTitle = dObj.toLocaleDateString('id-ID', { dateStyle: 'full' });
     displaySubtitle = 'Rincian Arus Kas Harian';
+  } else if (params.expenseClass && params.expenseClass !== 'ALL') {
+    const classTitleMap = {
+      fixed: 'Biaya Tetap (Fixed)',
+      periodic: 'Biaya Berkala (Periodic)',
+      dynamic: 'Biaya Dinamis (Dynamic)'
+    };
+    displayTitle = classTitleMap[params.expenseClass] || params.expenseClass;
+    displaySubtitle = 'Tren Klasifikasi Biaya';
+  } else if (params.tag && params.tag !== 'ALL') {
+    displayTitle = `#${params.tag}`;
+    displaySubtitle = 'Tren Pengeluaran Tag';
+  } else if (params.year && params.type === 'ALL' && (!params.category || params.category === 'ALL') && (!params.subcategory || params.subcategory === 'ALL')) {
+    displayTitle = `Tahun ${params.year}`;
+    const yInfo = (params.useReportingCycle && typeof getReportingYearRange === 'function')
+      ? getReportingYearRange(params.year)
+      : null;
+    displaySubtitle = yInfo && yInfo.isCustomCycle ? `Siklus Tutup Buku (${yInfo.shortRangeLabel})` : 'Rincian Arus Kas Tahunan';
   } else if (params.month && params.type === 'ALL' && (!params.category || params.category === 'ALL') && (!params.subcategory || params.subcategory === 'ALL')) {
     const p = params.month.split('-').map(Number);
     displayTitle = `${monthNamesID[(p[1] || 1) - 1]} ${p[0] || curYear}`;
-    displaySubtitle = 'Rincian Arus Kas Bulanan';
+    const mInfo = (params.useReportingCycle && typeof getReportingPeriodRange === 'function')
+      ? getReportingPeriodRange(params.month)
+      : null;
+    displaySubtitle = mInfo && mInfo.isCustomCycle ? `Siklus Tutup Buku (${mInfo.shortRangeLabel})` : 'Rincian Arus Kas Bulanan';
   } else if (params.subcategory && params.subcategory !== 'ALL') {
     displayTitle = params.subcategory;
     displaySubtitle = params.parentCategory ? `Kategori: ${params.parentCategory}` : 'Subkategori Pengeluaran';
@@ -909,9 +1026,27 @@ function renderDrillDownContent(params) {
     displaySubtitle = 'Rincian Keseluruhan';
   }
 
-  if (params.month && params.month.includes('-') && !params.date && !(params.type === 'ALL' && (!params.category || params.category === 'ALL') && (!params.subcategory || params.subcategory === 'ALL'))) {
+  const hasSpecificEntity = Boolean(
+    (params.category && params.category !== 'ALL') ||
+    (params.subcategory && params.subcategory !== 'ALL') ||
+    (params.tag && params.tag !== 'ALL') ||
+    (params.expenseClass && params.expenseClass !== 'ALL')
+  );
+  if (params.year && !(params.type === 'ALL' && !hasSpecificEntity)) {
+    displaySubtitle += ` • Tahun ${params.year}`;
+  } else if (params.month && params.month.includes('-') && !params.date && !(params.type === 'ALL' && !hasSpecificEntity)) {
     const p = params.month.split('-').map(Number);
-    displaySubtitle += ` • ${monthNamesID[p[1] - 1]} ${p[0]}`;
+    const mInfo = (params.useReportingCycle && typeof getReportingPeriodRange === 'function')
+      ? getReportingPeriodRange(params.month)
+      : null;
+    displaySubtitle += mInfo && mInfo.isCustomCycle
+      ? ` • ${monthNamesID[p[1] - 1]} ${p[0]} (${mInfo.shortRangeLabel})`
+      : ` • ${monthNamesID[p[1] - 1]} ${p[0]}`;
+  }
+
+  if (params.accountId && params.accountId !== 'ALL') {
+    const accNameFilter = accounts.find(a => a.id === params.accountId)?.name;
+    if (accNameFilter) displaySubtitle += ` • ${accNameFilter}`;
   }
 
   setText('drilldown-modal-title', displayTitle);
@@ -1056,7 +1191,13 @@ function getFilteredTransactions() {
     if (drillDownSpecificDate) {
       if (tx.date !== drillDownSpecificDate) return false;
     } else if (typeof drillDownYearPrefix !== 'undefined' && drillDownYearPrefix) {
-      if (!tx.date || !tx.date.startsWith(drillDownYearPrefix)) return false;
+      if (drillDownUseReportingCycle && typeof isDateInReportingPeriod === 'function') {
+        if (!isDateInReportingPeriod(tx.date, drillDownYearPrefix)) return false;
+      } else {
+        if (!tx.date || !tx.date.startsWith(drillDownYearPrefix)) return false;
+      }
+    } else if (drillDownUseReportingCycle && drillDownMonthCyclePrefix && !isAllTime && selectedMonth === drillDownMonthCyclePrefix && typeof isDateInReportingPeriod === 'function') {
+      if (!isDateInReportingPeriod(tx.date, drillDownMonthCyclePrefix)) return false;
     } else {
       if (!isAllTime && selectedMonth && tx.date && !tx.date.startsWith(selectedMonth)) return false;
     }
@@ -1080,12 +1221,23 @@ function getFilteredTransactions() {
     if (typeFilter !== 'ALL' && tx.type !== typeFilter) return false;
 
     if (expClassFilter !== 'ALL') {
-      if (tx.type !== 'expense') return false;
-      const matchedClass = entries.some(en => {
-        const cat = categories.find(c => c.id === en.categoryId);
-        return (cat?.expenseClass || 'dynamic') === expClassFilter;
-      });
-      if (!matchedClass) return false;
+      if (tx.type === 'transfer') {
+        if (!(expClassFilter === 'dynamic' && (parseFloat(tx.adminFee) || 0) > 0)) return false;
+      } else if (tx.type === 'expense') {
+        const amt = parseFloat(tx.amount) || 0;
+        let allocated = 0;
+        const matchedClass = entries.some(en => {
+          allocated += (parseFloat(en.amount) || 0);
+          const cat = typeof resolveEffectiveTxCategory === 'function'
+            ? resolveEffectiveTxCategory('expense', en.categoryId)
+            : categories.find(c => c.id === en.categoryId);
+          return (cat?.expenseClass || 'dynamic') === expClassFilter;
+        });
+        const hasUnallocatedDynamic = (amt > allocated) && expClassFilter === 'dynamic';
+        if (!matchedClass && !hasUnallocatedDynamic) return false;
+      } else {
+        return false;
+      }
     }
 
     if (tagFilter !== 'ALL') {
@@ -1281,16 +1433,28 @@ function clearTxSelection() {
 
 async function deleteSelectedTransactions() {
   if (selectedTxIds.size === 0) return;
-  const total = selectedTxIds.size;
-  if (!(await showAppConfirm(`Yakin ingin menghapus ${total} transaksi yang dipilih secara permanen?`, 'Hapus Massal Transaksi'))) {
+  const targets = transactions.filter(t => selectedTxIds.has(t.id));
+  const total = targets.length;
+  if (total === 0) return;
+  if (!(await showAppConfirm(`Pindahkan ${total} transaksi yang dipilih ke Tempat Sampah? Data akan tersimpan selama 30 hari sebelum dihapus permanen.`, 'Hapus ke Tempat Sampah'))) {
     return;
   }
-  transactions = transactions.filter(t => !selectedTxIds.has(t.id));
+  const movedIds = targets.map(t => t.id);
+  moveTransactionsToTrash(targets);
   selectedTxIds.clear();
   persistState(true);
   renderAll();
   if (typeof showAppToast === 'function') {
-    showAppToast('Transaksi Dihapus', `${total} transaksi berhasil dihapus.`, { tone: 'rose', duration: 4000 });
+    showAppToast(
+      'Dipindahkan ke Tempat Sampah',
+      `${total} transaksi dipindahkan ke Tempat Sampah (retensi 30 hari).`,
+      {
+        tone: 'slate',
+        duration: 7000,
+        actionLabel: 'Urungkan',
+        onAction: () => restoreDeletedTransactionsBatch(movedIds)
+      }
+    );
   }
 }
 
@@ -1318,6 +1482,7 @@ function openBulkEditTxModal(mode) {
     const accSelect = document.getElementById('bulk-edit-account-select');
     if (accSelect) {
       accSelect.innerHTML = activeAccs.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`).join('');
+      if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('bulk-edit-account-select');
     }
   } else {
     const nonTransfers = selectedTxs.filter(t => t.type !== 'transfer');
@@ -1520,6 +1685,7 @@ function attachMobileTxSwipeHandlers() {
 
 function renderTransactions() {
   syncTxTableEditModeUI();
+  if (typeof updateTrashBinBadge === 'function') updateTrashBinBadge();
   const tbody = document.getElementById('transaction-table-body');
   const mobileCards = document.getElementById('transaction-mobile-cards');
   const noTx = document.getElementById('no-tx-msg');
@@ -2571,7 +2737,9 @@ function evaluateTransactionBudgetImpact(txCandidate, existingId = null) {
   const result = { overruns: [], warnings: [] };
   if (!txCandidate || txCandidate.type !== 'expense' || !txCandidate.date) return result;
 
-  const txMonth = txCandidate.date.substring(0, 7);
+  const txMonth = typeof getReportingPeriodForDate === 'function'
+    ? getReportingPeriodForDate(txCandidate.date)
+    : txCandidate.date.substring(0, 7);
   const monthBudgets = budgets[txMonth] || {};
   const entries = typeof getTxCategoryEntries === 'function'
     ? getTxCategoryEntries(txCandidate)
@@ -2590,7 +2758,10 @@ function evaluateTransactionBudgetImpact(txCandidate, existingId = null) {
 
     let prevSpent = 0;
     transactions.forEach(t => {
-      if (t.type === 'expense' && t.date && t.date.startsWith(txMonth)) {
+      const inTargetPeriod = typeof isDateInReportingPeriod === 'function'
+        ? isDateInReportingPeriod(t.date, txMonth)
+        : Boolean(t.date && t.date.startsWith(txMonth));
+      if (t.type === 'expense' && t.date && inTargetPeriod) {
         if (!existingId || t.id !== existingId) {
           const tEntries = typeof getTxCategoryEntries === 'function'
             ? getTxCategoryEntries(t)
@@ -2666,6 +2837,24 @@ function dispatchBudgetNotifications(impactResult) {
 }
 
 let activePayingReminderId = '';
+let txAutoAdvanceActive = false;
+
+function shouldAutoAdvanceNewTx() {
+  if (!txAutoAdvanceActive) return false;
+  const txModal = document.getElementById('transaction-modal');
+  if (!txModal || txModal.classList.contains('hidden')) return false;
+  const txId = (document.getElementById('tx-id')?.value || '').trim();
+  if (txId) return false;
+  if (activePayingReminderId) return false;
+  const txType = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
+  if (txType === 'transfer') return false;
+  if (document.getElementById('tx-is-split-chk')?.checked) return false;
+  return true;
+}
+
+function cancelTxAutoAdvance() {
+  txAutoAdvanceActive = false;
+}
 
 // ==================== SEARCHABLE COMBOBOX KATEGORI & SUBKATEGORI + QUICK ADD ====================
 const txComboSearchActive = { category: false, subcategory: false };
@@ -2748,7 +2937,7 @@ function renderTxCatSubcatDropdown(field) {
     const isHighlighted = idx === txComboActiveIndex[field];
     const encodedVal = encodeURIComponent(opt.value);
     return `
-      <button type="button" data-combo-idx="${idx}" onmousedown="event.preventDefault(); selectTxComboOption('${field}', decodeURIComponent('${encodedVal}'))" onclick="selectTxComboOption('${field}', decodeURIComponent('${encodedVal}'))"
+      <button type="button" data-combo-idx="${idx}" onmousedown="event.preventDefault()" onclick="selectTxComboOption('${field}', decodeURIComponent('${encodedVal}'), true)"
         class="w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 transition ${
           isHighlighted
             ? 'bg-emerald-100 text-emerald-950 font-bold'
@@ -2803,7 +2992,7 @@ function onTxCatSubcatSearchInput(field) {
   renderTxCatSubcatDropdown(field);
 }
 
-function selectTxComboOption(field, value) {
+function selectTxComboOption(field, value, fromUserAction = false) {
   if (txComboBlurTimers[field]) {
     clearTimeout(txComboBlurTimers[field]);
     txComboBlurTimers[field] = null;
@@ -2820,9 +3009,56 @@ function selectTxComboOption(field, value) {
     updateTxCustomParameterFields();
   }
   syncTxCatSubcatDisplays();
+
+  if (fromUserAction && shouldAutoAdvanceNewTx()) {
+    if (field === 'category') {
+      const chosenCatId = document.getElementById('tx-category')?.value || '';
+      const chosenCat = categories.find(c => c.id === chosenCatId);
+      const hasSubcategories = Boolean(chosenCat && Array.isArray(chosenCat.subcategories) && chosenCat.subcategories.length > 0);
+      setTimeout(() => {
+        if (!shouldAutoAdvanceNewTx()) return;
+        if (hasSubcategories) {
+          const subInp = document.getElementById('tx-subcategory-search');
+          if (subInp) {
+            subInp.focus();
+            openTxCatSubcatDropdown('subcategory');
+            if (typeof subInp.scrollIntoView === 'function') {
+              subInp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+          }
+        } else {
+          const noteEl = document.getElementById('tx-note');
+          if (noteEl) {
+            noteEl.focus();
+            if (typeof noteEl.scrollIntoView === 'function') {
+              noteEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+          }
+        }
+      }, 45);
+    } else if (field === 'subcategory') {
+      const paramPanel = document.getElementById('tx-custom-params-panel');
+      const hasVisibleCustomParams = Boolean(paramPanel && !paramPanel.classList.contains('hidden'));
+      if (hasVisibleCustomParams) {
+        // Kategori/subkategori punya parameter kustom, hentikan auto-advance ke keterangan agar user bisa mengisi panduan parameter bila perlu
+        txAutoAdvanceActive = false;
+      } else {
+        setTimeout(() => {
+          if (!shouldAutoAdvanceNewTx()) return;
+          const noteEl = document.getElementById('tx-note');
+          if (noteEl) {
+            noteEl.focus();
+            if (typeof noteEl.scrollIntoView === 'function') {
+              noteEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+          }
+        }, 45);
+      }
+    }
+  }
 }
 
-function commitBestTxComboMatch(field) {
+function commitBestTxComboMatch(field, fromUserAction = true) {
   if (txComboBlurTimers[field]) {
     clearTimeout(txComboBlurTimers[field]);
     txComboBlurTimers[field] = null;
@@ -2831,13 +3067,13 @@ function commitBestTxComboMatch(field) {
   const raw = (inp?.value || '').trim();
 
   if (field === 'subcategory' && raw === '') {
-    selectTxComboOption('subcategory', '');
+    selectTxComboOption('subcategory', '', fromUserAction);
     return true;
   }
 
   const exact = getTxComboOptions(field).find(o => o.value !== '' && o.label.trim().toLowerCase() === raw.toLowerCase());
   if (exact) {
-    selectTxComboOption(field, exact.value);
+    selectTxComboOption(field, exact.value, fromUserAction);
     return true;
   }
 
@@ -2847,7 +3083,7 @@ function commitBestTxComboMatch(field) {
     const pickIdx = (txComboActiveIndex[field] >= 0 && txComboActiveIndex[field] < filtered.length)
       ? txComboActiveIndex[field]
       : 0;
-    selectTxComboOption(field, filtered[pickIdx].value);
+    selectTxComboOption(field, filtered[pickIdx].value, fromUserAction);
     return true;
   }
 
@@ -2891,7 +3127,7 @@ function onTxCatSubcatKeydown(field, event) {
     if (isOpen || txComboSearchActive[field]) {
       event.preventDefault();
       event.stopPropagation();
-      commitBestTxComboMatch(field);
+      commitBestTxComboMatch(field, true);
     }
     return;
   }
@@ -2913,20 +3149,20 @@ function onTxCatSubcatKeyup(field, event) {
   if (isEnter && txComboSearchActive[field]) {
     event.preventDefault();
     event.stopPropagation();
-    commitBestTxComboMatch(field);
+    commitBestTxComboMatch(field, true);
   }
 }
 
 function onTxCatSubcatBeforeInput(field, event) {
   if (event && event.inputType === 'insertLineBreak') {
     event.preventDefault();
-    commitBestTxComboMatch(field);
+    commitBestTxComboMatch(field, true);
   }
 }
 
 function onTxCatSubcatChange(field) {
   if (txComboSearchActive[field]) {
-    commitBestTxComboMatch(field);
+    commitBestTxComboMatch(field, false);
   }
 }
 
@@ -2934,7 +3170,7 @@ function onTxCatSubcatBlur(field) {
   txComboBlurTimers[field] = setTimeout(() => {
     txComboBlurTimers[field] = null;
     if (txComboSearchActive[field]) {
-      commitBestTxComboMatch(field);
+      commitBestTxComboMatch(field, false);
       return;
     }
     closeTxCatSubcatDropdown(field, true);
@@ -3140,10 +3376,11 @@ function openTransactionModal(editId = null, options = {}) {
   const form = document.getElementById('tx-form');
   if (form) form.reset();
 	  
-	  // Reset ukuran pop-up ke standar & status pembayaran reminder
-	  isTxParamPanelOpen = false;
+  // Reset ukuran pop-up ke standar, status pembayaran reminder & auto-advance (khusus transaksi baru)
+  isTxParamPanelOpen = false;
   applyTxParamPanelState();
   activePayingReminderId = (!editId && options && options.reminderId) ? String(options.reminderId) : '';
+  txAutoAdvanceActive = (!editId && !(options && (options.reminderId || options.fromTemplate)));
   activeTxModalSplits = [];
   setActiveModalTxTags([]);
   const splitChk = document.getElementById('tx-is-split-chk');
@@ -3213,24 +3450,13 @@ function openTransactionModal(editId = null, options = {}) {
       txAccountEl.innerHTML = `<option value="">-- Pilih Rekening --</option>` + activeAccs.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`).join('');
     }
 
-    const prefCatId = txPreferences.defaultCategoryId || '';
-    const defaultCat = prefCatId ? categories.find(c => c.id === prefCatId) : null;
-    const targetType = defaultCat ? defaultCat.type : 'expense';
-
+    const targetType = 'expense';
     const radio = document.querySelector(`input[name="tx-type"][value="${targetType}"]`);
     if (radio) radio.checked = true;
-    onTxTypeChange();
-
-    if (txPreferences.defaultAccountId && activeAccs.some(a => a.id === txPreferences.defaultAccountId)) {
-      setVal('tx-account', txPreferences.defaultAccountId);
-    } else {
+    const shouldApplyDefaults = !(options && (options.reminderId || options.fromTemplate));
+    onTxTypeChange(shouldApplyDefaults);
+    if (!shouldApplyDefaults) {
       setVal('tx-account', '');
-    }
-    if (defaultCat) {
-      setVal('tx-category', defaultCat.id);
-      populateSubcategoriesDropdown();
-      updateTxCustomParameterFields();
-    } else {
       setVal('tx-category', '');
       populateSubcategoriesDropdown();
       updateTxCustomParameterFields();
@@ -3514,7 +3740,7 @@ function promptSelectRecurringToUpdate(candidates, newTxDate, txAmount = null) {
 
   listContainer.innerHTML = sortedCandidates.map((c, idx) => {
     const isNearest = (idx === 0);
-    const diffLabel = c.diffDays < 0 ? `Lewat ${Math.abs(c.diffDays)} hr` : (c.diffDays === 0 ? 'H-0' : 'H-1');
+    const diffLabel = c.diffDays < 0 ? `Lewat ${Math.abs(c.diffDays)} hr` : (c.diffDays === 0 ? 'H-0' : `H-${c.diffDays}`);
     return `
       <div onclick="executeSingleRecurringUpdate('${c.id}', '${newTxDate}', ${txAmount !== null ? Number(txAmount) : 'null'})" class="p-3 rounded-2xl border cursor-pointer transition flex items-center justify-between ${
         isNearest 
@@ -3566,11 +3792,273 @@ function executeSingleRecurringUpdate(recId, newTxDate, txAmount = null) {
   closeModal('recurring-conflict-modal');
 }
 
+function moveTransactionsToTrash(txList) {
+  if (!Array.isArray(txList) || txList.length === 0) return;
+  if (typeof purgeExpiredDeletedTransactions === 'function') purgeExpiredDeletedTransactions();
+  if (!Array.isArray(deletedTransactions)) deletedTransactions = [];
+
+  const nowIso = new Date().toISOString();
+  const movedIdSet = new Set();
+
+  for (let i = txList.length - 1; i >= 0; i--) {
+    const src = txList[i];
+    if (!src || !src.id) continue;
+    movedIdSet.add(src.id);
+    deletedTransactions = deletedTransactions.filter(d => d.id !== src.id);
+    const clone = JSON.parse(JSON.stringify(src));
+    clone.deletedAt = nowIso;
+    deletedTransactions.unshift(clone);
+  }
+
+  transactions = transactions.filter(t => !movedIdSet.has(t.id));
+}
+
+function updateTrashBinBadge() {
+  if (typeof purgeExpiredDeletedTransactions === 'function') purgeExpiredDeletedTransactions();
+  const count = Array.isArray(deletedTransactions) ? deletedTransactions.length : 0;
+
+  const trashBtn = document.getElementById('btn-open-trash-bin');
+  if (trashBtn) {
+    trashBtn.setAttribute('data-tooltip', count > 0 ? `Tempat Sampah (${count} transaksi • 30 Hari)` : 'Tempat Sampah (30 Hari)');
+  }
+
+  const badgeDesktop = document.getElementById('trash-bin-badge-count');
+  if (badgeDesktop) {
+    badgeDesktop.textContent = String(count);
+    badgeDesktop.classList.toggle('hidden', count <= 0);
+  }
+  const badgeMobile = document.getElementById('badge-trash-count-mobile');
+  if (badgeMobile) {
+    badgeMobile.textContent = count > 0 ? String(count) : '0';
+    badgeMobile.classList.toggle('bg-rose-600', count > 0);
+    badgeMobile.classList.toggle('text-white', count > 0);
+    badgeMobile.classList.toggle('bg-slate-200', count <= 0);
+    badgeMobile.classList.toggle('text-slate-600', count <= 0);
+  }
+}
+
 async function deleteTransaction(id) {
-  if (await showAppConfirm('Yakin ingin menghapus transaksi ini?', 'Hapus Transaksi')) {
-    transactions = transactions.filter(t => t.id !== id);
+  const target = transactions.find(t => t.id === id);
+  if (!target) return;
+  if (await showAppConfirm('Pindahkan transaksi ini ke Tempat Sampah? Data akan tersimpan selama 30 hari sebelum dihapus permanen.', 'Hapus ke Tempat Sampah')) {
+    moveTransactionsToTrash([target]);
     selectedTxIds.delete(id);
     persistState(true);
     renderAll();
+    if (typeof showAppToast === 'function') {
+      showAppToast(
+        'Dipindahkan ke Tempat Sampah',
+        'Transaksi tersimpan di Tempat Sampah selama 30 hari.',
+        {
+          tone: 'slate',
+          duration: 7000,
+          actionLabel: 'Urungkan',
+          onAction: () => restoreDeletedTransaction(id)
+        }
+      );
+    }
+  }
+}
+
+function openTrashBinModal() {
+  if (typeof purgeExpiredDeletedTransactions === 'function') {
+    const changed = purgeExpiredDeletedTransactions();
+    if (changed) persistState(false);
+  }
+  renderTrashBinModal();
+  openModal('trash-bin-modal');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function renderTrashBinModal() {
+  const listEl = document.getElementById('trash-bin-list');
+  const countEl = document.getElementById('trash-bin-summary-text');
+  const btnRestoreAll = document.getElementById('btn-trash-restore-all');
+  const btnEmpty = document.getElementById('btn-trash-empty');
+  if (!listEl) return;
+
+  const retentionDays = typeof TRASH_RETENTION_DAYS !== 'undefined' ? TRASH_RETENTION_DAYS : 30;
+  const items = Array.isArray(deletedTransactions) ? deletedTransactions : [];
+
+  if (countEl) {
+    countEl.textContent = items.length > 0
+      ? `${items.length} transaksi berada di Tempat Sampah (otomatis terhapus setelah ${retentionDays} hari).`
+      : `Tempat Sampah kosong. Transaksi yang dihapus disimpan hingga ${retentionDays} hari.`;
+  }
+  if (btnRestoreAll) btnRestoreAll.disabled = items.length === 0;
+  if (btnEmpty) btnEmpty.disabled = items.length === 0;
+
+  if (items.length === 0) {
+    listEl.innerHTML = `
+      <div class="py-12 text-center space-y-2">
+        <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+          <i data-lucide="trash-2" class="w-6 h-6"></i>
+        </div>
+        <p class="text-sm font-bold text-slate-600">Tidak ada transaksi di Tempat Sampah</p>
+        <p class="text-xs text-slate-400">Transaksi yang Anda hapus akan muncul di sini dan dapat dipulihkan kapan saja dalam ${retentionDays} hari.</p>
+      </div>
+    `;
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return;
+  }
+
+  const hideIn = isMaskActive(dashPrivacy.income);
+  const hideOut = isMaskActive(dashPrivacy.expense);
+  const nowMs = Date.now();
+
+  listEl.innerHTML = items.map(item => {
+    const deletedMs = item.deletedAt ? new Date(item.deletedAt).getTime() : nowMs;
+    const elapsedDays = Math.max(0, Math.floor((nowMs - (isNaN(deletedMs) ? nowMs : deletedMs)) / 86400000));
+    const daysLeft = Math.max(1, retentionDays - elapsedDays);
+
+    const accName = accounts.find(a => a.id === item.accountId)?.name || 'Rekening';
+    const isTransfer = item.type === 'transfer';
+    const isExpense = item.type === 'expense';
+    const isSplit = Array.isArray(item.splits) && item.splits.length >= 2;
+    const catName = isTransfer
+      ? 'Transfer'
+      : (isSplit ? `Split (${item.splits.length} Kategori)` : (categories.find(c => c.id === item.categoryId)?.name || 'Kategori'));
+    const subLabel = (!isTransfer && !isSplit && item.subcategory) ? ` › ${item.subcategory}` : '';
+
+    let amountHtml = '';
+    if (isTransfer) {
+      amountHtml = `<span class="text-sky-700 font-extrabold tabular-nums">${isGlobalPrivacyActive() ? '⇄ Rp ••••••' : `⇄ ${formatCurrency(item.amount)}`}</span>`;
+    } else if (isExpense) {
+      amountHtml = `<span class="text-rose-700 font-extrabold tabular-nums">${hideOut ? 'Rp ••••••' : `-${formatCurrency(item.amount)}`}</span>`;
+    } else {
+      amountHtml = `<span class="text-emerald-700 font-extrabold tabular-nums">${hideIn ? 'Rp ••••••' : `+${formatCurrency(item.amount)}`}</span>`;
+    }
+
+    const txDateLabel = item.date
+      ? parseLocalDate(item.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
+      : '-';
+    const expiryTone = daysLeft <= 5
+      ? 'bg-rose-50 text-rose-700 border-rose-200'
+      : 'bg-amber-50 text-amber-800 border-amber-200';
+
+    return `
+      <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="min-w-0 flex-1 space-y-1">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold border ${expiryTone} whitespace-nowrap">Sisa ${daysLeft} hari</span>
+            <span class="text-[11px] font-semibold text-slate-500">${escapeHtml(txDateLabel)} • ${escapeHtml(accName)}</span>
+          </div>
+          <div class="text-xs sm:text-sm font-bold text-slate-800 truncate">
+            ${escapeHtml(item.note ? item.note.split('\n')[0] : `${catName}${subLabel}`)}
+          </div>
+          <div class="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap">
+            <span class="font-semibold text-slate-700">${escapeHtml(catName + subLabel)}</span>
+            <span>•</span>
+            <span>Dihapus ${elapsedDays === 0 ? 'hari ini' : `${elapsedDays} hari lalu`}</span>
+          </div>
+        </div>
+        <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/70">
+          <div class="text-sm mr-1">${amountHtml}</div>
+          <button type="button" onclick="restoreDeletedTransaction('${escapeHtml(item.id)}')" class="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition whitespace-nowrap shrink-0">
+            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Pulihkan
+          </button>
+          <button type="button" onclick="permanentlyDeleteFromTrash('${escapeHtml(item.id)}')" data-tooltip="Hapus Permanen" aria-label="Hapus Permanen" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
+            <i data-lucide="trash-2" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function restoreDeletedTransaction(trashId) {
+  if (!Array.isArray(deletedTransactions)) return;
+  const idx = deletedTransactions.findIndex(d => d.id === trashId);
+  if (idx === -1) return;
+
+  const item = deletedTransactions[idx];
+  const { deletedAt, ...restoredTx } = item;
+  deletedTransactions.splice(idx, 1);
+
+  if (!transactions.some(t => t.id === restoredTx.id)) {
+    transactions.unshift(restoredTx);
+  }
+  persistState(true);
+  renderAll();
+  renderTrashBinModal();
+  if (typeof showAppToast === 'function') {
+    showAppToast('Transaksi Dipulihkan', 'Transaksi dikembalikan ke daftar aktif.', { tone: 'emerald', duration: 4000 });
+  }
+}
+
+function restoreDeletedTransactionsBatch(ids) {
+  if (!Array.isArray(deletedTransactions) || !Array.isArray(ids) || ids.length === 0) return;
+  const idSet = new Set(ids);
+  let restoredCount = 0;
+
+  const remaining = [];
+  deletedTransactions.forEach(item => {
+    if (idSet.has(item.id)) {
+      const { deletedAt, ...restoredTx } = item;
+      if (!transactions.some(t => t.id === restoredTx.id)) {
+        transactions.unshift(restoredTx);
+      }
+      restoredCount++;
+    } else {
+      remaining.push(item);
+    }
+  });
+
+  if (restoredCount === 0) return;
+  deletedTransactions = remaining;
+  persistState(true);
+  renderAll();
+  renderTrashBinModal();
+  if (typeof showAppToast === 'function') {
+    showAppToast('Transaksi Dipulihkan', `${restoredCount} transaksi dikembalikan ke daftar aktif.`, { tone: 'emerald', duration: 4000 });
+  }
+}
+
+async function restoreAllDeletedTransactions() {
+  if (!Array.isArray(deletedTransactions) || deletedTransactions.length === 0) return;
+  const total = deletedTransactions.length;
+  if (!(await showAppConfirm(`Pulihkan semua ${total} transaksi dari Tempat Sampah kembali ke daftar transaksi?`, 'Pulihkan Semua'))) {
+    return;
+  }
+  deletedTransactions.forEach(item => {
+    const { deletedAt, ...restoredTx } = item;
+    if (!transactions.some(t => t.id === restoredTx.id)) {
+      transactions.unshift(restoredTx);
+    }
+  });
+  deletedTransactions = [];
+  persistState(true);
+  renderAll();
+  renderTrashBinModal();
+  if (typeof showAppToast === 'function') {
+    showAppToast('Semua Transaksi Dipulihkan', `${total} transaksi berhasil dikembalikan.`, { tone: 'emerald', duration: 4000 });
+  }
+}
+
+async function permanentlyDeleteFromTrash(trashId) {
+  if (!Array.isArray(deletedTransactions)) return;
+  if (!(await showAppConfirm('Hapus transaksi ini secara permanen? Tindakan ini tidak dapat dibatalkan.', 'Hapus Permanen'))) {
+    return;
+  }
+  deletedTransactions = deletedTransactions.filter(d => d.id !== trashId);
+  persistState(true);
+  renderAll();
+  renderTrashBinModal();
+}
+
+async function emptyTrashBin() {
+  if (!Array.isArray(deletedTransactions) || deletedTransactions.length === 0) return;
+  const total = deletedTransactions.length;
+  if (!(await showAppConfirm(`Kosongkan Tempat Sampah? Semua ${total} transaksi akan dihapus permanen dan tidak dapat dipulihkan.`, 'Kosongkan Tempat Sampah'))) {
+    return;
+  }
+  deletedTransactions = [];
+  persistState(true);
+  renderAll();
+  renderTrashBinModal();
+  if (typeof showAppToast === 'function') {
+    showAppToast('Tempat Sampah Dikosongkan', `${total} transaksi telah dihapus permanen.`, { tone: 'rose', duration: 4000 });
   }
 }

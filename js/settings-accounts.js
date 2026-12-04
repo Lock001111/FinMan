@@ -83,8 +83,12 @@ async function toggleAccountArchive(id) {
   }
 
   acc.isArchived = nextState;
-  if (txPreferences && txPreferences.defaultAccountId === acc.id && nextState) {
-    txPreferences.defaultAccountId = accounts.find(a => !a.isArchived)?.id || '';
+  if (txPreferences && nextState) {
+    const fallbackAccId = accounts.find(a => !a.isArchived)?.id || '';
+    if (txPreferences.defaultAccountId === acc.id) txPreferences.defaultAccountId = fallbackAccId;
+    if (txPreferences.defaultIncomeAccountId === acc.id) txPreferences.defaultIncomeAccountId = '';
+    if (txPreferences.defaultTransferFromAccountId === acc.id) txPreferences.defaultTransferFromAccountId = '';
+    if (txPreferences.defaultTransferToAccountId === acc.id) txPreferences.defaultTransferToAccountId = '';
   }
 
   persistState(true);
@@ -99,9 +103,59 @@ async function toggleAccountArchive(id) {
 }
 
 async function deleteAccount(id) {
-  if (await showAppConfirm('Hapus rekening ini? Transaksi yang terhubung ke rekening ini akan tetap ada.', 'Hapus Rekening')) {
-    accounts = accounts.filter(a => a.id !== id);
-    if (accounts.length === 0) accounts = JSON.parse(JSON.stringify(defaultAccounts));
+  const targetAcc = accounts.find(a => a.id === id);
+  if (!targetAcc) return;
+  const remaining = accounts.filter(a => a.id !== id);
+  if (remaining.length === 0) {
+    showAppAlert('Minimal harus ada 1 rekening di dalam aplikasi. Buat rekening baru terlebih dahulu atau arsipkan rekening ini.');
+    return;
+  }
+  const fallbackAcc = remaining.find(a => !a.isArchived) || remaining[0];
+  const activeCount = transactions.filter(t => t.accountId === id || t.toAccountId === id).length;
+  const trashCount = (typeof deletedTransactions !== 'undefined' && Array.isArray(deletedTransactions))
+    ? deletedTransactions.filter(t => t.accountId === id || t.toAccountId === id).length
+    : 0;
+  const totalRefs = activeCount + trashCount;
+
+  const confirmMsg = totalRefs > 0
+    ? `Rekening "${targetAcc.name}" masih dipakai oleh ${totalRefs} transaksi${trashCount > 0 ? ` (${trashCount} di Tempat Sampah)` : ''}.\n\nJika dihapus, seluruh transaksi tersebut akan dialihkan ke "${fallbackAcc.name}" dan dapat mengubah histori saldonya. Untuk menjaga akurasi histori, lebih aman pilih Arsipkan.\n\nTetap hapus & alihkan ke "${fallbackAcc.name}"?`
+    : `Hapus rekening "${targetAcc.name}" secara permanen?`;
+
+  if (await showAppConfirm(confirmMsg, 'Hapus Rekening')) {
+    const remapTxList = (list) => {
+      if (!Array.isArray(list)) return;
+      list.forEach(t => {
+        if (t.accountId === id) t.accountId = fallbackAcc.id;
+        if (t.toAccountId === id) {
+          t.toAccountId = remaining.find(a => a.id !== t.accountId)?.id || fallbackAcc.id;
+        }
+      });
+    };
+    remapTxList(transactions);
+    if (typeof deletedTransactions !== 'undefined') remapTxList(deletedTransactions);
+    if (typeof recurringBills !== 'undefined' && Array.isArray(recurringBills)) {
+      recurringBills.forEach(b => { if (b.accountId === id) b.accountId = fallbackAcc.id; });
+    }
+    if (typeof txTemplates !== 'undefined' && Array.isArray(txTemplates)) {
+      txTemplates.forEach(tpl => {
+        if (tpl.accountId === id) tpl.accountId = fallbackAcc.id;
+        if (tpl.toAccountId === id) tpl.toAccountId = fallbackAcc.id;
+      });
+    }
+    if (typeof savingsGoals !== 'undefined' && Array.isArray(savingsGoals)) {
+      savingsGoals.forEach(g => { if (g.linkedAccountId === id) g.linkedAccountId = ''; });
+    }
+    if (typeof investmentAssets !== 'undefined' && Array.isArray(investmentAssets)) {
+      investmentAssets.forEach(inv => { if (inv.linkedAccountId === id) inv.linkedAccountId = ''; });
+    }
+    if (txPreferences) {
+      if (txPreferences.defaultAccountId === id) txPreferences.defaultAccountId = fallbackAcc.id;
+      if (txPreferences.defaultIncomeAccountId === id) txPreferences.defaultIncomeAccountId = '';
+      if (txPreferences.defaultTransferFromAccountId === id) txPreferences.defaultTransferFromAccountId = '';
+      if (txPreferences.defaultTransferToAccountId === id) txPreferences.defaultTransferToAccountId = '';
+    }
+
+    accounts = remaining;
     persistState(true);
     renderAll();
   }
@@ -161,9 +215,66 @@ function saveCategory(e) {
 }
 
 async function deleteCategory(id) {
-  if (await showAppConfirm('Hapus kategori ini?', 'Hapus Kategori')) {
-    categories = categories.filter(c => c.id !== id);
-    if (categories.length === 0) categories = JSON.parse(JSON.stringify(defaultCategories));
+  const targetCat = categories.find(c => c.id === id);
+  if (!targetCat) return;
+  const remainingAll = categories.filter(c => c.id !== id);
+  const sameTypeRemaining = remainingAll.filter(c => c.type === targetCat.type);
+  if (sameTypeRemaining.length === 0) {
+    showAppAlert(`Minimal harus tersisa 1 kategori bertipe ${targetCat.type === 'income' ? 'Pemasukan' : 'Pengeluaran'}.`);
+    return;
+  }
+  const fallbackCat = sameTypeRemaining[0];
+  const txHasCat = (t) => t && t.type !== 'transfer' && (t.categoryId === id || (Array.isArray(t.splits) && t.splits.some(s => s.categoryId === id)));
+  const activeCount = transactions.filter(txHasCat).length;
+  const trashCount = (typeof deletedTransactions !== 'undefined' && Array.isArray(deletedTransactions))
+    ? deletedTransactions.filter(txHasCat).length
+    : 0;
+  const totalRefs = activeCount + trashCount;
+
+  const confirmMsg = totalRefs > 0
+    ? `Kategori "${targetCat.name}" masih digunakan oleh ${totalRefs} transaksi${trashCount > 0 ? ` (${trashCount} di Tempat Sampah)` : ''}.\n\nJika dihapus, transaksi tersebut akan dipindahkan ke kategori "${fallbackCat.name}". Lanjutkan?`
+    : `Hapus kategori "${targetCat.name}"?`;
+
+  if (await showAppConfirm(confirmMsg, 'Hapus Kategori')) {
+    const remapTxCats = (list) => {
+      if (!Array.isArray(list)) return;
+      list.forEach(t => {
+        if (t.type === 'transfer') return;
+        if (t.categoryId === id) {
+          t.categoryId = fallbackCat.id;
+          t.subcategory = '';
+        }
+        if (Array.isArray(t.splits)) {
+          t.splits.forEach(s => {
+            if (s.categoryId === id) {
+              s.categoryId = fallbackCat.id;
+              s.subcategory = '';
+            }
+          });
+        }
+      });
+    };
+    remapTxCats(transactions);
+    if (typeof deletedTransactions !== 'undefined') remapTxCats(deletedTransactions);
+    if (typeof recurringBills !== 'undefined' && Array.isArray(recurringBills)) {
+      recurringBills.forEach(b => {
+        if (b.categoryId === id) { b.categoryId = fallbackCat.id; b.subcategory = ''; }
+      });
+    }
+    if (typeof txTemplates !== 'undefined' && Array.isArray(txTemplates)) {
+      txTemplates.forEach(tpl => {
+        if (tpl.categoryId === id) { tpl.categoryId = fallbackCat.id; tpl.subcategory = ''; }
+      });
+    }
+    if (typeof customParameters !== 'undefined' && Array.isArray(customParameters)) {
+      customParameters = customParameters.filter(cp => cp.categoryId !== id);
+    }
+    if (txPreferences) {
+      if (txPreferences.defaultCategoryId === id) txPreferences.defaultCategoryId = '';
+      if (txPreferences.defaultIncomeCategoryId === id) txPreferences.defaultIncomeCategoryId = '';
+    }
+
+    categories = remainingAll;
     persistState(true);
     renderAll();
   }
@@ -510,6 +621,9 @@ function renderSettings() {
   applySettingCategoryCollapseUI();
 	  applyRecurringCollapseUI();
 	  applyCustomParamCollapseUI();
+	  applySettingTxPrefCollapseUI();
+	  applySettingPaydayCollapseUI();
+	  applySettingAppLockCollapseUI();
 	  applySettingBackupCollapseUI();
 	  
   // Render daftar pengingat tagihan, target tabungan, aset investasi & template cepat di pengaturan
@@ -518,12 +632,121 @@ function renderSettings() {
   if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
   if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
   renderCustomParameters();
+  if (typeof renderCustomPaydaySettingsUI === 'function') renderCustomPaydaySettingsUI();
   renderBackupSettingsView();
   lucide.createIcons();
+}
+
+// ==================== JADWAL GAJIAN / SIKLUS TUTUP BUKU KUSTOM ====================
+function renderCustomPaydaySettingsUI() {
+  const select = document.getElementById('pref-custom-payday');
+  const previewEl = document.getElementById('pref-payday-preview');
+  const resetBtn = document.getElementById('btn-reset-custom-payday');
+  const spec = typeof getCustomPaydaySpec === 'function'
+    ? getCustomPaydaySpec()
+    : { mode: 'date', date: 1, eomOffset: 1, isCustom: false, optionValue: '1', shortLabel: 'Tgl 1' };
+
+  if (select) {
+    if (select.options.length < 40) {
+      let opts = `<option value="1">Tanggal 1 (Kalender Standar 1 – Akhir Bulan)</option>`;
+      opts += `<optgroup label="Akhir Bulan (H-N Sebelum Akhir Bulan)">`;
+      opts += `<option value="eom:0">Hari Terakhir Bulan (Akhir Bulan / H-0)</option>`;
+      for (let off = 1; off <= 10; off++) {
+        opts += `<option value="eom:${off}">H-${off} Sebelum Akhir Bulan (${off} hari sebelum akhir bulan)</option>`;
+      }
+      opts += `</optgroup>`;
+      opts += `<optgroup label="Tanggal Tetap (Tgl 2 – 31)">`;
+      for (let d = 2; d <= 31; d++) {
+        opts += `<option value="${d}">Setiap Tanggal ${d}${d >= 29 ? ' (menyesuaikan akhir bulan)' : ''}</option>`;
+      }
+      opts += `</optgroup>`;
+      select.innerHTML = opts;
+    }
+    select.value = spec.optionValue;
+    if (typeof syncSearchableSelectDisplay === 'function') {
+      syncSearchableSelectDisplay('pref-custom-payday');
+    }
+  }
+
+  if (resetBtn) {
+    resetBtn.classList.toggle('hidden', !spec.isCustom);
+  }
+
+  if (previewEl && typeof getCurrentReportingMonthStr === 'function' && typeof getReportingPeriodRange === 'function') {
+    const activeMonthKey = getCurrentReportingMonthStr(spec);
+    const range = getReportingPeriodRange(activeMonthKey, spec);
+    if (range.isCustomCycle) {
+      previewEl.innerHTML = `
+        <span class="font-bold text-emerald-700">Siklus ${escapeHtml(spec.shortLabel)} Aktif (${escapeHtml(range.label)}):</span>
+        <span class="font-semibold text-slate-800">${escapeHtml(range.shortRangeLabel)}</span>
+        <span class="text-slate-500">(${range.daysInPeriod} hari • Berlaku di Dashboard, Anggaran, & Analisa)</span>
+      `;
+    } else {
+      previewEl.innerHTML = `
+        <span class="font-bold text-slate-700">Siklus Standar Kalender (${escapeHtml(range.label)}):</span>
+        <span class="font-semibold text-slate-800">${escapeHtml(range.shortRangeLabel)}</span>
+        <span class="text-slate-500">(${range.daysInPeriod} hari • Tanggal 1 s/d akhir bulan)</span>
+      `;
+    }
+  }
+}
+
+function updateCustomPaydayPreference() {
+  const select = document.getElementById('pref-custom-payday');
+  if (!select) return;
+  const rawVal = String(select.value || '1').trim();
+  if (!uiPrefs || typeof uiPrefs !== 'object') {
+    uiPrefs = typeof normalizeUiPrefs === 'function'
+      ? normalizeUiPrefs({})
+      : { customPaydayMode: 'date', customPaydayDate: 1, customPaydayEomOffset: 1 };
+  }
+
+  if (rawVal.startsWith('eom:')) {
+    const rawOff = parseInt(rawVal.slice(4), 10);
+    const nextOff = (!isNaN(rawOff) && rawOff >= 0 && rawOff <= 15) ? rawOff : 1;
+    uiPrefs.customPaydayMode = 'eom';
+    uiPrefs.customPaydayEomOffset = nextOff;
+  } else {
+    const raw = parseInt(rawVal, 10);
+    const nextPayday = (!isNaN(raw) && raw >= 1 && raw <= 31) ? raw : 1;
+    uiPrefs.customPaydayMode = 'date';
+    uiPrefs.customPaydayDate = nextPayday;
+  }
+
+  const nextSpec = typeof getCustomPaydaySpec === 'function' ? getCustomPaydaySpec() : null;
+  const activeMonth = typeof getCurrentReportingMonthStr === 'function'
+    ? getCurrentReportingMonthStr(nextSpec)
+    : `${curYear}-${curMonth}`;
+  dashboardSelectedMonth = activeMonth;
+  setVal('dash-month-selector', activeMonth);
+  setVal('analysis-month-picker', activeMonth);
+  setVal('budget-month-selector', activeMonth);
+
+  persistState(true);
+  renderAll();
+
+  const range = typeof getReportingPeriodRange === 'function' ? getReportingPeriodRange(activeMonth, nextSpec) : null;
+  if (typeof showAppToast === 'function' && range) {
+    const isCustom = nextSpec ? nextSpec.isCustom : (uiPrefs.customPaydayDate > 1);
+    const labelText = nextSpec ? nextSpec.shortLabel : `Tgl ${uiPrefs.customPaydayDate}`;
+    showAppToast(
+      !isCustom ? 'Siklus Laporan Standar (Tgl 1)' : `Siklus ${labelText} Aktif`,
+      `Periode aktif saat ini: ${range.label} (${range.shortRangeLabel}).`,
+      { tone: 'emerald', duration: 4500 }
+    );
+  }
+}
+
+function resetCustomPaydayPreference() {
+  const select = document.getElementById('pref-custom-payday');
+  if (select) select.value = '1';
+  updateCustomPaydayPreference();
 }
 	
 	// ==================== FITUR BUKA/TUTUP (COLLAPSE) SERAGAM DI PENGATURAN ====================
 let isSettingAccountCollapsed = JSON.parse(localStorage.getItem('vf_setting_acc_collapsed') || 'false');
+let isSettingTxPrefCollapsed = JSON.parse(localStorage.getItem('vf_setting_txpref_collapsed') || 'false');
+let isSettingPaydayCollapsed = JSON.parse(localStorage.getItem('vf_setting_payday_collapsed') || 'false');
 let isSettingBackupCollapsed = JSON.parse(localStorage.getItem('vf_setting_backup_collapsed') || 'false');
 
 function toggleSettingAccountCollapse() {
@@ -538,6 +761,57 @@ function applySettingAccountCollapseUI() {
   if (!body) return;
 
   if (isSettingAccountCollapsed) {
+    body.classList.add('hidden');
+    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
+  } else {
+    body.classList.remove('hidden');
+    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
+  }
+  lucide.createIcons();
+}
+
+function toggleSettingTxPrefCollapse() {
+  isSettingTxPrefCollapsed = !isSettingTxPrefCollapsed;
+  localStorage.setItem('vf_setting_txpref_collapsed', JSON.stringify(isSettingTxPrefCollapsed));
+  applySettingTxPrefCollapseUI();
+}
+
+function applySettingTxPrefCollapseUI() {
+  const body = document.getElementById('setting-txpref-body');
+  const icon = document.getElementById('icon-chevron-txpref-setting');
+  const header = document.getElementById('header-txpref-setting');
+  if (!body) return;
+
+  if (isSettingTxPrefCollapsed) {
+    body.classList.add('hidden');
+    if (header) {
+      header.classList.add('rounded-b-2xl');
+      header.classList.remove('border-b');
+    }
+    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
+  } else {
+    body.classList.remove('hidden');
+    if (header) {
+      header.classList.remove('rounded-b-2xl');
+      header.classList.add('border-b');
+    }
+    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
+  }
+  lucide.createIcons();
+}
+
+function toggleSettingPaydayCollapse() {
+  isSettingPaydayCollapsed = !isSettingPaydayCollapsed;
+  localStorage.setItem('vf_setting_payday_collapsed', JSON.stringify(isSettingPaydayCollapsed));
+  applySettingPaydayCollapseUI();
+}
+
+function applySettingPaydayCollapseUI() {
+  const body = document.getElementById('setting-payday-body');
+  const icon = document.getElementById('icon-chevron-payday-setting');
+  if (!body) return;
+
+  if (isSettingPaydayCollapsed) {
     body.classList.add('hidden');
     if (icon) icon.setAttribute('data-lucide', 'chevron-down');
   } else {
@@ -567,4 +841,28 @@ function applySettingBackupCollapseUI() {
   }
   lucide.createIcons();
 }
+
+let isSettingAppLockCollapsed = JSON.parse(localStorage.getItem('vf_setting_applock_collapsed') || 'false');
+
+function toggleSettingAppLockCollapse() {
+  isSettingAppLockCollapsed = !isSettingAppLockCollapsed;
+  localStorage.setItem('vf_setting_applock_collapsed', JSON.stringify(isSettingAppLockCollapsed));
+  applySettingAppLockCollapseUI();
+}
+
+function applySettingAppLockCollapseUI() {
+  const body = document.getElementById('setting-applock-body');
+  const icon = document.getElementById('icon-chevron-applock-setting');
+  if (!body) return;
+
+  if (isSettingAppLockCollapsed) {
+    body.classList.add('hidden');
+    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
+  } else {
+    body.classList.remove('hidden');
+    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
+  }
+  lucide.createIcons();
+}
+	
 	

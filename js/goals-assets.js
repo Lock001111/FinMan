@@ -125,6 +125,44 @@ function openSavingsGoalModal(editId = null) {
   if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
+function openSavingsGoalPreset(presetKey) {
+  const today = new Date();
+  const futureDate = (monthsAhead) => {
+    const d = new Date(today.getFullYear(), today.getMonth() + monthsAhead, today.getDate());
+    return getLocalDateStr(d);
+  };
+  const presets = {
+    dana_darurat: {
+      name: 'Dana Darurat 6 Bulan',
+      target: 15000000,
+      current: 0,
+      deadline: futureDate(12),
+      notes: 'Cadangan biaya hidup keluarga untuk kondisi mendadak'
+    },
+    liburan: {
+      name: 'Dana Liburan Keluarga',
+      target: 5000000,
+      current: 0,
+      deadline: futureDate(6),
+      notes: 'Transportasi, akomodasi, dan konsumsi liburan'
+    },
+    gadget: {
+      name: 'Upgrade Laptop / HP Kerja',
+      target: 8000000,
+      current: 0,
+      deadline: futureDate(8),
+      notes: 'Tabungan terencana untuk perangkat produktivitas'
+    }
+  };
+  const p = presets[presetKey] || presets.dana_darurat;
+  openSavingsGoalModal(null);
+  setVal('goal-name', p.name);
+  setVal('goal-target-amount', formatNumberWithDots(p.target));
+  setVal('goal-current-amount', formatNumberWithDots(p.current));
+  setVal('goal-deadline-date', p.deadline);
+  setVal('goal-notes', p.notes);
+}
+
 function saveSavingsGoal(e) {
   e.preventDefault();
   const id = document.getElementById('goal-id')?.value || '';
@@ -197,6 +235,7 @@ function openGoalActionModal(goalId, actionType = 'deposit') {
     } else if (txPreferences?.defaultAccountId && listToUse.some(a => a.id === txPreferences.defaultAccountId)) {
       accSel.value = txPreferences.defaultAccountId;
     }
+    if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('goal-action-account');
   }
 
   const syncChk = document.getElementById('goal-action-sync-tx');
@@ -324,11 +363,19 @@ function renderSavingsGoalsWidgets() {
   if (dashList) {
     if (savingsGoals.length === 0) {
       dashList.innerHTML = `
-        <div class="py-5 text-center text-xs text-slate-400 space-y-2">
-          <p>Belum ada target tabungan. Buat target dana darurat, liburan, atau barang impian.</p>
-          <button type="button" onclick="openSavingsGoalModal()" class="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-bold text-xs inline-flex items-center gap-1 border border-emerald-200 transition">
-            <i data-lucide="plus" class="w-3.5 h-3.5"></i> Buat Target Pertama
-          </button>
+        <div class="p-4 text-center text-xs space-y-2.5 border border-dashed border-slate-200 rounded-xl bg-slate-50/70">
+          <div class="space-y-1">
+            <p class="font-bold text-slate-800">Belum ada target tabungan terdaftar</p>
+            <p class="text-[11px] text-slate-500 max-w-sm mx-auto">Contoh: <strong>Dana Darurat 6 Bulan</strong> • Target <code>Rp 15.000.000</code> (12 bln) &rarr; saran nabung otomatis <code>Rp 1.250.000/bln</code>.</p>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-1.5">
+            <button type="button" onclick="openSavingsGoalPreset('dana_darurat')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] inline-flex items-center gap-1 transition shadow-2xs">
+              <i data-lucide="sparkles" class="w-3 h-3"></i> Pakai Contoh: Dana Darurat
+            </button>
+            <button type="button" onclick="openSavingsGoalModal()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold text-[11px] inline-flex items-center gap-1 transition">
+              <i data-lucide="plus" class="w-3 h-3 text-emerald-600"></i> Buat Manual
+            </button>
+          </div>
         </div>
       `;
     } else {
@@ -365,7 +412,33 @@ function renderSavingsGoalsWidgets() {
   const settingsList = document.getElementById('settings-goals-list');
   if (settingsList) {
     if (savingsGoals.length === 0) {
-      settingsList.innerHTML = `<div class="col-span-full py-8 text-center text-xs text-slate-400">Belum ada target tabungan terdaftar. Klik "+ Tambah Target" untuk memulai.</div>`;
+      settingsList.innerHTML = `
+        <div class="col-span-full p-5 sm:p-6 text-center space-y-3 border border-dashed border-slate-200 rounded-xl bg-slate-50/70">
+          <div class="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center mx-auto">
+            <i data-lucide="target" class="w-5 h-5"></i>
+          </div>
+          <div class="space-y-1">
+            <p class="text-xs sm:text-sm font-bold text-slate-800">Mulai Target Tabungan Pertama Anda</p>
+            <p class="text-xs text-slate-500 max-w-md mx-auto">Pisahkan tujuan dana darurat, liburan, atau pembelian besar. FinTrack otomatis menghitung saran setoran bulanan hingga tenggat waktu.</p>
+          </div>
+          <div class="max-w-md mx-auto p-3 rounded-xl bg-white border border-slate-200 text-left text-[11px] text-slate-600 space-y-1 shadow-2xs">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-600 block">Contoh Pengisian</span>
+            <div>• Nama Target: <strong>Dana Darurat 6 Bulan</strong> • Target: <code>Rp 15.000.000</code></div>
+            <div>• Tenggat: <strong>12 Bulan dari sekarang</strong> &rarr; Progres terpantau langsung di Dashboard.</div>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button type="button" onclick="openSavingsGoalPreset('dana_darurat')" class="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Contoh: Dana Darurat
+            </button>
+            <button type="button" onclick="openSavingsGoalPreset('liburan')" class="h-8 px-3 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1 transition">
+              + Dana Liburan
+            </button>
+            <button type="button" onclick="openSavingsGoalModal()" class="h-8 px-3 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1 transition">
+              + Buat Sendiri
+            </button>
+          </div>
+        </div>
+      `;
     } else {
       settingsList.innerHTML = savingsGoals.map(g => {
         const st = computeGoalStats(g);
@@ -443,6 +516,8 @@ function openInvestmentModal(editId = null) {
     setVal('inv-current-value', formatNumberWithDots(inv.currentValue));
     setVal('inv-linked-account', inv.linkedAccountId || '');
     setVal('inv-notes', inv.notes || '');
+    setVal('inv-record-date', getLocalDateStr());
+    setVal('inv-history-note', '');
   } else {
     setText('inv-modal-title', 'Tambah Aset Investasi / Non-Likuid');
     setVal('inv-id', '');
@@ -453,11 +528,54 @@ function openInvestmentModal(editId = null) {
     setVal('inv-current-value', '');
     setVal('inv-linked-account', '');
     setVal('inv-notes', '');
+    setVal('inv-record-date', getLocalDateStr());
+    setVal('inv-history-note', '');
   }
 
   openModal('investment-asset-modal');
   if (typeof setupMoneyInputsForNumpad === 'function') setupMoneyInputsForNumpad();
   if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function openInvestmentPreset(presetKey) {
+  const presets = {
+    emas: {
+      name: 'Logam Mulia Antam',
+      assetType: 'Emas',
+      units: '5 Gram',
+      initialValue: 6500000,
+      currentValue: 7100000,
+      notes: 'Simpanan emas batangan jangka panjang',
+      histNote: 'Pencatatan awal aset emas'
+    },
+    reksadana: {
+      name: 'Reksa Dana Pasar Uang',
+      assetType: 'Reksa Dana',
+      units: '3.200 Unit',
+      initialValue: 5000000,
+      currentValue: 5250000,
+      notes: 'Portofolio likuid berbunga stabil',
+      histNote: 'Pencatatan awal reksa dana'
+    },
+    deposito: {
+      name: 'Deposito Berjangka 6 Bulan',
+      assetType: 'Deposito',
+      units: '1 Bilyet',
+      initialValue: 10000000,
+      currentValue: 10200000,
+      notes: 'Deposito jatuh tempo berkala',
+      histNote: 'Pencatatan awal deposito'
+    }
+  };
+  const p = presets[presetKey] || presets.emas;
+  openInvestmentModal(null);
+  setVal('inv-name', p.name);
+  setVal('inv-type', p.assetType);
+  setVal('inv-units', p.units);
+  setVal('inv-initial-value', formatNumberWithDots(p.initialValue));
+  setVal('inv-current-value', formatNumberWithDots(p.currentValue));
+  setVal('inv-notes', p.notes);
+  setVal('inv-history-note', p.histNote);
 }
 
 function saveInvestmentAsset(e) {
@@ -473,22 +591,67 @@ function saveInvestmentAsset(e) {
   }
   const linkedAccountId = document.getElementById('inv-linked-account')?.value || '';
   const notes = (document.getElementById('inv-notes')?.value || '').trim();
+  const rawRecDate = (document.getElementById('inv-record-date')?.value || '').trim();
+  const recordDate = /^\d{4}-\d{2}-\d{2}$/.test(rawRecDate) ? rawRecDate : getLocalDateStr();
+  const histNote = (document.getElementById('inv-history-note')?.value || '').trim();
 
   if (!nameRaw) {
     showAppAlert('Harap isi nama aset investasi.');
     return;
   }
 
+  const safeInit = Math.max(0, initialValue);
+  const safeCur = Math.max(0, currentValue);
+  const prevAsset = id ? investmentAssets.find(a => a.id === id) : null;
+  let history = (prevAsset && Array.isArray(prevAsset.history))
+    ? prevAsset.history.map(h => ({ ...h }))
+    : [];
+
+  if (prevAsset) {
+    const existingIdx = history.findIndex(h => h.date === recordDate);
+    const valChanged = Math.abs(safeCur - (parseFloat(prevAsset.currentValue) || 0)) >= 1;
+    const initChanged = Math.abs(safeInit - (parseFloat(prevAsset.initialValue) || 0)) >= 1;
+    if (existingIdx !== -1) {
+      if (valChanged || initChanged || histNote) {
+        history[existingIdx] = {
+          id: history[existingIdx].id || ('invh-' + Date.now()),
+          date: recordDate,
+          value: safeCur,
+          initialValue: safeInit,
+          note: histNote || history[existingIdx].note || 'Pembaruan nilai'
+        };
+      }
+    } else {
+      history.push({
+        id: 'invh-' + Date.now(),
+        date: recordDate,
+        value: safeCur,
+        initialValue: safeInit,
+        note: histNote || (valChanged ? 'Pembaruan nilai aset' : 'Pencatatan berkala')
+      });
+    }
+  } else {
+    history = [{
+      id: 'invh-' + Date.now(),
+      date: recordDate,
+      value: safeCur,
+      initialValue: safeInit,
+      note: histNote || 'Pencatatan awal aset'
+    }];
+  }
+  history.sort((a, b) => a.date.localeCompare(b.date));
+
   const item = {
     id: id || ('inv-' + Date.now()),
     name: id ? nameRaw : toSmartTitleCase(nameRaw),
     assetType,
-    initialValue: Math.max(0, initialValue),
-    currentValue: Math.max(0, currentValue),
+    initialValue: safeInit,
+    currentValue: safeCur,
     units,
     linkedAccountId,
     notes,
-    updatedAt: new Date().toISOString()
+    updatedAt: new Date().toISOString(),
+    history
   };
 
   if (id) {
@@ -542,11 +705,19 @@ function renderInvestmentAssetsWidgets() {
   if (dashList) {
     if (investmentAssets.length === 0) {
       dashList.innerHTML = `
-        <div class="py-5 text-center text-xs text-slate-400 space-y-2">
-          <p>Belum ada aset investasi (Emas, Reksa Dana, Saham, Deposito, Properti) yang dicatat.</p>
-          <button type="button" onclick="openInvestmentModal()" class="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold text-xs inline-flex items-center gap-1 border border-indigo-200 transition">
-            <i data-lucide="plus" class="w-3.5 h-3.5"></i> Tambah Aset Investasi
-          </button>
+        <div class="p-4 text-center text-xs space-y-2.5 border border-dashed border-slate-200 rounded-xl bg-slate-50/70">
+          <div class="space-y-1">
+            <p class="font-bold text-slate-800">Belum ada aset investasi tercatat</p>
+            <p class="text-[11px] text-slate-500 max-w-sm mx-auto">Contoh: <strong>Logam Mulia Antam (5 Gram)</strong> • Modal <code>Rp 6.500.000</code> &rarr; Nilai Kini <code>Rp 7.100.000</code> (+9,2%).</p>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-1.5">
+            <button type="button" onclick="openInvestmentPreset('emas')" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] inline-flex items-center gap-1 transition shadow-2xs">
+              <i data-lucide="sparkles" class="w-3 h-3"></i> Pakai Contoh: Emas
+            </button>
+            <button type="button" onclick="openInvestmentModal()" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 font-semibold text-[11px] inline-flex items-center gap-1 transition">
+              <i data-lucide="plus" class="w-3 h-3 text-indigo-600"></i> Tambah Aset
+            </button>
+          </div>
         </div>
       `;
     } else {
@@ -566,8 +737,11 @@ function renderInvestmentAssetsWidgets() {
               </div>
             </div>
             <div class="text-right shrink-0">
-              <div class="text-xs sm:text-sm font-extrabold text-slate-900">${isMasked ? 'Rp ••••••' : formatCurrency(a.currentValue)}</div>
-              <button type="button" onclick="openInvestmentModal('${a.id}')" class="text-[10px] font-semibold text-indigo-600 hover:underline">Perbarui Nilai</button>
+              <div class="text-xs sm:text-sm font-extrabold text-slate-900 tabular-nums">${isMasked ? 'Rp ••••••' : formatCurrency(a.currentValue)}</div>
+              <div class="flex items-center justify-end gap-2 mt-0.5">
+                <button type="button" onclick="openInvestmentHistoryModal('${a.id}')" class="text-[10px] font-semibold text-slate-500 hover:text-indigo-600 hover:underline">Riwayat (${Array.isArray(a.history) ? a.history.length : 1})</button>
+                <button type="button" onclick="openInvestmentModal('${a.id}')" class="text-[10px] font-semibold text-indigo-600 hover:underline">Perbarui</button>
+              </div>
             </div>
           </div>
         `;
@@ -578,12 +752,39 @@ function renderInvestmentAssetsWidgets() {
   const settingsList = document.getElementById('settings-investments-list');
   if (settingsList) {
     if (investmentAssets.length === 0) {
-      settingsList.innerHTML = `<div class="col-span-full py-8 text-center text-xs text-slate-400">Belum ada aset investasi / non-likuid terdaftar.</div>`;
+      settingsList.innerHTML = `
+        <div class="col-span-full p-5 sm:p-6 text-center space-y-3 border border-dashed border-slate-200 rounded-xl bg-slate-50/70">
+          <div class="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-200 flex items-center justify-center mx-auto">
+            <i data-lucide="trending-up" class="w-5 h-5"></i>
+          </div>
+          <div class="space-y-1">
+            <p class="text-xs sm:text-sm font-bold text-slate-800">Belum ada portofolio investasi atau aset non-likuid</p>
+            <p class="text-xs text-slate-500 max-w-md mx-auto">Catat Emas, Reksa Dana, Saham, Deposito, atau Properti. Setiap kali nilai diperbarui, FinTrack otomatis menyimpan kurva riwayat pertumbuhan (return).</p>
+          </div>
+          <div class="max-w-md mx-auto p-3 rounded-xl bg-white border border-slate-200 text-left text-[11px] text-slate-600 space-y-1 shadow-2xs">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600 block">Contoh Pengisian</span>
+            <div>• Aset: <strong>Logam Mulia Antam</strong> (5 Gram) • Modal: <code>Rp 6.500.000</code></div>
+            <div>• Nilai Kini: <code>Rp 7.100.000</code> &rarr; Kekayaan Bersih &amp; kurva return otomatis tercatat.</div>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button type="button" onclick="openInvestmentPreset('emas')" class="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Contoh: Emas Antam
+            </button>
+            <button type="button" onclick="openInvestmentPreset('reksadana')" class="h-8 px-3 rounded-lg bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold inline-flex items-center gap-1 transition">
+              + Reksa Dana
+            </button>
+            <button type="button" onclick="openInvestmentModal()" class="h-8 px-3 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1 transition">
+              + Input Manual
+            </button>
+          </div>
+        </div>
+      `;
     } else {
       settingsList.innerHTML = investmentAssets.map(a => {
         const gain = (parseFloat(a.currentValue) || 0) - (parseFloat(a.initialValue) || 0);
         const pct = a.initialValue > 0 ? (gain / a.initialValue) * 100 : 0;
         const sign = gain >= 0 ? '+' : '';
+        const histCount = Array.isArray(a.history) ? a.history.length : 1;
         return `
           <div class="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-col justify-between space-y-3">
             <div class="space-y-1.5">
@@ -597,23 +798,28 @@ function renderInvestmentAssetsWidgets() {
               <div class="grid grid-cols-2 gap-2 text-[11px] pt-1">
                 <div class="bg-white p-2 rounded-lg border border-slate-200/70">
                   <span class="text-slate-400 block text-[10px]">Modal / Beli</span>
-                  <strong class="text-slate-700">${isMasked ? 'Rp ••••••' : formatCurrency(a.initialValue)}</strong>
+                  <strong class="text-slate-700 tabular-nums">${isMasked ? 'Rp ••••••' : formatCurrency(a.initialValue)}</strong>
                 </div>
                 <div class="bg-white p-2 rounded-lg border border-slate-200/70">
                   <span class="text-slate-400 block text-[10px]">Nilai Saat Ini</span>
-                  <strong class="text-slate-900">${isMasked ? 'Rp ••••••' : formatCurrency(a.currentValue)}</strong>
+                  <strong class="text-slate-900 tabular-nums">${isMasked ? 'Rp ••••••' : formatCurrency(a.currentValue)}</strong>
                 </div>
               </div>
               <div class="text-[11px] flex items-center justify-between px-2 py-1 rounded-lg ${gain >= 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-800'}">
                 <span>Selisih / Gain</span>
-                <strong>${isMasked ? 'Rp ••••••' : `${sign}${formatCurrency(gain)} (${sign}${pct.toFixed(1)}%)`}</strong>
+                <strong class="tabular-nums">${isMasked ? 'Rp ••••••' : `${sign}${formatCurrency(gain)} (${sign}${pct.toFixed(1)}%)`}</strong>
               </div>
             </div>
-            <div class="flex items-center justify-end gap-1.5 pt-2.5 border-t border-slate-200/70">
-              <button type="button" onclick="openInvestmentModal('${a.id}')" class="h-8 px-2.5 inline-flex items-center justify-center rounded-lg bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 hover:border-emerald-200 text-[11px] font-bold transition whitespace-nowrap">Update Nilai</button>
-              <button type="button" onclick="deleteInvestmentAsset('${a.id}')" data-tooltip="Hapus aset" aria-label="Hapus aset" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
-                <i data-lucide="trash-2" class="w-4 h-4"></i>
+            <div class="flex items-center justify-between gap-1.5 pt-2.5 border-t border-slate-200/70">
+              <button type="button" onclick="openInvestmentHistoryModal('${a.id}')" class="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold transition whitespace-nowrap shrink-0">
+                <i data-lucide="trending-up" class="w-3.5 h-3.5"></i> Riwayat (${histCount})
               </button>
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="openInvestmentModal('${a.id}')" class="h-8 px-2.5 inline-flex items-center justify-center rounded-lg bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 hover:border-emerald-200 text-[11px] font-bold transition whitespace-nowrap">Update Nilai</button>
+                <button type="button" onclick="deleteInvestmentAsset('${a.id}')" data-tooltip="Hapus aset" aria-label="Hapus aset" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
+                  <i data-lucide="trash-2" class="w-4 h-4"></i>
+                </button>
+              </div>
             </div>
           </div>
         `;
@@ -621,6 +827,255 @@ function renderInvestmentAssetsWidgets() {
     }
   }
   applyInvestmentsCollapseUI();
+}
+
+function openInvestmentHistoryModal(assetId = 'ALL') {
+  const selectEl = document.getElementById('inv-history-asset-select');
+  if (selectEl) {
+    const optionsHtml = `<option value="ALL">Semua Aset (Agregat Portofolio)</option>` +
+      investmentAssets.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.assetType)})</option>`).join('');
+    selectEl.innerHTML = optionsHtml;
+    const validTarget = (assetId && assetId !== 'ALL' && investmentAssets.some(a => a.id === assetId)) ? assetId : 'ALL';
+    selectEl.value = validTarget;
+    if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('inv-history-asset-select');
+  }
+  renderInvestmentHistoryModal();
+  openModal('investment-history-modal');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function renderInvestmentHistoryModal() {
+  const selectEl = document.getElementById('inv-history-asset-select');
+  const selectedAssetId = selectEl?.value || 'ALL';
+  const canvas = document.getElementById('investmentHistoryChart');
+  const chartWrap = document.getElementById('inv-history-chart-wrap');
+  const listEl = document.getElementById('inv-history-list');
+  const subtitleEl = document.getElementById('inv-history-subtitle');
+  if (!listEl) return;
+
+  const isMasked = typeof isMaskActive === 'function' ? isMaskActive(isNetWorthHidden) : isNetWorthHidden;
+  let timeline = [];
+
+  if (selectedAssetId === 'ALL') {
+    if (subtitleEl) subtitleEl.textContent = 'Akumulasi modal vs nilai pasar seluruh portofolio investasi dari waktu ke waktu.';
+    const dateSet = new Set();
+    investmentAssets.forEach(a => {
+      (a.history || []).forEach(h => {
+        if (h && h.date) dateSet.add(h.date);
+      });
+    });
+    const sortedDates = Array.from(dateSet).sort((a, b) => a.localeCompare(b));
+    timeline = sortedDates.map(d => {
+      let sumVal = 0;
+      let sumCost = 0;
+      const updatedNames = [];
+      investmentAssets.forEach(a => {
+        const hist = (a.history || []).slice().sort((x, y) => x.date.localeCompare(y.date));
+        let latestOnOrBefore = null;
+        for (let i = 0; i < hist.length; i++) {
+          if (hist[i].date <= d) latestOnOrBefore = hist[i];
+          else break;
+        }
+        if (latestOnOrBefore) {
+          sumVal += (parseFloat(latestOnOrBefore.value) || 0);
+          sumCost += (parseFloat(latestOnOrBefore.initialValue) || 0);
+          if (latestOnOrBefore.date === d) updatedNames.push(a.name);
+        }
+      });
+      return {
+        id: null,
+        date: d,
+        value: sumVal,
+        initialValue: sumCost,
+        gain: sumVal - sumCost,
+        note: updatedNames.length > 0 ? `Diperbarui: ${updatedNames.join(', ')}` : 'Valuasi portofolio',
+        assetId: null
+      };
+    });
+  } else {
+    const asset = investmentAssets.find(a => a.id === selectedAssetId);
+    if (subtitleEl) subtitleEl.textContent = asset ? `${asset.name} (${asset.assetType})${asset.units ? ' • ' + asset.units : ''}` : 'Riwayat aset';
+    const rawHist = (asset && Array.isArray(asset.history)) ? asset.history.slice() : [];
+    rawHist.sort((a, b) => a.date.localeCompare(b.date));
+    timeline = rawHist.map(h => {
+      const val = parseFloat(h.value) || 0;
+      const cost = parseFloat(h.initialValue) || 0;
+      return {
+        id: h.id,
+        date: h.date,
+        value: val,
+        initialValue: cost,
+        gain: val - cost,
+        note: h.note || '-',
+        assetId: asset.id
+      };
+    });
+  }
+
+  if (timeline.length === 0) {
+    if (investmentHistoryChartInstance) {
+      investmentHistoryChartInstance.destroy();
+      investmentHistoryChartInstance = null;
+    }
+    if (chartWrap) chartWrap.classList.add('hidden');
+    setText('inv-hist-kpi-cost', isMasked ? 'Rp ••••••' : formatCurrency(0));
+    setText('inv-hist-kpi-cur', isMasked ? 'Rp ••••••' : formatCurrency(0));
+    setText('inv-hist-kpi-gain', isMasked ? 'Rp ••••••' : 'Rp 0 (0.0%)');
+    setText('inv-hist-kpi-count', '0 Titik');
+    listEl.innerHTML = `<div class="py-10 text-center text-xs text-slate-400">Belum ada catatan riwayat investasi. Tambah atau perbarui aset investasi untuk mulai merekam kurva pertumbuhan.</div>`;
+    return;
+  }
+
+  if (chartWrap) chartWrap.classList.remove('hidden');
+
+  const latestPt = timeline[timeline.length - 1];
+  const latestGainPct = latestPt.initialValue > 0 ? ((latestPt.gain / latestPt.initialValue) * 100) : 0;
+  const gainSign = latestPt.gain >= 0 ? '+' : '';
+
+  setText('inv-hist-kpi-cost', isMasked ? 'Rp ••••••' : formatCurrency(latestPt.initialValue));
+  setText('inv-hist-kpi-cur', isMasked ? 'Rp ••••••' : formatCurrency(latestPt.value));
+  const gainEl = document.getElementById('inv-hist-kpi-gain');
+  if (gainEl) {
+    gainEl.textContent = isMasked ? 'Rp ••••••' : `${gainSign}${formatCurrency(latestPt.gain)} (${gainSign}${latestGainPct.toFixed(1)}%)`;
+    gainEl.className = `text-xs sm:text-sm font-extrabold tabular-nums ${latestPt.gain >= 0 ? 'text-emerald-700' : 'text-rose-600'}`;
+  }
+  setText('inv-hist-kpi-count', `${timeline.length} Catatan`);
+
+  if (canvas) {
+    const ctx = canvas.getContext('2d');
+    const chartTheme = typeof getChartThemeColors === 'function'
+      ? getChartThemeColors()
+      : { textColor: '#475569', gridColor: 'rgba(148,163,184,0.2)' };
+    const labels = timeline.map(pt => parseLocalDate(pt.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: '2-digit' }));
+
+    if (investmentHistoryChartInstance) investmentHistoryChartInstance.destroy();
+    investmentHistoryChartInstance = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          {
+            label: 'Nilai Pasar',
+            data: timeline.map(pt => pt.value),
+            borderColor: '#4f46e5',
+            backgroundColor: 'rgba(79, 70, 229, 0.12)',
+            fill: true,
+            tension: 0.25,
+            borderWidth: 2.5,
+            pointRadius: 4,
+            pointHoverRadius: 6.5,
+            pointBackgroundColor: '#4f46e5'
+          },
+          {
+            label: 'Modal / Harga Beli',
+            data: timeline.map(pt => pt.initialValue),
+            borderColor: '#64748b',
+            borderDash: [5, 5],
+            borderWidth: 1.5,
+            pointRadius: 2.5,
+            fill: false
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: {
+            position: 'bottom',
+            labels: { boxWidth: 10, padding: 8, font: { size: 10 }, color: chartTheme.textColor }
+          },
+          tooltip: {
+            callbacks: {
+              label: (item) => ` ${item.dataset.label}: ${isMasked ? 'Rp ••••••' : formatCurrency(item.raw)}`,
+              afterBody: (items) => {
+                const first = items && items[0];
+                if (!first) return [];
+                const pt = timeline[first.dataIndex];
+                if (!pt) return [];
+                const pct = pt.initialValue > 0 ? ((pt.gain / pt.initialValue) * 100) : 0;
+                const s = pt.gain >= 0 ? '+' : '';
+                return [
+                  `Imbal Hasil: ${isMasked ? 'Rp ••••••' : `${s}${formatCurrency(pt.gain)} (${s}${pct.toFixed(1)}%)`}`,
+                  pt.note ? `Ket: ${pt.note}` : ''
+                ].filter(Boolean);
+              }
+            }
+          }
+        },
+        scales: {
+          x: {
+            ticks: { color: chartTheme.textColor, font: { size: 10 } },
+            grid: { color: chartTheme.gridColor }
+          },
+          y: {
+            ticks: {
+              color: chartTheme.textColor,
+              callback: (val) => isMasked ? 'Rp •••' : 'Rp ' + Math.round(Number(val)).toLocaleString('id-ID')
+            },
+            grid: { color: chartTheme.gridColor }
+          }
+        }
+      }
+    });
+  }
+
+  const descTimeline = timeline.slice().reverse();
+  const canDeleteSnap = selectedAssetId !== 'ALL' && timeline.length > 1;
+
+  listEl.innerHTML = descTimeline.map((pt, revIdx) => {
+    const prevPt = revIdx < descTimeline.length - 1 ? descTimeline[revIdx + 1] : null;
+    const stepDiff = prevPt ? (pt.value - prevPt.value) : 0;
+    const stepSign = stepDiff >= 0 ? '+' : '';
+    const gainPct = pt.initialValue > 0 ? ((pt.gain / pt.initialValue) * 100) : 0;
+    const gSign = pt.gain >= 0 ? '+' : '';
+    const dateLabel = parseLocalDate(pt.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+
+    return `
+      <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-bold text-slate-800">${escapeHtml(dateLabel)}</span>
+            ${prevPt ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${stepDiff >= 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}">${isMasked ? '•••' : `${stepSign}${formatCurrency(stepDiff)} vs sblm`}</span>` : '<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600">Titik Awal</span>'}
+          </div>
+          <div class="text-[11px] text-slate-500 truncate">${escapeHtml(pt.note || '-')}</div>
+        </div>
+        <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+          <div class="text-left sm:text-right tabular-nums">
+            <div class="font-extrabold text-slate-900">${isMasked ? 'Rp ••••••' : formatCurrency(pt.value)}</div>
+            <div class="text-[10px] font-semibold ${pt.gain >= 0 ? 'text-emerald-700' : 'text-rose-600'}">
+              Modal: ${isMasked ? '•••' : formatCurrency(pt.initialValue)} • Return: ${isMasked ? '•••' : `${gSign}${gainPct.toFixed(1)}%`}
+            </div>
+          </div>
+          ${canDeleteSnap && pt.id ? `
+            <button type="button" onclick="deleteInvestmentHistoryEntry('${escapeHtml(pt.assetId)}', '${escapeHtml(pt.id)}')" data-tooltip="Hapus titik riwayat" aria-label="Hapus titik riwayat" class="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition shrink-0">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+async function deleteInvestmentHistoryEntry(assetId, histId) {
+  const asset = investmentAssets.find(a => a.id === assetId);
+  if (!asset || !Array.isArray(asset.history) || asset.history.length <= 1) return;
+  if (!(await showAppConfirm('Hapus catatan riwayat valuasi ini?', 'Hapus Riwayat Aset'))) return;
+
+  asset.history = asset.history.filter(h => h.id !== histId).sort((a, b) => a.date.localeCompare(b.date));
+  const latest = asset.history[asset.history.length - 1];
+  if (latest) {
+    asset.currentValue = latest.value;
+    asset.initialValue = latest.initialValue;
+    asset.updatedAt = new Date().toISOString();
+  }
+  persistState(true);
+  renderAll();
+  renderInvestmentHistoryModal();
 }
 
 // ==================== 3. TEMPLATE TRANSAKSI CEPAT ====================
@@ -721,6 +1176,8 @@ function openTxTemplateModal(editId = null) {
   }
 
   if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('tpl-account');
+    syncSearchableSelectDisplay('tpl-to-account');
     syncSearchableSelectDisplay('tpl-category');
     syncSearchableSelectDisplay('tpl-subcategory');
   }
@@ -1009,11 +1466,12 @@ function applyTxTemplate(tplId, instantSave = false) {
     return;
   }
 
+  if (typeof cancelTxAutoAdvance === 'function') cancelTxAutoAdvance();
   // Buka Transaction Modal lalu isi seluruh field dari template
   const txModal = document.getElementById('transaction-modal');
   const isModalAlreadyOpen = txModal && !txModal.classList.contains('hidden');
   if (!isModalAlreadyOpen && typeof openTransactionModal === 'function') {
-    openTransactionModal(null, { skipAutoNumpad: (parseFloat(tpl.amount) || 0) > 0 });
+    openTransactionModal(null, { skipAutoNumpad: (parseFloat(tpl.amount) || 0) > 0, fromTemplate: true });
   }
 
   const radio = document.querySelector(`input[name="tx-type"][value="${tpl.type}"]`);
@@ -1301,6 +1759,439 @@ function dismissTxTemplateSuggestion(idx) {
   persistState(true);
   renderTxTemplatesWidgets();
   if (typeof lucide !== 'undefined') lucide.createIcons();
+  if (typeof showAppToast === 'function') {
+    showAppToast(
+      'Saran Diabaikan',
+      `"${sug.title}" disimpan ke daftar Saran Diabaikan agar bisa dipulihkan kapan saja.`,
+      { tone: 'slate', duration: 3500, dedupeKey: 'tpl-sug-dismissed' }
+    );
+  }
+}
+
+let cachedDismissedTemplateSuggestions = [];
+
+function getDismissedTemplateSuggestionsCount() {
+  const arr = Array.isArray(uiPrefs?.dismissedTemplateSuggestions)
+    ? uiPrefs.dismissedTemplateSuggestions
+    : [];
+  const uniq = new Set(arr.map(k => String(k || '').trim()).filter(Boolean));
+  return uniq.size;
+}
+
+function parseDismissedSuggestionKeyFallback(sigKey) {
+  const rawKey = String(sigKey || '').trim();
+  const parts = rawKey.split('|');
+  const activeAccounts = Array.isArray(accounts) ? accounts.filter(a => !a.isArchived) : [];
+  const defaultAcc = activeAccounts[0] || (Array.isArray(accounts) ? accounts[0] : null);
+  const titleFormatter = (str) => (typeof toSmartTitleCase === 'function' ? toSmartTitleCase(str) : str);
+
+  if (parts[0] === 'transfer' && parts.length >= 6) {
+    const amt = Math.round(parseFloat(parts[1]) || 0);
+    const fee = Math.round(parseFloat(parts[2]) || 0);
+    const accId = (parts[3] || '').trim();
+    const toAccId = (parts[4] || '').trim();
+    const baseNote = parts.slice(5).join('|').trim();
+    const accObj = (Array.isArray(accounts) ? accounts.find(a => a.id === accId) : null) || defaultAcc;
+    const toAccObj = (Array.isArray(accounts) ? accounts.find(a => a.id === toAccId) : null);
+    const rawTitle = baseNote || 'Transfer Rutin';
+    const title = titleFormatter(rawTitle).slice(0, 50);
+    const sigObj = {
+      sigKey: rawKey,
+      type: 'transfer',
+      amount: amt,
+      adminFee: fee,
+      categoryId: '',
+      subcategory: '',
+      baseNote
+    };
+    return {
+      ...sigObj,
+      count: 0,
+      latestDate: '',
+      accountId: accObj ? accObj.id : accId,
+      toAccountId: toAccObj ? toAccObj.id : toAccId,
+      tags: [],
+      note: baseNote ? titleFormatter(baseNote) : '',
+      title,
+      accName: accObj ? accObj.name : '-',
+      catLabel: `Transfer -> ${toAccObj ? toAccObj.name : '-'}`,
+      fromHistory: false,
+      alreadyTemplate: isTxSuggestionAlreadyTemplate(sigObj)
+    };
+  }
+
+  const tType = parts[0] === 'income' ? 'income' : 'expense';
+  const amt = Math.round(parseFloat(parts[1]) || 0);
+  const third = String(parts[2] || '').trim();
+
+  if (third.startsWith('SPLIT:')) {
+    const splitTokens = third.slice(6).split('+').filter(Boolean);
+    const splits = splitTokens.map(tok => {
+      const segs = tok.split(':');
+      const sAmt = Math.round(parseFloat(segs.pop()) || 0);
+      const sCatId = (segs.shift() || '').trim();
+      const sSubNorm = segs.join(':').trim();
+      const sCat = Array.isArray(categories) ? categories.find(c => c.id === sCatId) : null;
+      const matchedSub = sCat && Array.isArray(sCat.subcategories)
+        ? sCat.subcategories.find(sc => String(sc || '').trim().toLowerCase() === sSubNorm.toLowerCase())
+        : null;
+      return {
+        categoryId: sCatId,
+        subcategory: matchedSub || sSubNorm,
+        amount: sAmt,
+        note: ''
+      };
+    });
+    const baseNote = parts.slice(3).join('|').trim();
+    const firstCat = splits[0]?.categoryId && Array.isArray(categories)
+      ? categories.find(c => c.id === splits[0].categoryId)
+      : null;
+    const rawTitle = baseNote || splits[0]?.subcategory || (firstCat ? firstCat.name : 'Transaksi Split');
+    const title = titleFormatter(rawTitle).slice(0, 50);
+    const sigObj = {
+      sigKey: rawKey,
+      type: tType,
+      amount: amt,
+      adminFee: 0,
+      categoryId: splits[0]?.categoryId || '',
+      subcategory: splits[0]?.subcategory || '',
+      baseNote,
+      splits
+    };
+    return {
+      ...sigObj,
+      count: 0,
+      latestDate: '',
+      accountId: defaultAcc ? defaultAcc.id : '',
+      toAccountId: null,
+      tags: [],
+      note: baseNote ? titleFormatter(baseNote) : '',
+      title,
+      accName: defaultAcc ? defaultAcc.name : '-',
+      catLabel: `Split (${splits.length} kategori)`,
+      fromHistory: false,
+      alreadyTemplate: isTxSuggestionAlreadyTemplate(sigObj)
+    };
+  }
+
+  const catId = third;
+  const subcatNorm = String(parts[3] || '').trim();
+  const baseNote = parts.slice(4).join('|').trim();
+  const catObj = Array.isArray(categories) ? categories.find(c => c.id === catId) : null;
+  const matchedSub = catObj && Array.isArray(catObj.subcategories)
+    ? catObj.subcategories.find(sc => String(sc || '').trim().toLowerCase() === subcatNorm.toLowerCase())
+    : null;
+  const subcategory = matchedSub || (subcatNorm ? titleFormatter(subcatNorm) : '');
+  const rawTitle = baseNote || subcategory || (catObj ? catObj.name : 'Transaksi Rutin');
+  const title = titleFormatter(rawTitle).slice(0, 50);
+  const sigObj = {
+    sigKey: rawKey,
+    type: tType,
+    amount: amt,
+    adminFee: 0,
+    categoryId: catId,
+    subcategory,
+    baseNote
+  };
+  return {
+    ...sigObj,
+    count: 0,
+    latestDate: '',
+    accountId: defaultAcc ? defaultAcc.id : '',
+    toAccountId: null,
+    tags: [],
+    note: baseNote ? titleFormatter(baseNote) : '',
+    title,
+    accName: defaultAcc ? defaultAcc.name : '-',
+    catLabel: `${catObj ? catObj.name : 'Kategori Terhapus'}${subcategory ? ` (${subcategory})` : ''}`,
+    fromHistory: false,
+    alreadyTemplate: isTxSuggestionAlreadyTemplate(sigObj)
+  };
+}
+
+function computeDismissedTemplateSuggestions() {
+  const rawArr = Array.isArray(uiPrefs?.dismissedTemplateSuggestions)
+    ? uiPrefs.dismissedTemplateSuggestions
+    : [];
+  const orderedKeys = [];
+  const seenKeys = new Set();
+  for (let i = rawArr.length - 1; i >= 0; i--) {
+    const k = String(rawArr[i] || '').trim();
+    if (k && !seenKeys.has(k)) {
+      seenKeys.add(k);
+      orderedKeys.push(k);
+    }
+  }
+  if (orderedKeys.length === 0) return [];
+
+  const groups = new Map();
+  const txList = Array.isArray(transactions) ? transactions : [];
+  txList.forEach(tx => {
+    const sig = getTxTemplateSuggestionSignature(tx);
+    if (!sig || !seenKeys.has(sig.sigKey)) return;
+
+    let grp = groups.get(sig.sigKey);
+    if (!grp) {
+      grp = {
+        ...sig,
+        count: 0,
+        latestDate: '',
+        latestTx: tx,
+        accountCounts: new Map(),
+        tags: []
+      };
+      groups.set(sig.sigKey, grp);
+    }
+    grp.count += 1;
+    const txDate = String(tx.date || '');
+    if (!grp.latestDate || txDate >= grp.latestDate) {
+      grp.latestDate = txDate;
+      grp.latestTx = tx;
+      if (Array.isArray(tx.tags) && tx.tags.length > 0) {
+        grp.tags = [...tx.tags];
+      }
+    }
+    const accKey = String(tx.accountId || '');
+    if (accKey) {
+      grp.accountCounts.set(accKey, (grp.accountCounts.get(accKey) || 0) + 1);
+    }
+  });
+
+  const activeAccounts = Array.isArray(accounts) ? accounts.filter(a => !a.isArchived) : [];
+  const fallbackAcc = activeAccounts[0] || (Array.isArray(accounts) ? accounts[0] : null);
+
+  return orderedKeys.map(sigKey => {
+    const grp = groups.get(sigKey);
+    if (!grp) {
+      return parseDismissedSuggestionKeyFallback(sigKey);
+    }
+
+    let bestAccId = grp.latestTx?.accountId || (fallbackAcc ? fallbackAcc.id : '');
+    let bestAccCount = -1;
+    grp.accountCounts.forEach((cnt, accId) => {
+      if (cnt > bestAccCount && accounts.some(a => a.id === accId && !a.isArchived)) {
+        bestAccCount = cnt;
+        bestAccId = accId;
+      }
+    });
+
+    const accObj = accounts.find(a => a.id === bestAccId) || fallbackAcc;
+    const toAccId = grp.type === 'transfer' ? (grp.latestTx?.toAccountId || '') : null;
+    const toAccObj = toAccId ? accounts.find(a => a.id === toAccId) : null;
+    const catObj = grp.categoryId ? categories.find(c => c.id === grp.categoryId) : null;
+
+    const rawTitle = grp.baseNote || grp.subcategory || (catObj ? catObj.name : (grp.type === 'transfer' ? 'Transfer Rutin' : 'Transaksi Rutin'));
+    const title = (typeof toSmartTitleCase === 'function' ? toSmartTitleCase(rawTitle) : rawTitle).slice(0, 50);
+
+    return {
+      sigKey: grp.sigKey,
+      count: grp.count,
+      latestDate: grp.latestDate,
+      type: grp.type,
+      amount: grp.amount,
+      adminFee: grp.adminFee,
+      accountId: accObj ? accObj.id : bestAccId,
+      toAccountId: toAccId,
+      categoryId: grp.categoryId,
+      subcategory: grp.subcategory,
+      tags: grp.tags,
+      note: grp.baseNote ? (typeof toSmartTitleCase === 'function' ? toSmartTitleCase(grp.baseNote) : grp.baseNote) : '',
+      splits: grp.splits,
+      title,
+      accName: accObj ? accObj.name : '-',
+      catLabel: grp.type === 'transfer'
+        ? `Transfer -> ${toAccObj ? toAccObj.name : '-'}`
+        : (Array.isArray(grp.splits) && grp.splits.length >= 2
+            ? `Split (${grp.splits.length} kategori)`
+            : `${catObj ? catObj.name : '-'}${grp.subcategory ? ` (${grp.subcategory})` : ''}`),
+      fromHistory: true,
+      alreadyTemplate: isTxSuggestionAlreadyTemplate(grp)
+    };
+  });
+}
+
+function renderDismissedTemplateSuggestionsModal() {
+  cachedDismissedTemplateSuggestions = computeDismissedTemplateSuggestions();
+  const listEl = document.getElementById('dismissed-tpl-suggestions-list');
+  const countBadge = document.getElementById('dismissed-tpl-suggestions-count-badge');
+  const restoreAllBtn = document.getElementById('btn-restore-all-dismissed-sug');
+  if (countBadge) countBadge.textContent = `${cachedDismissedTemplateSuggestions.length} Saran`;
+  if (restoreAllBtn) restoreAllBtn.classList.toggle('hidden', cachedDismissedTemplateSuggestions.length === 0);
+  if (!listEl) return;
+
+  if (cachedDismissedTemplateSuggestions.length === 0) {
+    listEl.innerHTML = `
+      <div class="p-6 text-center space-y-2.5 border border-dashed border-slate-200 rounded-2xl bg-slate-50/70">
+        <div class="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center mx-auto">
+          <i data-lucide="sparkles" class="w-5 h-5"></i>
+        </div>
+        <p class="text-xs sm:text-sm font-bold text-slate-800">Tidak ada saran template yang diabaikan</p>
+        <p class="text-xs text-slate-500 max-w-sm mx-auto">Saran transaksi berulang yang Anda tutup dengan tombol silang (&times;) akan tersimpan di sini agar dapat diaktifkan kembali kapan saja.</p>
+      </div>
+    `;
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return;
+  }
+
+  const fmtAmt = (v) => typeof formatMoneyDisplay === 'function' ? formatMoneyDisplay(v) : formatCurrency(v);
+  listEl.innerHTML = cachedDismissedTemplateSuggestions.map((sug, idx) => {
+    const typeLabel = sug.type === 'income' ? 'Pemasukan' : (sug.type === 'transfer' ? 'Transfer' : 'Pengeluaran');
+    const typeBadgeCls = sug.type === 'income'
+      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+      : (sug.type === 'transfer' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-rose-50 text-rose-700 border-rose-200');
+    const amtColorCls = sug.type === 'income'
+      ? 'text-emerald-700'
+      : (sug.type === 'transfer' ? 'text-blue-700' : 'text-rose-700');
+    const countLabel = sug.count > 0 ? `${sug.count}x tercatat` : 'Riwayat terhapus';
+
+    return `
+      <div class="p-3.5 rounded-xl bg-slate-50/75 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="min-w-0 flex-1 space-y-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-xs sm:text-sm font-bold text-slate-900 truncate">${escapeHtml(sug.title)}</span>
+            <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold border ${typeBadgeCls} shrink-0">${typeLabel}</span>
+            <span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200/80 shrink-0">${countLabel}</span>
+            ${sug.alreadyTemplate ? '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">Sudah Jadi Template</span>' : ''}
+          </div>
+          <div class="text-xs sm:text-sm font-extrabold tabular-nums ${amtColorCls}">${fmtAmt(sug.amount)}</div>
+          <div class="text-[11px] text-slate-500 truncate">${escapeHtml(sug.accName)} • ${escapeHtml(sug.catLabel)}</div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0 flex-wrap">
+          ${!sug.alreadyTemplate ? `
+            <button type="button" onclick="acceptDismissedTemplateSuggestion(${idx})" class="h-8 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i> Jadikan Template
+            </button>
+          ` : ''}
+          <button type="button" onclick="restoreDismissedTemplateSuggestion(${idx})" data-tooltip="${sug.count >= 2 && !sug.alreadyTemplate ? 'Kembalikan ke daftar saran aktif' : 'Hapus dari daftar diabaikan'}" class="h-8 px-2.5 rounded-lg bg-white hover:bg-amber-50 text-slate-700 hover:text-amber-800 border border-slate-200 hover:border-amber-200 text-[11px] font-semibold inline-flex items-center gap-1 transition whitespace-nowrap">
+            <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> ${sug.count >= 2 && !sug.alreadyTemplate ? 'Pulihkan ke Saran' : 'Hapus dari Daftar'}
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function openDismissedTemplateSuggestionsModal() {
+  renderDismissedTemplateSuggestionsModal();
+  openModal('dismissed-tpl-suggestions-modal');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function removeSigKeyFromDismissedSuggestions(sigKey) {
+  if (typeof uiPrefs === 'undefined') return;
+  const cur = Array.isArray(uiPrefs.dismissedTemplateSuggestions)
+    ? uiPrefs.dismissedTemplateSuggestions
+    : [];
+  uiPrefs.dismissedTemplateSuggestions = cur.filter(k => String(k || '').trim() !== sigKey);
+}
+
+function acceptDismissedTemplateSuggestion(idx) {
+  const sug = cachedDismissedTemplateSuggestions[idx];
+  if (!sug || !sug.sigKey) return;
+
+  removeSigKeyFromDismissedSuggestions(sug.sigKey);
+
+  let created = false;
+  if (!isTxSuggestionAlreadyTemplate(sug)) {
+    const activeAccounts = Array.isArray(accounts) ? accounts.filter(a => !a.isArchived) : [];
+    const fallbackAccId = activeAccounts[0]?.id || accounts[0]?.id || '';
+    const resolvedAccId = accounts.some(a => a.id === sug.accountId && !a.isArchived)
+      ? sug.accountId
+      : (accounts.some(a => a.id === sug.accountId) ? sug.accountId : fallbackAccId);
+    let resolvedToAccId = null;
+    if (sug.type === 'transfer') {
+      resolvedToAccId = accounts.some(a => a.id === sug.toAccountId)
+        ? sug.toAccountId
+        : (activeAccounts.find(a => a.id !== resolvedAccId)?.id || accounts.find(a => a.id !== resolvedAccId)?.id || null);
+    }
+
+    txTemplates.unshift({
+      id: 'tpl-' + Date.now(),
+      name: sug.title,
+      type: sug.type,
+      accountId: resolvedAccId,
+      toAccountId: sug.type === 'transfer' ? resolvedToAccId : null,
+      categoryId: sug.type === 'transfer' ? '' : sug.categoryId,
+      subcategory: sug.type === 'transfer' ? '' : (sug.subcategory || ''),
+      amount: sug.amount,
+      adminFee: sug.type === 'transfer' ? (sug.adminFee || 0) : 0,
+      tags: Array.isArray(sug.tags) ? [...sug.tags] : [],
+      note: sug.note || sug.title,
+      promptCustomParam: typeof txPreferences !== 'undefined'
+        ? (txPreferences.promptCustomParamOnQuickTpl !== false)
+        : true,
+      splits: Array.isArray(sug.splits) && sug.splits.length >= 2 ? sug.splits.map(s => ({ ...s })) : undefined
+    });
+    created = true;
+  }
+
+  persistState(true);
+  renderTxTemplatesWidgets();
+  renderDismissedTemplateSuggestionsModal();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+  if (typeof showAppToast === 'function') {
+    showAppToast(
+      created ? 'Template Cepat Diaktifkan' : 'Template Sudah Ada',
+      created
+        ? `"${sug.title}" berhasil diaktifkan kembali sebagai Template Cepat.`
+        : `"${sug.title}" sudah terdaftar di Template Cepat Anda.`,
+      { tone: 'emerald', duration: 3800 }
+    );
+  }
+}
+
+function restoreDismissedTemplateSuggestion(idx) {
+  const sug = cachedDismissedTemplateSuggestions[idx];
+  if (!sug || !sug.sigKey) return;
+
+  removeSigKeyFromDismissedSuggestions(sug.sigKey);
+  persistState(true);
+  renderTxTemplatesWidgets();
+  renderDismissedTemplateSuggestionsModal();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+
+  if (typeof showAppToast === 'function') {
+    const backToSuggestions = sug.count >= 2 && !sug.alreadyTemplate;
+    showAppToast(
+      backToSuggestions ? 'Saran Dipulihkan' : 'Dihapus dari Diabaikan',
+      backToSuggestions
+        ? `"${sug.title}" dikembalikan ke daftar Saran Template.`
+        : `"${sug.title}" dihapus dari daftar saran yang diabaikan.`,
+      { tone: 'amber', duration: 3400 }
+    );
+  }
+}
+
+function restoreAllDismissedTemplateSuggestions() {
+  const total = getDismissedTemplateSuggestionsCount();
+  if (total === 0) return;
+
+  const doClear = () => {
+    if (typeof uiPrefs !== 'undefined') {
+      uiPrefs.dismissedTemplateSuggestions = [];
+    }
+    persistState(true);
+    renderTxTemplatesWidgets();
+    renderDismissedTemplateSuggestionsModal();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    if (typeof showAppToast === 'function') {
+      showAppToast(
+        'Semua Saran Dipulihkan',
+        `${total} saran template telah dipulihkan dari daftar yang diabaikan.`,
+        { tone: 'emerald', duration: 3400 }
+      );
+    }
+  };
+
+  if (typeof showAppConfirm === 'function') {
+    showAppConfirm(
+      `Pulihkan semua (${total}) saran template yang diabaikan? Saran transaksi yang masih relevan akan muncul kembali di panel Saran Template.`,
+      doClear
+    );
+  } else {
+    doClear();
+  }
 }
 
 function renderTxTemplateSuggestionsPanel(suggestions) {
@@ -1358,6 +2249,18 @@ function renderTxTemplatesWidgets() {
   const badge = document.getElementById('badge-tpl-count-header');
   if (badge) badge.textContent = `${txTemplates.length} Template`;
 
+  const dismissedCount = getDismissedTemplateSuggestionsCount();
+  [
+    { btnId: 'btn-dismissed-tpl-suggestions', badgeId: 'badge-dismissed-tpl-count' },
+    { btnId: 'btn-dash-dismissed-tpl-suggestions', badgeId: 'badge-dash-dismissed-tpl-count' },
+    { btnId: 'btn-tx-dismissed-tpl-suggestions', badgeId: 'badge-tx-dismissed-tpl-count' }
+  ].forEach(({ btnId, badgeId }) => {
+    const btnEl = document.getElementById(btnId);
+    const cntEl = document.getElementById(badgeId);
+    if (btnEl) btnEl.classList.toggle('hidden', dismissedCount === 0);
+    if (cntEl) cntEl.textContent = String(dismissedCount);
+  });
+
   cachedTxTemplateSuggestions = computeTxTemplateSuggestions(2, 4);
 
   const renderQuickChip = (tpl, compact = false) => {
@@ -1374,7 +2277,7 @@ function renderTxTemplatesWidgets() {
           <span>${escapeHtml(tpl.name)}${compact ? '' : amtText}</span>
         </button>
         ${tpl.amount > 0 ? `
-          <button type="button" onclick="applyTxTemplate('${tpl.id}', true)" data-tooltip="Catat langsung hari ini (${fmtAmt(tpl.amount)})" class="px-2 py-1.5 border-l border-slate-200/80 bg-white/80 hover:bg-emerald-600 hover:text-white text-[10px] font-bold text-slate-600 transition tabular-nums" title="Catat 1-Klik Hari Ini">
+          <button type="button" onclick="applyTxTemplate('${tpl.id}', true)" data-tooltip="Catat langsung hari ini (${fmtAmt(tpl.amount)})" class="px-2 py-1.5 border-l border-slate-200/80 bg-white/80 hover:bg-emerald-600 hover:text-white text-[10px] font-bold text-slate-600 transition tabular-nums">
             +1
           </button>
         ` : ''}
@@ -1430,10 +2333,35 @@ function renderTxTemplatesWidgets() {
 
   renderTxTemplateSuggestionsPanel(cachedTxTemplateSuggestions);
 
+  const dismissedModal = document.getElementById('dismissed-tpl-suggestions-modal');
+  if (dismissedModal && !dismissedModal.classList.contains('hidden')) {
+    renderDismissedTemplateSuggestionsModal();
+  }
+
   const settingsList = document.getElementById('settings-templates-list');
   if (settingsList) {
     if (txTemplates.length === 0) {
-      settingsList.innerHTML = `<div class="col-span-full py-8 text-center text-xs text-slate-400">Belum ada template transaksi cepat.</div>`;
+      settingsList.innerHTML = `
+        <div class="col-span-full p-5 sm:p-6 text-center space-y-3 border border-dashed border-slate-200 rounded-xl bg-slate-50/70">
+          <div class="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center mx-auto">
+            <i data-lucide="zap" class="w-5 h-5"></i>
+          </div>
+          <div class="space-y-1">
+            <p class="text-xs sm:text-sm font-bold text-slate-800">Belum ada Template Transaksi Cepat</p>
+            <p class="text-xs text-slate-500 max-w-md mx-auto">Simpan transaksi rutin harian seperti kopi pagi, isi bensin, atau parkir agar bisa dicatat ulang dalam 1 klik langsung dari Dashboard.</p>
+          </div>
+          <div class="max-w-md mx-auto p-3 rounded-xl bg-white border border-slate-200 text-left text-[11px] text-slate-600 space-y-1 shadow-2xs">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-amber-600 block">Contoh Pengisian</span>
+            <div>• Nama Template: <strong>Kopi Pagi</strong> • Nominal: <code>Rp 25.000</code></div>
+            <div>• Rekening: <strong>GoPay / OVO</strong> &rarr; Sekali klik tombol <strong>+1</strong>, langsung tercatat!</div>
+          </div>
+          <div class="pt-1">
+            <button type="button" onclick="openTxTemplateModal()" class="h-8 px-3.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i> Buat Template Pertama
+            </button>
+          </div>
+        </div>
+      `;
     } else {
       settingsList.innerHTML = txTemplates.map(tpl => {
         const accName = accounts.find(a => a.id === tpl.accountId)?.name || '-';
@@ -1616,17 +2544,26 @@ function updateReconcileDiffPreview() {
 
   if (Math.abs(diff) < 1) {
     previewEl.className = 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold';
-    previewEl.textContent = 'Saldo aplikasi sudah sesuai dengan saldo aktual (selisih Rp 0).';
-    if (submitBtn) submitBtn.disabled = true;
+    previewEl.textContent = 'Saldo aplikasi sudah sesuai dengan saldo aktual (selisih Rp 0). Anda tetap dapat menyimpan catatan audit ini ke Riwayat Rekonsiliasi.';
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Catat Sudah Sesuai (Rp 0)';
+    }
   } else if (diff > 0) {
     previewEl.className = 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs';
     previewEl.innerHTML = `Selisih <strong>+${formatCurrency(diff)}</strong>. Sistem akan mencatat transaksi <strong>Pemasukan (Penyesuaian Saldo)</strong> agar saldo cocok.`;
-    if (submitBtn) submitBtn.disabled = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Sesuaikan Saldo';
+    }
   } else {
     const absDiff = Math.abs(diff);
     previewEl.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-900 text-xs';
     previewEl.innerHTML = `Selisih <strong>-${formatCurrency(absDiff)}</strong>. Sistem akan mencatat transaksi <strong>Pengeluaran (Penyesuaian Saldo)</strong> agar saldo cocok.`;
-    if (submitBtn) submitBtn.disabled = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Sesuaikan Saldo';
+    }
   }
 }
 
@@ -1639,30 +2576,49 @@ function executeReconcileAccount(e) {
   const currentBal = getAccountCurrentBalance(acc.id);
   const actualVal = parseDotsNumber(document.getElementById('reconcile-actual-balance')?.value);
   const diff = actualVal - currentBal;
-  if (Math.abs(diff) < 1) {
-    closeModal('reconcile-account-modal');
-    return;
+  const isMatched = Math.abs(diff) < 1;
+
+  const noteInput = (document.getElementById('reconcile-note')?.value || '').trim();
+  const finalReconcileNote = noteInput
+    ? toSmartTitleCase(noteInput)
+    : (isMatched ? `Audit Saldo Sesuai (${acc.name})` : `Penyesuaian Saldo ${acc.name}`);
+
+  let txId = null;
+  if (!isMatched) {
+    const isIncome = diff > 0;
+    const absAmount = Math.abs(diff);
+    const txType = isIncome ? 'income' : 'expense';
+    const cat = ensureCategoryForSystemAction('Penyesuaian Saldo', txType, 'dynamic', 'Rekonsiliasi');
+    txId = 'tx-' + Date.now();
+
+    transactions.unshift({
+      id: txId,
+      type: txType,
+      amount: absAmount,
+      adminFee: 0,
+      date: getLocalDateStr(),
+      accountId: acc.id,
+      toAccountId: null,
+      categoryId: cat.id,
+      subcategory: 'Rekonsiliasi',
+      tags: ['Rekonsiliasi'],
+      note: finalReconcileNote
+    });
   }
 
-  const isIncome = diff > 0;
-  const absAmount = Math.abs(diff);
-  const txType = isIncome ? 'income' : 'expense';
-  const cat = ensureCategoryForSystemAction('Penyesuaian Saldo', txType, 'dynamic', 'Rekonsiliasi');
-  const noteInput = (document.getElementById('reconcile-note')?.value || '').trim();
-  const finalReconcileNote = noteInput ? toSmartTitleCase(noteInput) : `Penyesuaian Saldo ${acc.name}`;
-
-  transactions.unshift({
-    id: 'tx-' + Date.now(),
-    type: txType,
-    amount: absAmount,
-    adminFee: 0,
+  if (!Array.isArray(reconcileLogs)) reconcileLogs = [];
+  reconcileLogs.unshift({
+    id: 'reclog-' + Date.now(),
+    timestamp: new Date().toISOString(),
     date: getLocalDateStr(),
     accountId: acc.id,
-    toAccountId: null,
-    categoryId: cat.id,
-    subcategory: 'Rekonsiliasi',
-    tags: ['Rekonsiliasi'],
-    note: finalReconcileNote
+    accountName: acc.name,
+    accountType: acc.type,
+    systemBalance: currentBal,
+    actualBalance: actualVal,
+    diff: isMatched ? 0 : diff,
+    note: finalReconcileNote,
+    txId
   });
 
   if (typeof clearWeeklyReconcileDeferred === 'function') {
@@ -1678,8 +2634,137 @@ function executeReconcileAccount(e) {
   closeModal('reconcile-account-modal');
   renderAll();
   showAppToast(
-    'Rekonsiliasi Saldo Berhasil',
-    `Saldo ${acc.name} disesuaikan menjadi ${formatCurrency(actualVal)}.`,
+    isMatched ? 'Audit Saldo Tercatat' : 'Rekonsiliasi Saldo Berhasil',
+    isMatched
+      ? `Saldo ${acc.name} terkonfirmasi sesuai (${formatCurrency(actualVal)}).`
+      : `Saldo ${acc.name} disesuaikan menjadi ${formatCurrency(actualVal)}.`,
     { tone: 'emerald', duration: 5000 }
   );
+}
+
+function openReconcileHistoryModal(filterAccId = 'ALL') {
+  const selectEl = document.getElementById('rec-history-account-filter');
+  if (selectEl) {
+    const accMap = new Map();
+    accounts.forEach(a => accMap.set(a.id, `${a.name} (${a.type})`));
+    (reconcileLogs || []).forEach(l => {
+      if (l.accountId && !accMap.has(l.accountId)) {
+        accMap.set(l.accountId, `${l.accountName || 'Rekening'}`);
+      }
+    });
+    selectEl.innerHTML = `<option value="ALL">Semua Rekening</option>` +
+      Array.from(accMap.entries()).map(([id, label]) => `<option value="${escapeHtml(id)}">${escapeHtml(label)}</option>`).join('');
+    selectEl.value = (filterAccId && accMap.has(filterAccId)) ? filterAccId : 'ALL';
+    if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('rec-history-account-filter');
+  }
+  renderReconcileHistoryModal();
+  openModal('reconcile-history-modal');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function renderReconcileHistoryModal() {
+  const listEl = document.getElementById('rec-history-list');
+  const summaryEl = document.getElementById('rec-history-summary');
+  const btnClear = document.getElementById('btn-rec-history-clear');
+  const filterAcc = document.getElementById('rec-history-account-filter')?.value || 'ALL';
+  if (!listEl) return;
+
+  const allLogs = Array.isArray(reconcileLogs) ? reconcileLogs : [];
+  const filtered = filterAcc === 'ALL'
+    ? allLogs
+    : allLogs.filter(l => l.accountId === filterAcc);
+
+  if (btnClear) btnClear.disabled = allLogs.length === 0;
+
+  const matchedCount = filtered.filter(l => Math.abs(parseFloat(l.diff) || 0) < 1).length;
+  const adjustedCount = filtered.length - matchedCount;
+  if (summaryEl) {
+    summaryEl.textContent = filtered.length > 0
+      ? `${filtered.length} catatan audit (${matchedCount} sesuai • ${adjustedCount} penyesuaian saldo)`
+      : 'Belum ada riwayat log rekonsiliasi.';
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `
+      <div class="py-12 text-center space-y-2">
+        <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+          <i data-lucide="clipboard-check" class="w-6 h-6"></i>
+        </div>
+        <p class="text-sm font-bold text-slate-600">Belum ada log rekonsiliasi</p>
+        <p class="text-xs text-slate-400">Setiap kali Anda melakukan rekonsiliasi saldo di menu Pengaturan → Rekening, jejak auditnya akan otomatis tercatat di sini.</p>
+      </div>
+    `;
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return;
+  }
+
+  const isMasked = typeof isMaskActive === 'function' ? isMaskActive(isNetWorthHidden) : isNetWorthHidden;
+
+  listEl.innerHTML = filtered.map(log => {
+    const dt = log.timestamp ? new Date(log.timestamp) : parseLocalDate(log.date);
+    const dateTimeLabel = !isNaN(dt.getTime())
+      ? dt.toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : (log.date || '-');
+    const diff = parseFloat(log.diff) || 0;
+    const isZero = Math.abs(diff) < 1;
+
+    let diffBadge = '';
+    if (isZero) {
+      diffBadge = `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">Sesuai (Rp 0)</span>`;
+    } else if (diff > 0) {
+      diffBadge = `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap tabular-nums">Selisih: ${isMasked ? '•••' : `+${formatCurrency(diff)}`}</span>`;
+    } else {
+      diffBadge = `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap tabular-nums">Selisih: ${isMasked ? '•••' : `-${formatCurrency(Math.abs(diff))}`}</span>`;
+    }
+
+    return `
+      <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="font-bold text-slate-800 text-xs sm:text-sm">${escapeHtml(log.accountName || 'Rekening')}</span>
+              ${log.accountType ? `<span class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-semibold text-slate-500">${escapeHtml(log.accountType)}</span>` : ''}
+              ${diffBadge}
+            </div>
+            <div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(dateTimeLabel)}</div>
+          </div>
+          <button type="button" onclick="deleteReconcileLog('${escapeHtml(log.id)}')" data-tooltip="Hapus log" aria-label="Hapus log" class="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition shrink-0">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
+          <div class="p-2 rounded-lg bg-white border border-slate-200/70">
+            <span class="text-slate-400 block text-[10px]">Saldo Sistem</span>
+            <strong class="text-slate-700">${isMasked ? 'Rp ••••••' : formatCurrency(log.systemBalance)}</strong>
+          </div>
+          <div class="p-2 rounded-lg bg-white border border-slate-200/70">
+            <span class="text-slate-400 block text-[10px]">Saldo Aktual</span>
+            <strong class="text-slate-900">${isMasked ? 'Rp ••••••' : formatCurrency(log.actualBalance)}</strong>
+          </div>
+        </div>
+        ${log.note ? `<div class="text-[11px] text-slate-600"><span class="text-slate-400">Catatan:</span> ${escapeHtml(log.note)}</div>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+async function deleteReconcileLog(id) {
+  if (!Array.isArray(reconcileLogs)) return;
+  if (!(await showAppConfirm('Hapus catatan log rekonsiliasi ini?', 'Hapus Log Rekonsiliasi'))) return;
+  reconcileLogs = reconcileLogs.filter(l => l.id !== id);
+  persistState(true);
+  renderReconcileHistoryModal();
+}
+
+async function clearAllReconcileLogs() {
+  if (!Array.isArray(reconcileLogs) || reconcileLogs.length === 0) return;
+  if (!(await showAppConfirm(`Hapus seluruh ${reconcileLogs.length} catatan log rekonsiliasi? Transaksi penyesuaian yang sudah tercatat tidak akan terhapus.`, 'Bersihkan Semua Log'))) return;
+  reconcileLogs = [];
+  persistState(true);
+  renderReconcileHistoryModal();
+  if (typeof showAppToast === 'function') {
+    showAppToast('Log Rekonsiliasi Dibersihkan', 'Seluruh catatan log rekonsiliasi telah dihapus.', { tone: 'slate', duration: 4000 });
+  }
 }

@@ -12,13 +12,22 @@ function toggleCustomParamCollapse() {
 function applyCustomParamCollapseUI() {
   const body = document.getElementById('setting-custom-param-body');
   const icon = document.getElementById('icon-chevron-param-setting');
+  const header = document.getElementById('header-param-setting');
   if (!body) return;
 
   if (isCustomParamCollapsed) {
     body.classList.add('hidden');
+    if (header) {
+      header.classList.add('rounded-b-2xl');
+      header.classList.remove('border-b');
+    }
     if (icon) icon.setAttribute('data-lucide', 'chevron-down');
   } else {
     body.classList.remove('hidden');
+    if (header) {
+      header.classList.remove('rounded-b-2xl');
+      header.classList.add('border-b');
+    }
     if (icon) icon.setAttribute('data-lucide', 'chevron-up');
   }
   lucide.createIcons();
@@ -101,7 +110,38 @@ function renderCustomParameters() {
   if (filterCountEl) filterCountEl.textContent = `Menampilkan ${items.length} parameter`;
 
   if (items.length === 0) {
-    container.innerHTML = `<div class="col-span-full py-8 text-center text-xs text-slate-400 italic">Belum ada parameter kustom yang cocok.</div>`;
+    if (customParameters.length === 0) {
+      container.innerHTML = `
+        <div class="col-span-full p-5 sm:p-6 text-center space-y-3 border border-dashed border-slate-200 rounded-xl bg-slate-50/70">
+          <div class="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-200 flex items-center justify-center mx-auto">
+            <i data-lucide="gauge" class="w-5 h-5"></i>
+          </div>
+          <div class="space-y-1">
+            <p class="text-xs sm:text-sm font-bold text-slate-800">Belum ada Parameter Kustom Transaksi</p>
+            <p class="text-xs text-slate-500 max-w-md mx-auto">Tambahkan kolom detail khusus (seperti Liter BBM, kWh Listrik, atau Jumlah Porsi) agar grafik di menu Tren bisa menghitung biaya per unit otomatis.</p>
+          </div>
+          <div class="max-w-md mx-auto p-3 rounded-xl bg-white border border-slate-200 text-left text-[11px] text-slate-600 space-y-1 shadow-2xs">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600 block">Contoh Pengisian</span>
+            <div>• Subkategori: <strong>Bensin</strong> &rarr; Kolom: <code>Volume (Liter)</code> &amp; <code>Odometer (km)</code></div>
+            <div>• Saat catat transaksi Rp 100.000 &amp; isi 10 Liter, otomatis dianalisa sebagai <code>Rp 10.000/Liter</code>.</div>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button type="button" onclick="openCustomParamStarterPreset('bensin')" class="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition">
+              <i data-lucide="sparkles" class="w-3.5 h-3.5"></i> Contoh: BBM (Liter)
+            </button>
+            <button type="button" onclick="openCustomParamStarterPreset('listrik')" class="h-8 px-3 rounded-lg bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold inline-flex items-center gap-1 transition">
+              + Listrik (kWh)
+            </button>
+            <button type="button" onclick="openCustomParamModal()" class="h-8 px-3 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1 transition">
+              + Atur Sendiri
+            </button>
+          </div>
+        </div>
+      `;
+    } else {
+      container.innerHTML = `<div class="col-span-full py-8 text-center text-xs text-slate-400 italic">Tidak ada parameter kustom yang cocok dengan pencarian atau filter.</div>`;
+    }
+    lucide.createIcons();
     return;
   }
 
@@ -185,6 +225,62 @@ function openCustomParamModal(editId = null) {
   }
   openModal('custom-parameter-modal');
   lucide.createIcons();
+}
+
+function openCustomParamStarterPreset(presetKey) {
+  const presets = {
+    bensin: {
+      subHints: ['bensin', 'bbm', 'bahan bakar', 'transport'],
+      fields: [
+        { name: 'Volume', unit: 'Liter' },
+        { name: 'Odometer', unit: 'km' }
+      ]
+    },
+    listrik: {
+      subHints: ['listrik', 'pln', 'token'],
+      fields: [
+        { name: 'Energi', unit: 'kWh' }
+      ]
+    },
+    kuliner: {
+      subHints: ['makan siang', 'restoran', 'groceries', 'kopi'],
+      fields: [
+        { name: 'Jumlah', unit: 'Porsi' }
+      ]
+    }
+  };
+  const cfg = presets[presetKey] || presets.bensin;
+  openCustomParamModal(null);
+
+  let matchedCatId = '';
+  let matchedSub = '';
+  for (const hint of cfg.subHints) {
+    for (const c of (categories || [])) {
+      if (c.type !== 'expense') continue;
+      const sub = (c.subcategories || []).find(s => String(s).toLowerCase().includes(hint));
+      if (sub) {
+        matchedCatId = c.id;
+        matchedSub = sub;
+        break;
+      }
+    }
+    if (matchedCatId) break;
+  }
+
+  if (matchedCatId) {
+    setVal('param-modal-category', matchedCatId);
+    onParamModalCategoryChange(matchedSub);
+  }
+
+  const fieldsList = document.getElementById('param-modal-fields-list');
+  if (fieldsList) fieldsList.innerHTML = '';
+  cfg.fields.forEach(f => addParamInputField(f.name, f.unit));
+
+  if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('param-modal-category');
+    syncSearchableSelectDisplay('param-modal-subcategory');
+  }
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function onParamModalCategoryChange(selectedSub = '') {
@@ -280,7 +376,7 @@ function saveCustomParameter(e) {
   const subcategory = document.getElementById('param-modal-subcategory')?.value;
 
   if (!categoryId || !subcategory) {
-    alert('Harap pilih Kategori dan Subkategori terlebih dahulu!');
+    showAppAlert('Harap pilih Kategori dan Subkategori terlebih dahulu!');
     return;
   }
 
@@ -299,7 +395,7 @@ function saveCustomParameter(e) {
   });
 
   if (paramsList.length === 0) {
-    alert('Harap masukkan setidaknya satu nama parameter!');
+    showAppAlert('Harap masukkan setidaknya satu nama parameter!');
     return;
   }
 
@@ -310,7 +406,7 @@ function saveCustomParameter(e) {
   );
 
   if (duplicate) {
-    alert(`Subkategori "${subcategory}" sudah memiliki pengaturan parameter. Gunakan tombol ubah untuk mengeditnya.`);
+    showAppAlert(`Subkategori "${subcategory}" sudah memiliki pengaturan parameter. Gunakan tombol ubah untuk mengeditnya.`);
     return;
   }
 
@@ -336,7 +432,7 @@ function saveCustomParameter(e) {
   persistState(true);
   closeModal('custom-parameter-modal');
   renderCustomParameters();
-  alert('Parameter kustom berhasil disimpan!');
+  showAppAlert('Parameter kustom berhasil disimpan!', 'Berhasil');
 }
 
 async function deleteCustomParameter(id) {
@@ -351,12 +447,33 @@ async function deleteCustomParameter(id) {
 // ==================== INTEGRASI PARAMETER RESPONSIF & ANTI-DUPLIKASI ====================
 let isTxParamPanelOpen = false;
 
-// Bersihkan catatan dari baris bullet parameter apapun agar tidak terduplikasi
+function getConfiguredCustomParamNamesSet() {
+  const names = new Set();
+  if (Array.isArray(customParameters)) {
+    customParameters.forEach(cp => {
+      (cp.parameters || []).forEach(p => {
+        const n = (typeof p === 'string' ? p : (p && p.name ? p.name : '')).trim().toLowerCase();
+        if (n) names.add(n);
+      });
+    });
+  }
+  return names;
+}
+
+// Bersihkan catatan hanya dari baris parameter kustom agar bullet catatan biasa user tidak terhapus
 function stripBulletParameters(text) {
   if (!text) return '';
+  const knownNames = getConfiguredCustomParamNamesSet();
   return text
     .split('\n')
-    .filter(line => !line.trim().match(/^[•\-*]\s*[^:]+:\s*.*$/))
+    .filter(line => {
+      const trimmed = line.trim();
+      const m = trimmed.match(/^([•\-*])\s*([^:]+):\s*(.*)$/);
+      if (!m) return true;
+      const key = m[2].trim().toLowerCase();
+      // Hapus hanya jika memakai bullet khusus FinTrack (•) atau namanya cocok dengan parameter kustom yang terdaftar
+      return !(m[1] === '•' || knownNames.has(key));
+    })
     .join('\n')
     .trim();
 }
@@ -498,16 +615,17 @@ function updateTxCustomParameterFields(existingParamValues = {}) {
 function parseNoteAndParameters(fullNote) {
   if (!fullNote) return { mainNote: '', paramValues: {} };
 
+  const knownNames = getConfiguredCustomParamNamesSet();
   const lines = fullNote.split(/\r?\n/);
   const mainLines = [];
   const paramValues = {};
 
   lines.forEach(line => {
     const trimmed = line.trim();
-    const match = trimmed.match(/^[•\-*]\s*([^:]+):\s*(.*)$/);
-    if (match) {
-      const pName = match[1].trim().toLowerCase();
-      let pVal = match[2].trim();
+    const match = trimmed.match(/^([•\-*])\s*([^:]+):\s*(.*)$/);
+    if (match && (match[1] === '•' || knownNames.has(match[2].trim().toLowerCase()))) {
+      const pName = match[2].trim().toLowerCase();
+      let pVal = match[3].trim();
 
       // Bersihkan satuan jika menempel
       customParameters.forEach(cp => {

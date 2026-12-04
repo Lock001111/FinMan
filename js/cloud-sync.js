@@ -3,15 +3,32 @@
 	// ==================== E2EE & GOOGLE DRIVE CLOUD SYNC ====================
 let gdriveAccessToken = null;
 let gdriveTokenClient = null;
+let gdriveTokenClientConfigKey = '';
+let activeGdriveTokenCallback = null;
+let activeGdriveTokenErrorCallback = null;
 let autoSyncPushTimer = null;
 let cachedCloudFileId = null;
 let pendingConflictPayload = null;
 const CLOUD_PUSH_DEBOUNCE_MS = 2500;
 let isCloudPushInFlight = false;
 let isAutoPullInFlight = false;
+let activeAutoPullPromise = null;
+let queuedUserAutoPull = false;
+let lastAutoPullCheckAt = 0;
 let pendingTokenRefreshPromise = null;
+let pendingTokenRefreshHasGesture = false;
+let tokenRefreshAttemptSeq = 0;
+let gdriveNeedsGestureRefresh = false;
 let pendingCloudPushPin = null;
 let pendingCloudPushForce = false;
+
+let currentSyncBadgeStatus = 'offline';
+let currentSyncBadgeText = 'Offline';
+const SYNC_QUEUE_BASELINE_KEY = 'vf_synced_queue_baseline';
+const CLOUD_SNAPSHOT_PREFIX = 'katalog_keuangan_snapshot_';
+const CLOUD_SNAPSHOT_MAX = 5;
+let cachedCloudSnapshots = [];
+let isLoadingCloudSnapshots = false;
 
 function stableSerializeForSync(val) {
   if (val === null || val === undefined) return 'null';
@@ -46,7 +63,9 @@ function getComparableUiPrefs(raw) {
   return {
     accentTheme: norm.accentTheme || 'emerald',
     dashboardPieMode: norm.dashboardPieMode === 'compare_bar' ? 'compare_bar' : 'donut',
+    customPaydayMode: norm.customPaydayMode === 'eom' ? 'eom' : 'date',
     customPaydayDate: Number(norm.customPaydayDate || 1),
+    customPaydayEomOffset: Number(norm.customPaydayEomOffset ?? 1),
     dismissedTemplateSuggestions: Array.isArray(norm.dismissedTemplateSuggestions) ? norm.dismissedTemplateSuggestions : [],
     dashboardLayout: Array.isArray(norm.dashboardLayout) ? norm.dashboardLayout : []
   };
@@ -70,6 +89,8 @@ function buildCloudDataFingerprint(payload) {
     savingsGoals: Array.isArray(d.savingsGoals) ? d.savingsGoals : [],
     txTemplates: Array.isArray(d.txTemplates) ? d.txTemplates : [],
     investmentAssets: Array.isArray(d.investmentAssets) ? d.investmentAssets : [],
+    deletedTransactions: Array.isArray(d.deletedTransactions) ? d.deletedTransactions : [],
+    reconcileLogs: Array.isArray(d.reconcileLogs) ? d.reconcileLogs : [],
     uiPrefs: getComparableUiPrefs(d.uiPrefs),
     appLockConfig: typeof normalizeAppLockConfig === 'function'
       ? normalizeAppLockConfig(d.appLockConfig)
@@ -284,11 +305,35 @@ function computeNonTxConflicts(cloudPayload) {
     (a, idx) => a?.id || idx,
     (a) => a?.name || 'Aset',
     (l, c) => {
+      const ch = [];
       if (Number(l.currentValue || 0) !== Number(c.currentValue || 0)) {
-        return `Nilai ${formatCurrency(l.currentValue || 0)} vs ${formatCurrency(c.currentValue || 0)}`;
+        ch.push(`Nilai ${formatCurrency(l.currentValue || 0)} vs ${formatCurrency(c.currentValue || 0)}`);
       }
-      return '';
+      const lHistLen = Array.isArray(l.history) ? l.history.length : 0;
+      const cHistLen = Array.isArray(c.history) ? c.history.length : 0;
+      if (lHistLen !== cHistLen) {
+        ch.push(`Riwayat ${lHistLen} vs ${cHistLen} titik`);
+      }
+      return ch.join(', ');
     }
+  );
+
+  summarizeArrayDiff(
+    'deletedTransactions',
+    'Tempat Sampah Transaksi (30 Hari)',
+    deletedTransactions,
+    Array.isArray(cd.deletedTransactions) ? cd.deletedTransactions : [],
+    (t, idx) => t?.id || idx,
+    (t) => `${t?.note || t?.subcategory || 'Transaksi'} (${t?.date || '-'})`
+  );
+
+  summarizeArrayDiff(
+    'reconcileLogs',
+    'Riwayat Log Rekonsiliasi',
+    reconcileLogs,
+    Array.isArray(cd.reconcileLogs) ? cd.reconcileLogs : [],
+    (r, idx) => r?.id || idx,
+    (r) => `${r?.accountName || 'Rekening'} (${r?.date || '-'})`
   );
 
   // Gunakan default yang PERSIS SAMA dengan buildCloudDataFingerprint() agar tidak pernah terjadi mismatch tanpa detail
@@ -305,10 +350,22 @@ function computeNonTxConflicts(cloudPayload) {
       return (categories.find(c => c.id === id) || (cd.categories || []).find(c => c.id === id))?.name || id;
     };
     if ((localPrefs.defaultAccountId || '') !== (cloudPrefs.defaultAccountId || '')) {
-      ch.push(`Rekening Default: ${findAccName(localPrefs.defaultAccountId)} vs ${findAccName(cloudPrefs.defaultAccountId)}`);
+      ch.push(`Rekening Pengeluaran: ${findAccName(localPrefs.defaultAccountId)} vs ${findAccName(cloudPrefs.defaultAccountId)}`);
     }
     if ((localPrefs.defaultCategoryId || '') !== (cloudPrefs.defaultCategoryId || '')) {
-      ch.push(`Kategori Default: ${findCatName(localPrefs.defaultCategoryId)} vs ${findCatName(cloudPrefs.defaultCategoryId)}`);
+      ch.push(`Kategori Pengeluaran: ${findCatName(localPrefs.defaultCategoryId)} vs ${findCatName(cloudPrefs.defaultCategoryId)}`);
+    }
+    if ((localPrefs.defaultIncomeAccountId || '') !== (cloudPrefs.defaultIncomeAccountId || '')) {
+      ch.push(`Rekening Pemasukan: ${findAccName(localPrefs.defaultIncomeAccountId)} vs ${findAccName(cloudPrefs.defaultIncomeAccountId)}`);
+    }
+    if ((localPrefs.defaultIncomeCategoryId || '') !== (cloudPrefs.defaultIncomeCategoryId || '')) {
+      ch.push(`Kategori Pemasukan: ${findCatName(localPrefs.defaultIncomeCategoryId)} vs ${findCatName(cloudPrefs.defaultIncomeCategoryId)}`);
+    }
+    if ((localPrefs.defaultTransferFromAccountId || '') !== (cloudPrefs.defaultTransferFromAccountId || '')) {
+      ch.push(`Rekening Asal Transfer: ${findAccName(localPrefs.defaultTransferFromAccountId)} vs ${findAccName(cloudPrefs.defaultTransferFromAccountId)}`);
+    }
+    if ((localPrefs.defaultTransferToAccountId || '') !== (cloudPrefs.defaultTransferToAccountId || '')) {
+      ch.push(`Rekening Tujuan Transfer: ${findAccName(localPrefs.defaultTransferToAccountId)} vs ${findAccName(cloudPrefs.defaultTransferToAccountId)}`);
     }
     if (Boolean(localPrefs.promptCustomParamOnQuickTpl !== false) !== Boolean(cloudPrefs.promptCustomParamOnQuickTpl !== false)) {
       ch.push('Pop-up Param Template Default');
@@ -348,8 +405,14 @@ function computeNonTxConflicts(cloudPayload) {
     if (localUi.dashboardPieMode !== cloudUi.dashboardPieMode) {
       ch.push(`Grafik Pengeluaran: ${localUi.dashboardPieMode} vs ${cloudUi.dashboardPieMode}`);
     }
-    if (Number(localUi.customPaydayDate || 1) !== Number(cloudUi.customPaydayDate || 1)) {
-      ch.push(`Tgl Gajian: Tgl ${localUi.customPaydayDate || 1} vs Tgl ${cloudUi.customPaydayDate || 1}`);
+    const localPaydayLabel = typeof getCustomPaydaySpec === 'function'
+      ? getCustomPaydaySpec(localUi).shortLabel
+      : `Tgl ${localUi.customPaydayDate || 1}`;
+    const cloudPaydayLabel = typeof getCustomPaydaySpec === 'function'
+      ? getCustomPaydaySpec(cloudUi).shortLabel
+      : `Tgl ${cloudUi.customPaydayDate || 1}`;
+    if (localPaydayLabel !== cloudPaydayLabel) {
+      ch.push(`Jadwal Gajian: ${localPaydayLabel} vs ${cloudPaydayLabel}`);
     }
     if (stableSerializeForSync(localUi.dashboardLayout) !== stableSerializeForSync(cloudUi.dashboardLayout)) {
       ch.push('Urutan / Visibilitas Kartu Dashboard');
@@ -435,6 +498,8 @@ function applyCloudPayloadState(payload, cloudModifiedTime) {
   if (Array.isArray(d.savingsGoals)) savingsGoals = d.savingsGoals;
   if (Array.isArray(d.txTemplates)) txTemplates = d.txTemplates;
   if (Array.isArray(d.investmentAssets)) investmentAssets = d.investmentAssets;
+  if (Array.isArray(d.deletedTransactions)) deletedTransactions = d.deletedTransactions;
+  if (Array.isArray(d.reconcileLogs)) reconcileLogs = d.reconcileLogs;
   if (d.backupConfig) {
     backupConfig = Object.assign({}, defaultBackupConfig, d.backupConfig);
   }
@@ -486,6 +551,7 @@ function applyCloudPayloadState(payload, cloudModifiedTime) {
 
   const syncedFp = buildCloudDataFingerprint(buildBackupPayload());
   localStorage.setItem('vf_last_synced_fingerprint', syncedFp);
+  saveSyncQueueBaseline();
 
   const labelEl = document.getElementById('gdrive-last-sync-label');
   if (labelEl) {
@@ -569,6 +635,8 @@ function getCompactSyncBadgeLabel(status, rawLabel) {
   const compactMap = {
     'Menunggu Sinkron': 'Siap Sync...',
     'Siap Sinkron...': 'Siap Sync...',
+    'Perlu Refresh Sesi': 'Perlu Refresh',
+    'Perlu Refresh': 'Perlu Refresh',
     'Memeriksa Cloud...': 'Cek Cloud...',
     'Menyinkronkan...': 'Menyinkron...',
     'Mengunggah ke Cloud...': 'Mengunggah...',
@@ -577,6 +645,8 @@ function getCompactSyncBadgeLabel(status, rawLabel) {
     'Konflik Data (Terkunci)': 'Konflik Data',
     'Konflik Data': 'Konflik Data',
     'Sesi Berakhir (48 Jam)': 'Sesi Berakhir',
+    'Sesi Berakhir (7 Hari)': 'Sesi Berakhir',
+    'Sesi Berakhir': 'Sesi Berakhir',
     'Login Gagal': 'Login Gagal',
     'Perlu Login Ulang': 'Perlu Login',
     'Perlu Login': 'Perlu Login',
@@ -584,21 +654,424 @@ function getCompactSyncBadgeLabel(status, rawLabel) {
     'Gagal Auto-Push': 'Gagal Push'
   };
   if (compactMap[txt]) return compactMap[txt];
+  if (status === 'refresh') return 'Perlu Refresh';
   if (status === 'synced') return 'Tersinkron';
   if (status === 'downloaded') return 'Data Baru';
   if (status === 'offline') return 'Offline';
   return txt;
 }
 
+function hashSyncItemForQueue(val) {
+  const str = stableSerializeForSync(val);
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= (ch + i) & 0xff;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `${str.length}:${h1.toString(16)}:${h2.toString(16)}`;
+}
+
+function buildSyncQueueBaseline(payload = null) {
+  const src = payload && payload.data
+    ? payload.data
+    : {
+        accounts: typeof accounts !== 'undefined' ? accounts : [],
+        categories: typeof categories !== 'undefined' ? categories : [],
+        transactions: typeof transactions !== 'undefined' ? transactions : [],
+        budgets: typeof budgets !== 'undefined' ? budgets : {},
+        budgetHistory: typeof budgetHistory !== 'undefined' ? budgetHistory : [],
+        recurringBills: typeof recurringBills !== 'undefined' ? recurringBills : [],
+        customParameters: typeof customParameters !== 'undefined' ? customParameters : [],
+        backupConfig: typeof backupConfig !== 'undefined' ? backupConfig : defaultBackupConfig,
+        isNetWorthHidden: typeof isNetWorthHidden !== 'undefined' ? isNetWorthHidden : true,
+        isBillsHidden: typeof isBillsHidden !== 'undefined' ? isBillsHidden : false,
+        dashPrivacy: typeof dashPrivacy !== 'undefined' ? dashPrivacy : { income: true, expense: false, savings: true },
+        txPreferences: typeof txPreferences !== 'undefined' ? txPreferences : defaultTxPreferences,
+        savingsGoals: typeof savingsGoals !== 'undefined' ? savingsGoals : [],
+        txTemplates: typeof txTemplates !== 'undefined' ? txTemplates : [],
+        investmentAssets: typeof investmentAssets !== 'undefined' ? investmentAssets : [],
+        deletedTransactions: typeof deletedTransactions !== 'undefined' ? deletedTransactions : [],
+        reconcileLogs: typeof reconcileLogs !== 'undefined' ? reconcileLogs : [],
+        uiPrefs: typeof uiPrefs !== 'undefined' ? uiPrefs : {},
+        appLockConfig: typeof appLockConfig !== 'undefined' ? appLockConfig : {},
+        settingPrefs: typeof getCurrentSettingPrefsSnapshot === 'function' ? getCurrentSettingPrefsSnapshot() : {}
+      };
+
+  const txHashes = {};
+  (Array.isArray(src.transactions) ? src.transactions : []).forEach((tx, idx) => {
+    const id = String(tx?.id || idx);
+    txHashes[id] = hashSyncItemForQueue(tx);
+  });
+
+  return {
+    tx: txHashes,
+    accounts: hashSyncItemForQueue(src.accounts || []),
+    categories: hashSyncItemForQueue(src.categories || []),
+    budgets: hashSyncItemForQueue({ budgets: src.budgets || {}, budgetHistory: src.budgetHistory || [] }),
+    recurringBills: hashSyncItemForQueue(src.recurringBills || []),
+    customParameters: hashSyncItemForQueue(src.customParameters || []),
+    savingsGoals: hashSyncItemForQueue(src.savingsGoals || []),
+    txTemplates: hashSyncItemForQueue(src.txTemplates || []),
+    investmentAssets: hashSyncItemForQueue(src.investmentAssets || []),
+    deletedTransactions: hashSyncItemForQueue(src.deletedTransactions || []),
+    reconcileLogs: hashSyncItemForQueue(src.reconcileLogs || []),
+    settings: hashSyncItemForQueue({
+      backupConfig: getComparableBackupConfig(src.backupConfig),
+      isNetWorthHidden: Boolean(src.isNetWorthHidden),
+      isBillsHidden: Boolean(src.isBillsHidden),
+      dashPrivacy: Object.assign({ income: true, expense: false, savings: true }, src.dashPrivacy || {}),
+      txPreferences: Object.assign({}, defaultTxPreferences, src.txPreferences || {}),
+      uiPrefs: getComparableUiPrefs(src.uiPrefs),
+      settingPrefs: getComparableSettingPrefs(src.settingPrefs),
+      appLockConfig: typeof normalizeAppLockConfig === 'function'
+        ? normalizeAppLockConfig(src.appLockConfig)
+        : (src.appLockConfig || {})
+    })
+  };
+}
+
+function saveSyncQueueBaseline(payload = null) {
+  try {
+    const baseline = buildSyncQueueBaseline(payload);
+    localStorage.setItem(SYNC_QUEUE_BASELINE_KEY, JSON.stringify(baseline));
+  } catch (err) {
+    console.warn('Gagal menyimpan baseline antrean sync:', err);
+  }
+}
+
+function getPendingCloudSyncQueueDetails() {
+  let baseline = null;
+  try {
+    const raw = localStorage.getItem(SYNC_QUEUE_BASELINE_KEY);
+    if (raw) baseline = JSON.parse(raw);
+  } catch (_) {
+    baseline = null;
+  }
+
+  const hasPendingFlag = typeof hasPendingCloudChanges === 'function' ? hasPendingCloudChanges() : false;
+  const isRestoredOffline = localStorage.getItem('vf_data_restored_offline') === 'true';
+  const curBaseline = buildSyncQueueBaseline();
+
+  if (!baseline || typeof baseline !== 'object' || !baseline.tx) {
+    return {
+      hasBaseline: false,
+      hasPending: hasPendingFlag || isRestoredOffline,
+      isRestoredOffline,
+      txAdded: 0,
+      txModified: 0,
+      txDeleted: 0,
+      configSections: [],
+      summaryLines: hasPendingFlag || isRestoredOffline
+        ? ['Seluruh data lokal (hasil pemulihan/edit offline) siap diunggah ke Cloud']
+        : [],
+      txPreviews: [],
+      totalItems: hasPendingFlag || isRestoredOffline ? 1 : 0
+    };
+  }
+
+  const prevTxMap = baseline.tx || {};
+  const localTxs = Array.isArray(transactions) ? transactions : [];
+  const localTxIds = new Set();
+
+  let txAdded = 0;
+  let txModified = 0;
+  let txDeleted = 0;
+  const txPreviews = [];
+
+  localTxs.forEach(tx => {
+    const id = String(tx?.id || '');
+    if (!id) return;
+    localTxIds.add(id);
+    const curHash = curBaseline.tx[id];
+    const label = tx.note || tx.subcategory || (tx.type === 'transfer' ? 'Transfer Dana' : 'Transaksi');
+    if (!prevTxMap[id]) {
+      txAdded += 1;
+      if (txPreviews.length < 4) {
+        txPreviews.push({ action: 'Baru', label, date: tx.date || '', amount: tx.amount || 0, type: tx.type });
+      }
+    } else if (prevTxMap[id] !== curHash) {
+      txModified += 1;
+      if (txPreviews.length < 4) {
+        txPreviews.push({ action: 'Diubah', label, date: tx.date || '', amount: tx.amount || 0, type: tx.type });
+      }
+    }
+  });
+
+  Object.keys(prevTxMap).forEach(id => {
+    if (!localTxIds.has(id)) {
+      txDeleted += 1;
+    }
+  });
+
+  const sectionLabels = [
+    ['accounts', 'Rekening & Saldo Awal'],
+    ['categories', 'Kategori & Subkategori'],
+    ['budgets', 'Anggaran Bulanan'],
+    ['recurringBills', 'Tagihan Berulang'],
+    ['customParameters', 'Parameter Kustom'],
+    ['savingsGoals', 'Target Tabungan'],
+    ['txTemplates', 'Template Transaksi Cepat'],
+    ['investmentAssets', 'Portofolio Investasi'],
+    ['deletedTransactions', 'Tempat Sampah 30 Hari'],
+    ['reconcileLogs', 'Log Rekonsiliasi'],
+    ['settings', 'Pengaturan Aplikasi & Privasi']
+  ];
+
+  const configSections = [];
+  sectionLabels.forEach(([key, lbl]) => {
+    if (baseline[key] && curBaseline[key] && baseline[key] !== curBaseline[key]) {
+      configSections.push(lbl);
+    }
+  });
+
+  const summaryLines = [];
+  if (txAdded > 0) summaryLines.push(`${txAdded} transaksi baru`);
+  if (txModified > 0) summaryLines.push(`${txModified} transaksi diubah`);
+  if (txDeleted > 0) summaryLines.push(`${txDeleted} transaksi dihapus / masuk sampah`);
+  if (configSections.length > 0) summaryLines.push(`${configSections.join(', ')}`);
+
+  const totalItems = txAdded + txModified + txDeleted + configSections.length;
+
+  return {
+    hasBaseline: true,
+    hasPending: hasPendingFlag || isRestoredOffline || totalItems > 0,
+    isRestoredOffline,
+    txAdded,
+    txModified,
+    txDeleted,
+    configSections,
+    summaryLines,
+    txPreviews,
+    totalItems
+  };
+}
+
+function renderSyncQueueLiveBox() {
+  const box = document.getElementById('sync-queue-live-box');
+  if (!box) return;
+
+  const details = getPendingCloudSyncQueueDetails();
+  const sessionActive = isGdriveSessionActive();
+  const hasSavedToken = Boolean(gdriveAccessToken || localStorage.getItem('vf_gdrive_access_token'));
+  const tokenValid = isGdriveTokenValid(30000);
+  const clientId = getGdriveClientId();
+  const ownerEmail = getGdriveOwnerEmail();
+  const pin = getGdrivePin();
+  const hasPin = Boolean(pin);
+  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  const lastSyncIso = localStorage.getItem('vf_gdrive_last_sync');
+  const lastSyncStr = lastSyncIso ? new Date(lastSyncIso).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : 'Belum pernah';
+  const needsReconnect = !sessionActive || !hasSavedToken || !tokenValid || gdriveNeedsGestureRefresh || currentSyncBadgeStatus === 'refresh' || currentSyncBadgeStatus === 'error';
+
+  const statusBannerCls = currentSyncBadgeStatus === 'synced'
+    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+    : (currentSyncBadgeStatus === 'waiting' || currentSyncBadgeStatus === 'refresh'
+        ? 'bg-amber-50 border-amber-200 text-amber-900'
+        : (currentSyncBadgeStatus === 'syncing'
+            ? 'bg-blue-50 border-blue-200 text-blue-900'
+            : (currentSyncBadgeStatus === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                : 'bg-slate-50 border-slate-200 text-slate-800')));
+
+  let reconnectBoxHtml = '';
+  if (isOnline && clientId && hasPin && !isSyncConflictLocked && needsReconnect && (sessionActive || ownerEmail || localStorage.getItem('vf_gdrive_last_sync'))) {
+    const isSessionActiveRefresh = sessionActive && (gdriveNeedsGestureRefresh || !tokenValid);
+    const ctaTitle = isSessionActiveRefresh
+      ? 'Token Sesi Google Perlu Diperbarui'
+      : 'Sesi Google Drive Terputus / Kedaluwarsa';
+    const ctaDesc = isSessionActiveRefresh
+      ? 'Browser memblokir pembaruan token otomatis di latar belakang. Klik tombol di bawah untuk memperbarui token & sinkronkan data dalam 1 klik.'
+      : 'Klik tombol di bawah untuk login kembali ke akun Google dan menyinkronkan data tanpa perlu membuka Pengaturan.';
+    const ctaBtnText = isSessionActiveRefresh
+      ? 'Perbarui Sesi & Sinkronkan'
+      : 'Login Google & Sinkronkan';
+    reconnectBoxHtml = `
+      <div class="p-3 rounded-xl bg-blue-50 border border-blue-200 space-y-2">
+        <div class="flex items-start gap-2">
+          <i data-lucide="refresh-cw" class="w-4 h-4 text-blue-600 shrink-0 mt-0.5"></i>
+          <div class="min-w-0 flex-1">
+            <span class="font-bold text-blue-950 block">${escapeHtml(ctaTitle)}</span>
+            <p class="text-[11px] text-blue-800 mt-0.5 leading-snug">${escapeHtml(ctaDesc)}</p>
+          </div>
+        </div>
+        <div class="flex justify-end">
+          <button type="button" onclick="refreshGdriveSessionAndSync()" class="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-2xs transition">
+            <i data-lucide="log-in" class="w-3.5 h-3.5"></i> ${escapeHtml(ctaBtnText)}
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  let queueBodyHtml = '';
+  if (isSyncConflictLocked) {
+    queueBodyHtml = `
+      <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between gap-2">
+        <span>Terdapat konflik versi Cloud vs Lokal yang belum diselesaikan.</span>
+        <button type="button" onclick="closeModal('sync-badge-modal'); openModal('sync-conflict-modal');" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] shrink-0">Tinjau Konflik</button>
+      </div>
+    `;
+  } else if (details.hasPending) {
+    const previewHtml = details.txPreviews.length > 0 ? `
+      <div class="space-y-1 pt-1.5 border-t border-amber-200/70">
+        ${details.txPreviews.map(p => `
+          <div class="flex items-center justify-between gap-2 text-[11px]">
+            <span class="truncate text-amber-950"><span class="font-bold">[${escapeHtml(p.action)}]</span> ${escapeHtml(p.label)}</span>
+            <span class="font-bold tabular-nums shrink-0 text-amber-900">${formatCurrency(p.amount)}</span>
+          </div>
+        `).join('')}
+      </div>
+    ` : '';
+
+    queueBodyHtml = `
+      <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-bold text-amber-950 flex items-center gap-1.5">
+            <i data-lucide="upload-cloud" class="w-4 h-4 text-amber-600 shrink-0"></i>
+            <span>Antrean Perubahan Lokal</span>
+          </span>
+          ${details.totalItems > 0 ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">${details.totalItems} item</span>` : ''}
+        </div>
+        <div class="text-[11px] text-amber-900 font-medium">
+          ${details.summaryLines.length > 0 ? details.summaryLines.map(s => escapeHtml(s)).join(' • ') : 'Perubahan lokal menunggu jadwal unggah otomatis ke Cloud.'}
+        </div>
+        ${previewHtml}
+        ${sessionActive && hasPin && isOnline ? `
+          <div class="pt-1 flex justify-end">
+            <button type="button" onclick="triggerManualFlushFromSyncModal()" class="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1.5 shadow-2xs transition">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sinkronkan Sekarang
+            </button>
+          </div>
+        ` : `
+          <div class="pt-1 flex items-center justify-between gap-2 text-[11px] text-amber-800">
+            <span>${!isOnline ? 'Perangkat sedang offline.' : (!clientId ? 'Atur Google OAuth Client ID di Pengaturan.' : (!hasPin ? 'Masukkan PIN enkripsi Google Drive di Pengaturan.' : 'Klik tombol Login/Perbarui Sesi di atas untuk sinkronisasi.'))}</span>
+            ${isOnline && (!clientId || !hasPin) ? `<button type="button" onclick="closeModal('sync-badge-modal'); switchTab('settings'); setTimeout(() => document.getElementById('setting-backup-body')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);" class="px-2 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold shrink-0">Pengaturan</button>` : ''}
+          </div>
+        `}
+      </div>
+    `;
+  } else {
+    queueBodyHtml = `
+      <div class="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-emerald-800 flex items-center justify-between gap-2 text-[11px]">
+        <div class="flex items-center gap-2 min-w-0">
+          <i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+          <span>Tidak ada antrean perubahan tertunda. Data lokal sudah bersih.</span>
+        </div>
+        ${sessionActive && hasPin && isOnline && tokenValid && !gdriveNeedsGestureRefresh ? `
+          <button type="button" onclick="refreshGdriveSessionAndSync()" class="h-7 px-2.5 rounded-lg bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-[10px] shrink-0 transition">Cek Cloud</button>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  box.innerHTML = `
+    <div class="p-3 rounded-xl border ${statusBannerCls} flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <span class="text-[10px] font-bold uppercase opacity-75 block">Status Saat Ini</span>
+        <span class="text-xs sm:text-sm font-extrabold block truncate">${escapeHtml(currentSyncBadgeText)}</span>
+        ${ownerEmail ? `<span class="text-[10px] opacity-80 block truncate">${escapeHtml(ownerEmail)}</span>` : ''}
+      </div>
+      <div class="text-right text-[10px] opacity-80 shrink-0">
+        <span class="block">Sync Terakhir:</span>
+        <strong class="font-semibold">${escapeHtml(lastSyncStr)}</strong>
+      </div>
+    </div>
+    ${reconnectBoxHtml}
+    ${queueBodyHtml}
+  `;
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+async function triggerManualFlushFromSyncModal() {
+  const pin = getGdrivePin();
+  if (!pin) {
+    showAppAlert('Harap masukkan PIN Enkripsi Google Drive di Pengaturan terlebih dahulu.');
+    return;
+  }
+  if (!getGdriveClientId()) {
+    showAppAlert('Harap masukkan Google OAuth Client ID di Pengaturan terlebih dahulu.');
+    return;
+  }
+  try {
+    setSyncBadge('syncing', 'Mengunggah ke Cloud...');
+    renderSyncQueueLiveBox();
+    let token = await ensureValidGdriveToken(false);
+    if (!token) {
+      loginGdrive(async () => {
+        renderSyncQueueLiveBox();
+        if (typeof showAppToast === 'function') {
+          showAppToast('Sinkronisasi Selesai', 'Sesi diperbarui dan perubahan lokal berhasil disinkronkan.', { tone: 'emerald', duration: 3500 });
+        }
+      });
+      return;
+    }
+    const ok = await executeCloudPush(pin);
+    renderSyncQueueLiveBox();
+    if (ok && typeof showAppToast === 'function') {
+      showAppToast('Sinkronisasi Selesai', 'Semua perubahan lokal berhasil diunggah dan dienkripsi ke Google Drive.', { tone: 'emerald', duration: 3500 });
+    }
+  } catch (err) {
+    renderSyncQueueLiveBox();
+    showAppAlert('Gagal menyinkronkan ke Cloud: ' + (err.message || err));
+  }
+}
+
+async function refreshGdriveSessionAndSync() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    showAppAlert('Perangkat sedang offline. Hubungkan internet terlebih dahulu.');
+    return;
+  }
+  const clientId = getGdriveClientId();
+  if (!clientId) {
+    closeModal('sync-badge-modal');
+    if (typeof switchTab === 'function') switchTab('settings');
+    setTimeout(() => document.getElementById('gdrive-client-id')?.focus(), 180);
+    showAppAlert('Harap isi Google OAuth Client ID di menu Pengaturan terlebih dahulu.');
+    return;
+  }
+  const pin = getGdrivePin();
+  if (!pin) {
+    closeModal('sync-badge-modal');
+    if (typeof switchTab === 'function') switchTab('settings');
+    setTimeout(() => document.getElementById('gdrive-encryption-pin')?.focus(), 180);
+    showAppAlert('Harap isi PIN Enkripsi Google Drive di menu Pengaturan terlebih dahulu.');
+    return;
+  }
+
+  if (isGdriveSessionActive() && isGdriveTokenValid(60000) && !gdriveNeedsGestureRefresh) {
+    setSyncBadge('syncing', 'Menyinkronkan...');
+    renderSyncQueueLiveBox();
+    await autoPullFromCloud(false);
+    if (!isSyncConflictLocked && hasPendingCloudChanges()) {
+      await flushPendingCloudPush();
+    }
+    renderSyncQueueLiveBox();
+    return;
+  }
+
+  // Jalankan refresh / login langsung dari klik pengguna (synchronous user gesture)
+  loginGdrive(async () => {
+    renderSyncQueueLiveBox();
+    if (typeof showAppToast === 'function') {
+      showAppToast('Sinkronisasi Cloud Aktif', 'Sesi Google Drive diperbarui dan data telah disinkronkan.', { tone: 'emerald', duration: 3000, dedupeKey: 'gdrive-refresh' });
+    }
+  });
+}
+
 function setSyncBadge(status, customText = '') {
   const btn = document.getElementById('sync-status-badge-btn');
   const dot = document.getElementById('sync-badge-dot');
   const text = document.getElementById('sync-badge-text');
-  if (!btn || !dot || !text) return;
 
   const styles = {
     synced: { dot: 'bg-emerald-500', btn: 'bg-emerald-50 border-emerald-200 text-emerald-800', label: 'Tersinkron' },
     waiting: { dot: 'bg-amber-500 animate-ping', btn: 'bg-amber-50 border-amber-200 text-amber-800', label: customText || 'Siap Sync...' },
+    refresh: { dot: 'bg-amber-500', btn: 'bg-amber-50 border-amber-200 text-amber-800', label: customText || 'Perlu Refresh' },
     syncing: { dot: 'bg-blue-500 animate-pulse', btn: 'bg-blue-50 border-blue-200 text-blue-800', label: customText || 'Menyinkron...' },
     downloaded: { dot: 'bg-purple-500', btn: 'bg-purple-50 border-purple-200 text-purple-800', label: 'Data Baru Dimuat' },
     error: { dot: 'bg-rose-500', btn: 'bg-rose-50 border-rose-200 text-rose-800', label: customText || 'Perlu Login' },
@@ -607,26 +1080,52 @@ function setSyncBadge(status, customText = '') {
 
   const cur = styles[status] || styles.offline;
   const fullLabel = cur.label;
-  const compactLabel = getCompactSyncBadgeLabel(status, fullLabel);
-  dot.className = `w-2.5 h-2.5 rounded-full shrink-0 ${cur.dot}`;
-  btn.className = `h-9 w-9 sm:w-[136px] shrink-0 overflow-hidden flex items-center justify-center gap-1.5 px-0 sm:px-2.5 rounded-lg border text-xs font-bold transition shadow-sm ${cur.btn}`;
-  btn.title = fullLabel;
-  btn.setAttribute('data-tooltip', fullLabel);
-  text.textContent = compactLabel;
+  currentSyncBadgeStatus = status;
+  currentSyncBadgeText = fullLabel;
+
+  if (btn && dot && text) {
+    const compactLabel = getCompactSyncBadgeLabel(status, fullLabel);
+    const tooltipLabel = status === 'refresh'
+      ? `${fullLabel} — klik untuk perbarui sesi & sinkronkan`
+      : fullLabel;
+    dot.className = `w-2.5 h-2.5 rounded-full shrink-0 ${cur.dot}`;
+    btn.className = `h-9 w-9 sm:w-[136px] shrink-0 overflow-hidden flex items-center justify-center gap-1.5 px-0 sm:px-2.5 rounded-lg border text-xs font-bold transition shadow-sm ${cur.btn}`;
+    btn.removeAttribute('title');
+    btn.setAttribute('data-tooltip', tooltipLabel);
+    text.textContent = compactLabel;
+  }
+
+  const modalEl = document.getElementById('sync-badge-modal');
+  if (modalEl && !modalEl.classList.contains('hidden')) {
+    renderSyncQueueLiveBox();
+  }
 }
 
 function openSyncBadgeModal() {
+  renderSyncQueueLiveBox();
   openModal('sync-badge-modal');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function saveGdrivePrefs() {
   const prevClientId = (localStorage.getItem('vf_gdrive_client_id') || '').trim();
   const prevPin = (localStorage.getItem('vf_gdrive_pin_persistent') || '').trim();
-  const clientId = document.getElementById('gdrive-client-id')?.value.trim() || '';
-  const pin = document.getElementById('gdrive-encryption-pin')?.value.trim() || '';
+  const clientEl = document.getElementById('gdrive-client-id');
+  const pinEl = document.getElementById('gdrive-encryption-pin');
+  const clientId = (clientEl ? clientEl.value : prevClientId).trim();
+  const pin = (pinEl ? pinEl.value : prevPin).trim();
   if (clientId === prevClientId && pin === prevPin) return;
   localStorage.setItem('vf_gdrive_client_id', clientId);
   localStorage.setItem('vf_gdrive_pin_persistent', pin);
+  if (pin) {
+    try { sessionStorage.setItem('vf_gdrive_pin', pin); } catch (_) {}
+  } else {
+    try { sessionStorage.removeItem('vf_gdrive_pin'); } catch (_) {}
+  }
+  if (clientId !== prevClientId) {
+    gdriveTokenClient = null;
+    gdriveTokenClientConfigKey = '';
+  }
   if (isGdriveSessionActive()) {
     if (!pin) {
       setSyncBadge('error', 'PIN Cloud Kosong');
@@ -826,11 +1325,35 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
   lucide.createIcons();
 }
 
-	// ==================== SESI GOOGLE 48 JAM & INSTANT SYNC ====================
-const GDRIVE_SESSION_MAX_IDLE = 48 * 60 * 60 * 1000; // 48 Jam dalam milidetik
+	// ==================== SESI GOOGLE 7 HARI & INSTANT SYNC ====================
+const GDRIVE_SESSION_MAX_IDLE = 7 * 24 * 60 * 60 * 1000; // 7 Hari dalam milidetik
+
+function getGdriveClientId() {
+  return (document.getElementById('gdrive-client-id')?.value || localStorage.getItem('vf_gdrive_client_id') || '').trim();
+}
+
+function getGdrivePin() {
+  return (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+}
+
+function getGdriveOwnerEmail() {
+  return (localStorage.getItem('vf_gdrive_owner_email') || '').trim().toLowerCase();
+}
+
+function hasBrowserUserActivation() {
+  return typeof navigator !== 'undefined' && navigator.userActivation
+    ? Boolean(navigator.userActivation.isActive)
+    : false;
+}
+
+function isGdriveTokenValid(bufferMs = 60000) {
+  const savedToken = gdriveAccessToken || localStorage.getItem('vf_gdrive_access_token');
+  const tokenExpiresAt = parseInt(localStorage.getItem('vf_gdrive_token_expires') || '0', 10);
+  return Boolean(savedToken && tokenExpiresAt && Date.now() < (tokenExpiresAt - bufferMs));
+}
 
 function isGdriveSessionActive() {
-  const lastActive = parseInt(localStorage.getItem('vf_gdrive_session_last_active') || '0');
+  const lastActive = parseInt(localStorage.getItem('vf_gdrive_session_last_active') || '0', 10);
   if (!lastActive) return false;
   return (Date.now() - lastActive) <= GDRIVE_SESSION_MAX_IDLE;
 }
@@ -839,71 +1362,101 @@ function updateGdriveSessionActivity() {
   localStorage.setItem('vf_gdrive_session_last_active', String(Date.now()));
 }
 
-// Memastikan token Google selalu valid selama sesi 48 jam masih aktif
-async function ensureValidGdriveToken(forceRefresh = false) {
-  const savedToken = localStorage.getItem('vf_gdrive_access_token');
-  const tokenExpiresAt = parseInt(localStorage.getItem('vf_gdrive_token_expires') || '0');
+function updateSyncBadgeForRefreshNeeded() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    setSyncBadge('offline');
+    return;
+  }
+  if (isSyncConflictLocked) return;
+  if (!getGdrivePin()) {
+    setSyncBadge('error', 'PIN Cloud Kosong');
+    return;
+  }
+  gdriveNeedsGestureRefresh = true;
+  setSyncBadge('refresh', hasPendingCloudChanges() ? 'Perlu Refresh' : 'Perlu Refresh');
+  updateGdriveStatusUI(true);
+}
 
-  // Jika sudah melebihi 48 jam tidak aktif, putuskan sesi dan minta login ulang
+// Memastikan token Google selalu valid selama sesi aktif
+async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
+  const { allowBackgroundPopup = false, interactiveOnFail = false } = options;
+  const savedToken = gdriveAccessToken || localStorage.getItem('vf_gdrive_access_token');
+
+  // Jika sudah melebihi batas idle sesi, tandai sesi berakhir tanpa menghapus Client ID / PIN / Email
   if (!isGdriveSessionActive()) {
+    gdriveNeedsGestureRefresh = false;
     if (savedToken) {
-      disconnectGdrive(false);
-      setSyncBadge('error', 'Sesi Berakhir (48 Jam)');
+      gdriveAccessToken = null;
+      localStorage.removeItem('vf_gdrive_access_token');
+      localStorage.removeItem('vf_gdrive_token_expires');
+      localStorage.removeItem('vf_gdrive_session_last_active');
+      updateGdriveStatusUI(false);
+      setSyncBadge('error', 'Sesi Berakhir');
     }
     return null;
   }
 
   // Jika token masih berlaku dan tidak dipaksa refresh
-  if (!forceRefresh && savedToken && Date.now() < (tokenExpiresAt - 60000)) {
+  if (!forceRefresh && isGdriveTokenValid(60000)) {
     gdriveAccessToken = savedToken;
+    gdriveNeedsGestureRefresh = false;
     updateGdriveSessionActivity();
     return savedToken;
   }
 
-  if (pendingTokenRefreshPromise) {
+  const hasGesture = hasBrowserUserActivation() || interactiveOnFail;
+
+  // Jangan paksa membuka popup di latar belakang bila tidak ada klik/interaksi pengguna
+  if (!hasGesture && !allowBackgroundPopup) {
+    updateSyncBadgeForRefreshNeeded();
+    return null;
+  }
+
+  // Jika ada refresh latar belakang yang menggantung dan kini user melakukan klik langsung, mulai attempt baru
+  if (pendingTokenRefreshPromise && (pendingTokenRefreshHasGesture || !hasGesture)) {
     return pendingTokenRefreshPromise;
   }
 
-  // Lakukan silent refresh di latar belakang (dengan single-flight & timeout pengaman 7 detik)
+  const attemptId = ++tokenRefreshAttemptSeq;
+  pendingTokenRefreshHasGesture = hasGesture;
+
   pendingTokenRefreshPromise = new Promise((resolve) => {
     let settled = false;
     const finish = (tok) => {
       if (settled) return;
       settled = true;
-      pendingTokenRefreshPromise = null;
+      if (attemptId === tokenRefreshAttemptSeq) {
+        pendingTokenRefreshPromise = null;
+        pendingTokenRefreshHasGesture = false;
+      }
       resolve(tok || null);
     };
 
-    const clientId = document.getElementById('gdrive-client-id')?.value.trim() || localStorage.getItem('vf_gdrive_client_id');
+    const clientId = getGdriveClientId();
     if (!clientId || typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
       finish(null);
       return;
     }
 
-    if (!gdriveTokenClient) {
-      initGdriveAuth(() => {});
-    }
-
-    if (!gdriveTokenClient) {
+    if (!initGdriveAuth()) {
       finish(null);
       return;
     }
 
+    const timeoutMs = interactiveOnFail ? 15000 : 7000;
     const timeoutTimer = setTimeout(() => {
-      gdriveTokenClient.callback = originalCallback;
+      activeGdriveTokenCallback = null;
+      activeGdriveTokenErrorCallback = null;
+      if (!hasGesture) updateSyncBadgeForRefreshNeeded();
       finish(null);
-    }, 7000);
+    }, timeoutMs);
 
-    const originalCallback = gdriveTokenClient.callback;
-    gdriveTokenClient.callback = (tokenResponse) => {
+    activeGdriveTokenCallback = (tokenResponse) => {
       clearTimeout(timeoutTimer);
-      gdriveTokenClient.callback = originalCallback;
+      activeGdriveTokenCallback = null;
+      activeGdriveTokenErrorCallback = null;
       if (tokenResponse && tokenResponse.access_token) {
-        gdriveAccessToken = tokenResponse.access_token;
-        const expiresInSec = tokenResponse.expires_in ? parseInt(tokenResponse.expires_in) : 3600;
-        localStorage.setItem('vf_gdrive_access_token', gdriveAccessToken);
-        localStorage.setItem('vf_gdrive_token_expires', String(Date.now() + (expiresInSec * 1000) - 30000));
-        updateGdriveSessionActivity();
+        gdriveNeedsGestureRefresh = false;
         updateGdriveStatusUI(true);
         finish(gdriveAccessToken);
       } else {
@@ -911,12 +1464,29 @@ async function ensureValidGdriveToken(forceRefresh = false) {
       }
     };
 
+    activeGdriveTokenErrorCallback = (err) => {
+      clearTimeout(timeoutTimer);
+      activeGdriveTokenCallback = null;
+      activeGdriveTokenErrorCallback = null;
+      const errType = String(err?.type || err?.error || '');
+      if (errType === 'popup_failed_to_open' || errType === 'popup_closed') {
+        updateSyncBadgeForRefreshNeeded();
+      } else if (errType) {
+        setSyncBadge('error', 'Perlu Login Ulang');
+      }
+      finish(null);
+    };
+
     try {
-      // Permintaan token senyap tanpa prompt
-      gdriveTokenClient.requestAccessToken({ prompt: '' });
+      const ownerEmail = getGdriveOwnerEmail();
+      const reqOpts = { prompt: '' };
+      if (ownerEmail) reqOpts.hint = ownerEmail;
+      gdriveTokenClient.requestAccessToken(reqOpts);
     } catch (err) {
       clearTimeout(timeoutTimer);
-      gdriveTokenClient.callback = originalCallback;
+      activeGdriveTokenCallback = null;
+      activeGdriveTokenErrorCallback = null;
+      updateSyncBadgeForRefreshNeeded();
       finish(null);
     }
   });
@@ -929,8 +1499,8 @@ function hasPendingCloudChanges() {
   // Jika status konflik terkunci, batalkan auto-sync untuk mencegah overwrite
   if (isSyncConflictLocked) return false;
 
-  const lastSync = parseInt(localStorage.getItem('vf_last_sync_timestamp') || '0');
-  const localMod = parseInt(localStorage.getItem('vf_local_modified_timestamp') || '0');
+  const lastSync = parseInt(localStorage.getItem('vf_last_sync_timestamp') || '0', 10);
+  const localMod = parseInt(localStorage.getItem('vf_local_modified_timestamp') || '0', 10);
   return (localMod > lastSync) || (autoSyncPushTimer !== null);
 }
 
@@ -942,7 +1512,7 @@ async function flushPendingCloudPush() {
   if (!isGdriveSessionActive()) return false;
   if (!hasPendingCloudChanges()) return false;
 
-  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+  const pin = getGdrivePin();
   if (!pin) return false;
 
   if (autoSyncPushTimer) {
@@ -960,7 +1530,7 @@ async function flushPendingCloudPush() {
 
 function loadGdrivePrefs() {
   const clientId = localStorage.getItem('vf_gdrive_client_id') || '';
-  const pin = (localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+  const pin = getGdrivePin();
   setVal('gdrive-client-id', clientId);
   setVal('gdrive-encryption-pin', pin);
 
@@ -968,19 +1538,27 @@ function loadGdrivePrefs() {
 
   if (savedToken && isGdriveSessionActive()) {
     gdriveAccessToken = savedToken;
+    const tokenStillValid = isGdriveTokenValid(60000);
+    gdriveNeedsGestureRefresh = !tokenStillValid;
     updateGdriveStatusUI(true);
     if (!pin) {
       setSyncBadge('error', 'PIN Cloud Kosong');
     } else if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setSyncBadge('offline');
     } else if (!isSyncConflictLocked) {
-      // Jangan langsung menandai 'synced' sebelum verifikasi Cloud selesai
-      setSyncBadge('waiting', hasPendingCloudChanges() ? 'Menunggu Sinkron' : 'Memeriksa Cloud...');
+      if (!tokenStillValid) {
+        setSyncBadge('refresh', 'Perlu Refresh');
+      } else {
+        // Jangan langsung menandai 'synced' sebelum verifikasi Cloud selesai
+        setSyncBadge('waiting', hasPendingCloudChanges() ? 'Menunggu Sinkron' : 'Memeriksa Cloud...');
+      }
     }
   } else if (savedToken) {
-    setSyncBadge('error', 'Sesi Berakhir (48 Jam)');
+    gdriveNeedsGestureRefresh = false;
+    setSyncBadge('error', 'Sesi Berakhir');
     updateGdriveStatusUI(false);
   } else {
+    gdriveNeedsGestureRefresh = false;
     setSyncBadge('offline');
     updateGdriveStatusUI(false);
   }
@@ -990,41 +1568,101 @@ function loadGdrivePrefs() {
     const t = new Date(lastSync).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
     setText('gdrive-last-sync-label', `Sinkronisasi Cloud: ${t}`);
   }
+
+  if (!localStorage.getItem(SYNC_QUEUE_BASELINE_KEY) && !hasPendingCloudChanges() && isGdriveSessionActive()) {
+    saveSyncQueueBaseline();
+  }
 }
 
 function initGdriveAuth(callback) {
-  const clientId = document.getElementById('gdrive-client-id')?.value.trim() || localStorage.getItem('vf_gdrive_client_id');
+  const clientId = getGdriveClientId();
   if (!clientId) {
-    alert("Harap masukkan Google OAuth Client ID terlebih dahulu di form Pengaturan!");
+    showAppAlert("Harap masukkan Google OAuth Client ID terlebih dahulu di form Pengaturan!");
     return false;
   }
   if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
-    alert("Pustaka Google API belum termuat. Periksa koneksi internet Anda.");
+    showAppAlert("Pustaka Google API belum termuat. Periksa koneksi internet Anda.");
     return false;
   }
 
-  gdriveTokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: clientId,
-    scope: 'https://www.googleapis.com/auth/drive.appdata',
-    callback: (tokenResponse) => {
-      if (tokenResponse.error) {
-        console.error(tokenResponse);
-        setSyncBadge('error', 'Login Gagal');
-        alert("Gagal autentikasi Google: " + tokenResponse.error);
-        return;
+  if (typeof callback === 'function') {
+    activeGdriveTokenCallback = callback;
+  }
+
+  const ownerEmail = getGdriveOwnerEmail();
+  const nextConfigKey = `${clientId}|${ownerEmail}`;
+
+  if (!gdriveTokenClient || gdriveTokenClientConfigKey !== nextConfigKey) {
+    const clientCfg = {
+      client_id: clientId,
+      scope: 'https://www.googleapis.com/auth/drive.appdata',
+      callback: (tokenResponse) => {
+        if (!tokenResponse || tokenResponse.error) {
+          console.error(tokenResponse);
+          const customErrCb = activeGdriveTokenErrorCallback;
+          activeGdriveTokenCallback = null;
+          activeGdriveTokenErrorCallback = null;
+          if (customErrCb) {
+            customErrCb(tokenResponse || { error: 'auth_failed' });
+          } else {
+            setSyncBadge('error', 'Login Gagal');
+            showAppAlert("Gagal autentikasi Google: " + (tokenResponse?.error || 'Tidak diketahui'));
+          }
+          return;
+        }
+        gdriveAccessToken = tokenResponse.access_token;
+        const expiresInSec = tokenResponse.expires_in ? parseInt(tokenResponse.expires_in, 10) : 3600;
+        localStorage.setItem('vf_gdrive_access_token', gdriveAccessToken);
+        localStorage.setItem('vf_gdrive_token_expires', String(Date.now() + (expiresInSec * 1000) - 30000));
+        localStorage.removeItem('vf_gdrive_manual_logout');
+        gdriveNeedsGestureRefresh = false;
+
+        updateGdriveSessionActivity();
+        updateGdriveStatusUI(true);
+        if (!isSyncConflictLocked) {
+          setSyncBadge(hasPendingCloudChanges() ? 'waiting' : 'synced');
+        }
+        saveGdrivePrefs();
+
+        // Simpan identitas pemilik Drive untuk hint auto-refresh & validasi reset PIN AppLock
+        fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,permissionId)', {
+          headers: { Authorization: `Bearer ${gdriveAccessToken}` }
+        }).then(r => r.ok ? r.json() : null).then(info => {
+          if (info && info.user) {
+            if (info.user.permissionId) localStorage.setItem('vf_gdrive_owner_pid', String(info.user.permissionId));
+            if (info.user.emailAddress) {
+              localStorage.setItem('vf_gdrive_owner_email', String(info.user.emailAddress).toLowerCase());
+              updateGdriveStatusUI(true);
+            }
+          }
+        }).catch(() => {});
+
+        const cb = activeGdriveTokenCallback;
+        activeGdriveTokenCallback = null;
+        activeGdriveTokenErrorCallback = null;
+        if (typeof cb === 'function') cb(tokenResponse);
+      },
+      error_callback: (err) => {
+        const customErrCb = activeGdriveTokenErrorCallback;
+        activeGdriveTokenCallback = null;
+        activeGdriveTokenErrorCallback = null;
+        if (customErrCb) {
+          customErrCb(err);
+        } else if (err && (err.type === 'popup_failed_to_open' || err.type === 'popup_closed')) {
+          if (isGdriveSessionActive()) {
+            updateSyncBadgeForRefreshNeeded();
+          } else {
+            setSyncBadge('error', 'Perlu Login');
+          }
+        }
       }
-      gdriveAccessToken = tokenResponse.access_token;
-      const expiresInSec = tokenResponse.expires_in ? parseInt(tokenResponse.expires_in) : 3600;
-      localStorage.setItem('vf_gdrive_access_token', gdriveAccessToken);
-      localStorage.setItem('vf_gdrive_token_expires', String(Date.now() + (expiresInSec * 1000) - 30000));
-      
-      updateGdriveSessionActivity(); // Aktifkan sesi 48 jam
-      updateGdriveStatusUI(true);
-      setSyncBadge('synced');
-      saveGdrivePrefs();
-      if (callback) callback();
+    };
+    if (ownerEmail && localStorage.getItem('vf_gdrive_manual_logout') !== 'true') {
+      clientCfg.hint = ownerEmail;
     }
-  });
+    gdriveTokenClient = google.accounts.oauth2.initTokenClient(clientCfg);
+    gdriveTokenClientConfigKey = nextConfigKey;
+  }
   return true;
 }
 
@@ -1033,177 +1671,297 @@ function disconnectGdrive(showAlert = true) {
     try { google.accounts.oauth2.revoke(gdriveAccessToken, () => {}); } catch(e) {}
   }
   gdriveAccessToken = null;
+  gdriveNeedsGestureRefresh = false;
   localStorage.removeItem('vf_gdrive_access_token');
   localStorage.removeItem('vf_gdrive_token_expires');
   localStorage.removeItem('vf_gdrive_session_last_active');
+  if (showAlert) {
+    localStorage.setItem('vf_gdrive_manual_logout', 'true');
+    gdriveTokenClient = null;
+    gdriveTokenClientConfigKey = '';
+  }
   updateGdriveStatusUI(false);
   setSyncBadge('offline');
-  if (showAlert) alert("Koneksi Google Drive diputuskan.");
+  if (showAlert) showAppAlert("Koneksi Google Drive diputuskan.");
 }
 
-function loginGdrive() {
-  if (initGdriveAuth(async () => {
+function loginGdrive(onAfterLogin = null, forceSelectAccount = false) {
+  saveGdrivePrefs();
+  const isManualLogout = localStorage.getItem('vf_gdrive_manual_logout') === 'true';
+  const ownerEmail = getGdriveOwnerEmail();
+  const shouldForceAccountChooser = Boolean(forceSelectAccount || isManualLogout || !ownerEmail);
+
+  const ok = initGdriveAuth(async () => {
     await autoPullFromCloud(true);
-  })) {
-    gdriveTokenClient.requestAccessToken({ prompt: '' });
+    if (!isSyncConflictLocked && hasPendingCloudChanges()) {
+      await flushPendingCloudPush();
+    }
+    if (typeof onAfterLogin === 'function') {
+      await onAfterLogin();
+    }
+  });
+  if (!ok) return;
+
+  activeGdriveTokenErrorCallback = (err) => {
+    const errType = String(err?.type || '');
+    if (errType === 'popup_failed_to_open') {
+      showAppAlert('Pop-up login Google diblokir oleh browser. Izinkan pop-up untuk situs ini atau klik ulang tombol Login.');
+    } else if (errType !== 'popup_closed') {
+      setSyncBadge('error', 'Login Gagal');
+    }
+    if (isGdriveSessionActive()) {
+      updateSyncBadgeForRefreshNeeded();
+    }
+  };
+
+  const reqOpts = { prompt: shouldForceAccountChooser ? 'select_account' : '' };
+  if (!shouldForceAccountChooser && ownerEmail) {
+    reqOpts.hint = ownerEmail;
   }
+  gdriveTokenClient.requestAccessToken(reqOpts);
 }
 
 function updateGdriveStatusUI(isLoggedIn) {
   const badge = document.getElementById('gdrive-status-badge');
+  const accountLbl = document.getElementById('gdrive-account-email-label');
   const btnLogin = document.getElementById('btn-gdrive-login');
+  const btnRefresh = document.getElementById('btn-gdrive-refresh');
   const btnLogout = document.getElementById('btn-gdrive-logout');
   const btnUpload = document.getElementById('btn-gdrive-upload');
   const btnDownload = document.getElementById('btn-gdrive-download');
+  const snapPanel = document.getElementById('gdrive-snapshots-panel');
+  const ownerEmail = getGdriveOwnerEmail();
+
+  if (accountLbl) {
+    if (ownerEmail && isLoggedIn) {
+      accountLbl.textContent = `Akun terhubung: ${ownerEmail}`;
+      accountLbl.classList.remove('hidden');
+    } else if (ownerEmail) {
+      accountLbl.textContent = `Akun terakhir: ${ownerEmail}`;
+      accountLbl.classList.remove('hidden');
+    } else {
+      accountLbl.textContent = '';
+      accountLbl.classList.add('hidden');
+    }
+  }
 
   if (isLoggedIn) {
+    const needsRefresh = Boolean(gdriveNeedsGestureRefresh || !isGdriveTokenValid(60000));
     if (badge) {
-      badge.textContent = 'Terhubung & Aktif';
-      badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-300 shrink-0';
+      badge.textContent = needsRefresh ? 'Perlu Refresh Sesi' : 'Terhubung & Aktif';
+      badge.className = needsRefresh
+        ? 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 shrink-0'
+        : 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-300 shrink-0';
     }
     if (btnLogin) btnLogin.classList.add('hidden');
+    if (btnRefresh) btnRefresh.classList.toggle('hidden', !needsRefresh);
     if (btnLogout) btnLogout.classList.remove('hidden');
     if (btnUpload) btnUpload.classList.remove('hidden');
     if (btnDownload) btnDownload.classList.remove('hidden');
+    if (snapPanel) {
+      snapPanel.classList.remove('hidden');
+      if (!needsRefresh) refreshGdriveSnapshotsUI(true);
+    }
   } else {
     if (badge) {
       badge.textContent = 'Belum Login';
       badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-white text-slate-500 border border-slate-300 shrink-0';
     }
     if (btnLogin) btnLogin.classList.remove('hidden');
+    if (btnRefresh) btnRefresh.classList.add('hidden');
     if (btnLogout) btnLogout.classList.add('hidden');
     if (btnUpload) btnUpload.classList.add('hidden');
     if (btnDownload) btnDownload.classList.add('hidden');
+    if (snapPanel) snapPanel.classList.add('hidden');
   }
-  lucide.createIcons();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
-async function findGdriveBackupFile() {
-  if (!gdriveAccessToken) return null;
-  try {
-    const q = "name = 'katalog_keuangan_secure.backup' and 'appDataFolder' in parents and trashed = false";
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${encodeURIComponent(q)}&fields=files(id,name,modifiedTime)`, {
-      headers: { Authorization: `Bearer ${gdriveAccessToken}` }
-    });
-    const data = await res.json();
-    if (data.files && data.files.length > 0) {
-      cachedCloudFileId = data.files[0].id;
-      return data.files[0];
-    }
-  } catch (e) {
-    console.warn("Gagal mengecek berkas cloud:", e);
+async function findGdriveBackupFile(tokenOverride = null) {
+  const token = tokenOverride || gdriveAccessToken;
+  if (!token) return null;
+  const q = "name = 'katalog_keuangan_secure.backup' and 'appDataFolder' in parents and trashed = false";
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${encodeURIComponent(q)}&fields=files(id,name,modifiedTime)`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!res.ok) {
+    const err = new Error(`HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  const data = await res.json();
+  if (data.files && data.files.length > 0) {
+    cachedCloudFileId = data.files[0].id;
+    return data.files[0];
   }
   return null;
 }
 
-async function autoPullFromCloud(isInitial = false) {
-  if (!navigator.onLine) {
+async function autoPullFromCloud(isInitial = false, retryCount = 0) {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
     setSyncBadge('offline');
-    return;
+    return false;
   }
   if (!isGdriveSessionActive()) {
     const hadToken = Boolean(localStorage.getItem('vf_gdrive_access_token'));
-    setSyncBadge(hadToken ? 'error' : 'offline', hadToken ? 'Sesi Berakhir (48 Jam)' : '');
-    return;
+    setSyncBadge(hadToken ? 'error' : 'offline', hadToken ? 'Sesi Berakhir' : '');
+    return false;
   }
-  if (isAutoPullInFlight) return;
+
+  const hasGesture = hasBrowserUserActivation();
+  if (isAutoPullInFlight) {
+    if (hasGesture) {
+      queuedUserAutoPull = true;
+    }
+    if (activeAutoPullPromise) {
+      try { await activeAutoPullPromise; } catch (_) {}
+    }
+    return false;
+  }
+
   isAutoPullInFlight = true;
-
-  try {
-    const token = await ensureValidGdriveToken();
-    if (!token) {
-      setSyncBadge('error', 'Perlu Login Ulang');
-      return;
-    }
-
-    const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
-    if (!pin) {
-      setSyncBadge('error', 'PIN Cloud Kosong');
-      return;
-    }
-
-    setSyncBadge('syncing', 'Memeriksa Cloud...');
-    const cloudFile = await findGdriveBackupFile();
-    if (!cloudFile) {
-      if (hasPendingCloudChanges()) {
-        setSyncBadge('waiting', 'Menunggu Sinkron');
-      } else {
-        setSyncBadge('synced');
-      }
-      return;
-    }
-
-    const cloudModifiedTime = new Date(cloudFile.modifiedTime).getTime();
-    const lastSyncTime = parseInt(localStorage.getItem('vf_last_sync_timestamp') || '0', 10);
-    const lastCloudFileMod = parseInt(localStorage.getItem('vf_last_cloud_file_modified_at') || '0', 10);
-    const isRestoredOffline = localStorage.getItem('vf_data_restored_offline') === 'true';
-
-    // Periksa Cloud jika timestamp Cloud lebih baru/berubah, belum pernah sync, atau habis restore offline
-    if (cloudModifiedTime > lastSyncTime || cloudModifiedTime !== lastCloudFileMod || lastSyncTime === 0 || isRestoredOffline) {
-      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${cloudFile.id}?alt=media`, {
-        headers: { Authorization: `Bearer ${gdriveAccessToken}` }
-      });
-      if (!res.ok) {
-        if (res.status === 401) {
+  activeAutoPullPromise = (async () => {
+    try {
+      const token = await ensureValidGdriveToken(retryCount > 0);
+      if (!token) {
+        if (gdriveNeedsGestureRefresh && isGdriveSessionActive()) {
+          updateSyncBadgeForRefreshNeeded();
+        } else if (isGdriveSessionActive()) {
           setSyncBadge('error', 'Perlu Login Ulang');
-          return;
         }
-        throw new Error(`HTTP ${res.status}`);
+        return false;
       }
-      const encryptedContent = await res.text();
-      const decryptedPayload = await decryptE2EE(encryptedContent, pin);
 
-      if (decryptedPayload && decryptedPayload.data) {
-        const localFp = buildCloudDataFingerprint(buildBackupPayload());
-        const cloudFp = buildCloudDataFingerprint(decryptedPayload);
+      const pin = getGdrivePin();
+      if (!pin) {
+        setSyncBadge('error', 'PIN Cloud Kosong');
+        return false;
+      }
 
-        // Data identik: sinkronkan timestamp tanpa memunculkan konflik
-        if (localFp === cloudFp) {
-          const syncTs = cloudModifiedTime || Date.now();
-          localStorage.setItem('vf_last_sync_timestamp', String(syncTs));
-          localStorage.setItem('vf_last_cloud_file_modified_at', String(syncTs));
-          localStorage.setItem('vf_local_modified_timestamp', String(syncTs));
-          localStorage.setItem('vf_gdrive_last_sync', new Date(syncTs).toISOString());
-          localStorage.setItem('vf_last_synced_fingerprint', cloudFp);
-          localStorage.removeItem('vf_data_restored_offline');
-          updateGdriveSessionActivity();
-          setSyncBadge('synced');
-          return;
+      setSyncBadge('syncing', 'Memeriksa Cloud...');
+      lastAutoPullCheckAt = Date.now();
+
+      let cloudFile = null;
+      try {
+        cloudFile = await findGdriveBackupFile(token);
+      } catch (findErr) {
+        if (findErr && findErr.status === 401 && retryCount === 0) {
+          gdriveAccessToken = null;
+          localStorage.removeItem('vf_gdrive_access_token');
+          localStorage.removeItem('vf_gdrive_token_expires');
+          isAutoPullInFlight = false;
+          activeAutoPullPromise = null;
+          return autoPullFromCloud(isInitial, 1);
         }
-
-        // Konflik sejati hanya terjadi jika perangkat INI memiliki perubahan lokal yang belum tersinkron (atau habis restore offline)
-        if (hasLocalUnsyncedChanges()) {
-          pendingConflictPayload = cloudFile;
-          await showConflictComparisonModal(cloudFile, decryptedPayload);
-          return;
-        }
-
-        // Perangkat ini tidak memiliki perubahan lokal yang tertinggal -> langsung terapkan pembaruan dari Cloud
-        applyCloudPayloadState(decryptedPayload, cloudModifiedTime);
-        setSyncBadge('downloaded');
-        setTimeout(() => {
-          if (!isSyncConflictLocked) setSyncBadge('synced');
-        }, 3500);
+        throw findErr;
       }
-    } else {
-      if (isSyncConflictLocked && pendingConflictPayload && cachedCloudConflictPayload) {
-        openModal('sync-conflict-modal');
-        return;
-      }
-      if (!isSyncConflictLocked) {
+
+      if (!cloudFile) {
         if (hasPendingCloudChanges()) {
           setSyncBadge('waiting', 'Menunggu Sinkron');
         } else {
           setSyncBadge('synced');
         }
+        return true;
+      }
+
+      const cloudModifiedTime = new Date(cloudFile.modifiedTime).getTime();
+      const lastSyncTime = parseInt(localStorage.getItem('vf_last_sync_timestamp') || '0', 10);
+      const lastCloudFileMod = parseInt(localStorage.getItem('vf_last_cloud_file_modified_at') || '0', 10);
+      const isRestoredOffline = localStorage.getItem('vf_data_restored_offline') === 'true';
+
+      // Periksa Cloud jika timestamp Cloud lebih baru/berubah, belum pernah sync, atau habis restore offline
+      if (cloudModifiedTime > lastSyncTime || cloudModifiedTime !== lastCloudFileMod || lastSyncTime === 0 || isRestoredOffline) {
+        const res = await fetch(`https://www.googleapis.com/drive/v3/files/${cloudFile.id}?alt=media`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) {
+          if (res.status === 401) {
+            if (retryCount === 0) {
+              gdriveAccessToken = null;
+              localStorage.removeItem('vf_gdrive_access_token');
+              localStorage.removeItem('vf_gdrive_token_expires');
+              isAutoPullInFlight = false;
+              activeAutoPullPromise = null;
+              return autoPullFromCloud(isInitial, 1);
+            }
+            if (gdriveNeedsGestureRefresh) updateSyncBadgeForRefreshNeeded();
+            else setSyncBadge('error', 'Perlu Login Ulang');
+            return false;
+          }
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const encryptedContent = await res.text();
+        const decryptedPayload = await decryptE2EE(encryptedContent, pin);
+
+        if (decryptedPayload && decryptedPayload.data) {
+          const localFp = buildCloudDataFingerprint(buildBackupPayload());
+          const cloudFp = buildCloudDataFingerprint(decryptedPayload);
+
+          // Data identik: sinkronkan timestamp tanpa memunculkan konflik
+          if (localFp === cloudFp) {
+            const syncTs = cloudModifiedTime || Date.now();
+            localStorage.setItem('vf_last_sync_timestamp', String(syncTs));
+            localStorage.setItem('vf_last_cloud_file_modified_at', String(syncTs));
+            localStorage.setItem('vf_local_modified_timestamp', String(syncTs));
+            localStorage.setItem('vf_gdrive_last_sync', new Date(syncTs).toISOString());
+            localStorage.setItem('vf_last_synced_fingerprint', cloudFp);
+            localStorage.removeItem('vf_data_restored_offline');
+            saveSyncQueueBaseline();
+            updateGdriveSessionActivity();
+            setSyncBadge('synced');
+            return true;
+          }
+
+          // Konflik sejati hanya terjadi jika perangkat INI memiliki perubahan lokal yang belum tersinkron (atau habis restore offline)
+          if (hasLocalUnsyncedChanges()) {
+            pendingConflictPayload = cloudFile;
+            await showConflictComparisonModal(cloudFile, decryptedPayload);
+            return false;
+          }
+
+          // Perangkat ini tidak memiliki perubahan lokal yang tertinggal -> langsung terapkan pembaruan dari Cloud
+          applyCloudPayloadState(decryptedPayload, cloudModifiedTime);
+          setSyncBadge('downloaded');
+          setTimeout(() => {
+            if (!isSyncConflictLocked) setSyncBadge('synced');
+          }, 3500);
+          return true;
+        } else {
+          setSyncBadge('error', 'PIN Salah / Data Rusak');
+          return false;
+        }
+      } else {
+        if (isSyncConflictLocked && pendingConflictPayload && cachedCloudConflictPayload) {
+          openModal('sync-conflict-modal');
+          return false;
+        }
+        if (!isSyncConflictLocked) {
+          if (hasPendingCloudChanges()) {
+            setSyncBadge('waiting', 'Menunggu Sinkron');
+          } else {
+            setSyncBadge('synced');
+          }
+        }
+        return true;
+      }
+    } catch (err) {
+      console.warn("Auto pull error:", err);
+      setSyncBadge('error', 'Gagal Auto-Pull');
+      return false;
+    } finally {
+      isAutoPullInFlight = false;
+      activeAutoPullPromise = null;
+      if (queuedUserAutoPull) {
+        queuedUserAutoPull = false;
+        setTimeout(() => {
+          autoPullFromCloud(false);
+        }, 50);
       }
     }
-  } catch (err) {
-    console.warn("Auto pull error:", err);
-    setSyncBadge('error', 'Gagal Auto-Pull');
-  } finally {
-    isAutoPullInFlight = false;
-  }
+  })();
+
+  return activeAutoPullPromise;
 }
 
 function waitForGoogleGsiClient(maxWaitMs = 6000) {
@@ -1235,16 +1993,18 @@ async function triggerInitialCloudAutoSync() {
   }
   if (!isGdriveSessionActive()) return false;
 
-  const pin = (localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+  const pin = getGdrivePin();
   if (!pin) return false;
 
   isInitialCloudSyncRunning = true;
   try {
-    const savedToken = localStorage.getItem('vf_gdrive_access_token');
-    const tokenExpiresAt = parseInt(localStorage.getItem('vf_gdrive_token_expires') || '0', 10);
-    const needsRefresh = !savedToken || Date.now() >= (tokenExpiresAt - 60000);
+    const needsRefresh = !isGdriveTokenValid(60000);
     if (needsRefresh) {
       await waitForGoogleGsiClient(6000);
+      if (!hasBrowserUserActivation()) {
+        updateSyncBadgeForRefreshNeeded();
+        return false;
+      }
     }
 
     await autoPullFromCloud(true);
@@ -1257,6 +2017,31 @@ async function triggerInitialCloudAutoSync() {
     return false;
   } finally {
     isInitialCloudSyncRunning = false;
+  }
+}
+
+async function onTabSwitchCloudSync(tabName) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (!isGdriveSessionActive()) return;
+  if (!getGdrivePin()) return;
+
+  const needsTokenRefresh = gdriveNeedsGestureRefresh || !isGdriveTokenValid(300000);
+  if (needsTokenRefresh && hasBrowserUserActivation()) {
+    const tok = await ensureValidGdriveToken(false);
+    if (!tok) return;
+  }
+
+  if (!isSyncConflictLocked && hasPendingCloudChanges()) {
+    await flushPendingCloudPush();
+  }
+
+  const shouldPull = tabName === 'transactions'
+    || tabName === 'dashboard'
+    || needsTokenRefresh
+    || (Date.now() - lastAutoPullCheckAt > 45000);
+
+  if (shouldPull) {
+    await autoPullFromCloud(false);
   }
 }
 
@@ -1273,10 +2058,18 @@ function scheduleCloudAutoPush() {
 
   if (isSyncConflictLocked) return; // Jangan jadwalkan jika dalam status konflik
   if (!isGdriveSessionActive()) return;
-  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+  const pin = getGdrivePin();
   if (!pin) {
     setSyncBadge('error', 'PIN Cloud Kosong');
     return;
+  }
+
+  // Jika user baru saja menekan Simpan (user gesture aktif) dan token sudah kedaluwarsa / hampir habis,
+  // perbarui token SEKARANG sebelum jeda 2.5 detik agar tidak diblokir popup blocker browser!
+  if ((typeof navigator === 'undefined' || navigator.onLine !== false)
+    && hasBrowserUserActivation()
+    && (gdriveNeedsGestureRefresh || !isGdriveTokenValid(300000))) {
+    ensureValidGdriveToken(false).catch(() => {});
   }
 
   if (autoSyncPushTimer) clearTimeout(autoSyncPushTimer);
@@ -1299,7 +2092,11 @@ async function executeCloudPush(pin, forcePush = false) {
   if (isSyncConflictLocked && !forcePush) return false;
   const token = await ensureValidGdriveToken();
   if (!token) {
-    setSyncBadge('error', 'Perlu Login Ulang');
+    if (gdriveNeedsGestureRefresh && isGdriveSessionActive()) {
+      updateSyncBadgeForRefreshNeeded();
+    } else if (isGdriveSessionActive()) {
+      setSyncBadge('error', 'Perlu Login Ulang');
+    }
     return false;
   }
 
@@ -1319,7 +2116,25 @@ async function executeCloudPush(pin, forcePush = false) {
     const isRestoredOffline = localStorage.getItem('vf_data_restored_offline') === 'true';
 
     setSyncBadge('syncing', 'Menyinkronkan...');
-    const existingFile = await findGdriveBackupFile();
+    let existingFile = null;
+    try {
+      existingFile = await findGdriveBackupFile(token);
+    } catch (findErr) {
+      if (findErr && findErr.status === 401) {
+        const newToken = await ensureValidGdriveToken(true);
+        if (newToken) {
+          isCloudPushInFlight = false;
+          return executeCloudPush(pin, forcePush);
+        }
+        if (gdriveNeedsGestureRefresh && isGdriveSessionActive()) {
+          updateSyncBadgeForRefreshNeeded();
+        } else {
+          setSyncBadge('error', 'Perlu Login Ulang');
+        }
+        return false;
+      }
+      throw findErr;
+    }
 
     if (existingFile && !forcePush) {
       const cloudModifiedTime = new Date(existingFile.modifiedTime).getTime();
@@ -1328,6 +2143,7 @@ async function executeCloudPush(pin, forcePush = false) {
       if (lastSyncTime > 0 && cloudModifiedTime <= lastSyncTime && !isRestoredOffline && lastSyncedFp && localFp === lastSyncedFp) {
         localStorage.setItem('vf_local_modified_timestamp', String(lastSyncTime));
         localStorage.setItem('vf_last_cloud_file_modified_at', String(cloudModifiedTime));
+        saveSyncQueueBaseline();
         updateGdriveSessionActivity();
         setSyncBadge('synced');
         return true;
@@ -1350,6 +2166,7 @@ async function executeCloudPush(pin, forcePush = false) {
           localStorage.setItem('vf_local_modified_timestamp', String(syncTs));
           localStorage.setItem('vf_gdrive_last_sync', new Date(syncTs).toISOString());
           localStorage.setItem('vf_last_synced_fingerprint', cloudFp);
+          saveSyncQueueBaseline();
           updateGdriveSessionActivity();
           setSyncBadge('synced');
           return true;
@@ -1410,8 +2227,12 @@ async function executeCloudPush(pin, forcePush = false) {
           isCloudPushInFlight = false;
           return executeCloudPush(pin, forcePush);
         }
-        setSyncBadge('error', 'Sesi Berakhir (48 Jam)');
-        throw new Error('Sesi Google kedaluwarsa.');
+        if (gdriveNeedsGestureRefresh && isGdriveSessionActive()) {
+          updateSyncBadgeForRefreshNeeded();
+          return false;
+        }
+        setSyncBadge('error', 'Perlu Login Ulang');
+        throw new Error('Sesi Google perlu login ulang.');
       }
       const errRes = await uploadRes.json().catch(() => ({}));
       throw new Error(errRes.error?.message || `HTTP ${uploadRes.status}`);
@@ -1427,7 +2248,20 @@ async function executeCloudPush(pin, forcePush = false) {
     localStorage.setItem('vf_local_modified_timestamp', String(serverModifiedTime));
     localStorage.setItem('vf_gdrive_last_sync', nowIso);
     localStorage.setItem('vf_last_synced_fingerprint', localFp);
+    saveSyncQueueBaseline(rawPayload);
     updateGdriveSessionActivity();
+
+    const prevSnapshotFp = localStorage.getItem('vf_last_cloud_snapshot_fp') || '';
+    if (localFp !== prevSnapshotFp) {
+      uploadGdriveCloudSnapshot(rawPayload, pin, encryptedBody)
+        .then(ok => {
+          if (ok) {
+            localStorage.setItem('vf_last_cloud_snapshot_fp', localFp);
+            refreshGdriveSnapshotsUI(true);
+          }
+        })
+        .catch(snapErr => console.warn('Auto Cloud Snapshot gagal:', snapErr));
+    }
 
     const t = new Date(nowIso).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' });
     setText('gdrive-last-sync-label', `Sinkronisasi Cloud: ${t}`);
@@ -1459,23 +2293,26 @@ async function executeCloudPush(pin, forcePush = false) {
 }
 
 async function resolveConflictKeepLocal() {
+  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+  if (!pin) {
+    showAppAlert('Harap masukkan PIN / Kata Sandi Enkripsi Google Drive terlebih dahulu sebelum mengunggah data lokal.');
+    return;
+  }
+
   closeModal('sync-conflict-modal');
   isSyncConflictLocked = false;
   cachedCloudConflictPayload = null;
   pendingConflictPayload = null;
 
-  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
-  if (pin) {
-    try {
-      // Kirim parameter forcePush = true karena user secara sadar memilih menimpa Cloud
-      const pushed = await executeCloudPush(pin, true);
-      if (pushed) {
-        localStorage.removeItem('vf_data_restored_offline');
-        showAppAlert('Berhasil! Data perangkat ini telah diunggah dan memperbarui Google Drive.');
-      }
-    } catch (e) {
-      showAppAlert('Gagal mengunggah data lokal ke cloud: ' + (e.message || e));
+  try {
+    // Kirim parameter forcePush = true karena user secara sadar memilih menimpa Cloud
+    const pushed = await executeCloudPush(pin, true);
+    if (pushed) {
+      localStorage.removeItem('vf_data_restored_offline');
+      showAppAlert('Berhasil! Data perangkat ini telah diunggah dan memperbarui Google Drive.');
     }
+  } catch (e) {
+    showAppAlert('Gagal mengunggah data lokal ke cloud: ' + (e.message || e));
   }
 }
 
@@ -1533,13 +2370,24 @@ async function resolveConflictKeepCloud() {
 }
 
 async function syncUploadToGdrive() {
-  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || '').trim();
+  const pin = getGdrivePin();
   if (!pin) {
     showAppAlert("Harap masukkan PIN / Kata Sandi Enkripsi terlebih dahulu!");
     return;
   }
-  if (!gdriveAccessToken) {
-    loginGdrive();
+  const token = await ensureValidGdriveToken();
+  if (!token) {
+    loginGdrive(async () => {
+      try {
+        setSyncBadge('syncing', 'Mengunggah ke Cloud...');
+        const uploaded = await executeCloudPush(pin);
+        if (uploaded) {
+          showAppAlert("Berhasil! Seluruh data hasil pemulihan telah dienkripsi dan tersimpan di Google Drive.");
+        }
+      } catch (err) {
+        showAppAlert("Gagal mengunggah ke Cloud: " + (err.message || "Periksa koneksi internet atau PIN enkripsi Anda."));
+      }
+    });
     return;
   }
 
@@ -1556,38 +2404,258 @@ async function syncUploadToGdrive() {
 }
 
 async function syncDownloadFromGdrive() {
-  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || '').trim();
+  const pin = getGdrivePin();
   if (!pin) {
     showAppAlert("Harap masukkan PIN / Kata Sandi Enkripsi Anda untuk membuka data!");
     return;
   }
-  if (!gdriveAccessToken) {
-    loginGdrive();
+  const token = await ensureValidGdriveToken();
+  if (!token) {
+    loginGdrive(async () => {
+      await syncDownloadFromGdrive();
+    });
     return;
   }
 
   try {
-    const file = await findGdriveBackupFile();
+    const file = await findGdriveBackupFile(token);
     if (!file) {
       showAppAlert("Tidak ditemukan berkas cadangan di Google Drive akun ini.");
       return;
     }
 
     const res = await fetch(`https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`, {
-      headers: { Authorization: `Bearer ${gdriveAccessToken}` }
+      headers: { Authorization: `Bearer ${token}` }
     });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const encryptedContent = await res.text();
     const decryptedPayload = await decryptE2EE(encryptedContent, pin);
+    if (!decryptedPayload || !decryptedPayload.data) {
+      showAppAlert("PIN Enkripsi salah atau format data cadangan Cloud tidak valid.");
+      return;
+    }
 
     const syncTime = file.modifiedTime ? new Date(file.modifiedTime).toISOString() : new Date().toISOString();
-    localStorage.setItem('vf_gdrive_last_sync', syncTime);
-    localStorage.setItem('vf_last_sync_timestamp', String(new Date(syncTime).getTime()));
-    localStorage.setItem('vf_local_modified_timestamp', String(new Date(syncTime).getTime()));
-    loadGdrivePrefs();
-
-    promptRestoreConfirmation(decryptedPayload);
+    promptRestoreConfirmation(decryptedPayload, { source: 'cloud', cloudSyncTime: syncTime });
   } catch (err) {
     console.error(err);
     showAppAlert("Gagal mengunduh atau mendekripsi dari Google Drive. Pastikan PIN benar!");
   }
 }
+
+// ==================== RIWAYAT SNAPSHOT CLOUD (MAKS. 5 VERSI ROLLBACK) ====================
+function formatCloudSnapshotTimestamp(d = new Date()) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+function parseCloudSnapshotLabel(file) {
+  const name = String(file?.name || '');
+  const m = name.match(/(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/);
+  if (m) {
+    const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+    if (!isNaN(dt.getTime())) {
+      return dt.toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+    }
+  }
+  if (file?.modifiedTime) {
+    return new Date(file.modifiedTime).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+  }
+  return name || 'Snapshot Cloud';
+}
+
+function formatSnapshotFileSize(bytesRaw) {
+  const b = parseInt(bytesRaw || '0', 10);
+  if (!b || isNaN(b)) return '';
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function listGdriveCloudSnapshots() {
+  const token = await ensureValidGdriveToken();
+  if (!token) return [];
+  const q = `name contains '${CLOUD_SNAPSHOT_PREFIX}' and 'appDataFolder' in parents and trashed = false`;
+  const url = `https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${encodeURIComponent(q)}&orderBy=modifiedTime desc&pageSize=20&fields=files(id,name,modifiedTime,size)`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  const files = Array.isArray(data.files) ? data.files : [];
+  files.sort((a, b) => String(b.modifiedTime || '').localeCompare(String(a.modifiedTime || '')));
+  cachedCloudSnapshots = files;
+  return files;
+}
+
+async function uploadGdriveCloudSnapshot(rawPayload, pin, encryptedBodyOverride = null) {
+  const token = await ensureValidGdriveToken();
+  if (!token || !pin) return false;
+
+  const encryptedBody = encryptedBodyOverride || await encryptE2EE(rawPayload || buildBackupPayload(), pin);
+  const fileName = `${CLOUD_SNAPSHOT_PREFIX}${formatCloudSnapshotTimestamp(new Date())}.backup`;
+  const metadata = { name: fileName, parents: ['appDataFolder'] };
+  const form = new FormData();
+  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+  form.append('file', new Blob([encryptedBody], { type: 'application/octet-stream' }));
+
+  const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime,size', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: form
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+  // Pertahankan maksimal 5 snapshot terbaru
+  const allSnaps = await listGdriveCloudSnapshots();
+  if (allSnaps.length > CLOUD_SNAPSHOT_MAX) {
+    const toDelete = allSnaps.slice(CLOUD_SNAPSHOT_MAX);
+    await Promise.all(toDelete.map(f =>
+      fetch(`https://www.googleapis.com/drive/v3/files/${f.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      }).catch(() => {})
+    ));
+    cachedCloudSnapshots = allSnaps.slice(0, CLOUD_SNAPSHOT_MAX);
+  }
+  return true;
+}
+
+function renderGdriveSnapshotsList() {
+  const listEl = document.getElementById('gdrive-snapshots-list');
+  if (!listEl) return;
+
+  if (isLoadingCloudSnapshots) {
+    listEl.innerHTML = `<div class="py-3 text-center text-[11px] text-blue-700 italic">Memuat daftar snapshot dari Google Drive...</div>`;
+    return;
+  }
+
+  if (!Array.isArray(cachedCloudSnapshots) || cachedCloudSnapshots.length === 0) {
+    listEl.innerHTML = `<div class="py-3 px-3 rounded-lg bg-white/80 border border-blue-200/70 text-[11px] text-slate-500 text-center">Belum ada snapshot versi di Cloud. Snapshot dibuat otomatis saat data berubah atau lewat tombol "Buat Snapshot".</div>`;
+    return;
+  }
+
+  listEl.innerHTML = cachedCloudSnapshots.map((snap, idx) => {
+    const label = parseCloudSnapshotLabel(snap);
+    const sizeLabel = formatSnapshotFileSize(snap.size);
+    return `
+      <div class="p-2.5 rounded-lg bg-white border border-blue-200/80 flex items-center justify-between gap-2 text-xs">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="font-bold text-slate-800 truncate">${escapeHtml(label)}</span>
+            ${idx === 0 ? '<span class="px-1.5 py-0.2 rounded text-[9px] font-bold bg-blue-50 text-blue-700 border border-blue-200">Terbaru</span>' : ''}
+            ${sizeLabel ? `<span class="text-[10px] text-slate-400 tabular-nums">${escapeHtml(sizeLabel)}</span>` : ''}
+          </div>
+          <span class="text-[10px] font-mono text-slate-400 block truncate">${escapeHtml(snap.name || '')}</span>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" onclick="restoreGdriveCloudSnapshot('${escapeHtml(snap.id)}')" class="h-7 px-2.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-[11px] font-bold transition whitespace-nowrap">Pulihkan</button>
+          <button type="button" onclick="deleteGdriveCloudSnapshot('${escapeHtml(snap.id)}')" data-tooltip="Hapus snapshot" aria-label="Hapus snapshot" class="w-7 h-7 rounded-md bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 inline-flex items-center justify-center transition shrink-0">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+async function refreshGdriveSnapshotsUI(silent = true) {
+  const listEl = document.getElementById('gdrive-snapshots-list');
+  if (!listEl) return;
+  if (!isGdriveSessionActive() || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    cachedCloudSnapshots = [];
+    renderGdriveSnapshotsList();
+    return;
+  }
+
+  isLoadingCloudSnapshots = true;
+  renderGdriveSnapshotsList();
+  try {
+    await listGdriveCloudSnapshots();
+  } catch (err) {
+    if (!silent) showAppAlert('Gagal memuat daftar snapshot Cloud: ' + (err.message || err));
+  } finally {
+    isLoadingCloudSnapshots = false;
+    renderGdriveSnapshotsList();
+  }
+}
+
+async function createManualCloudSnapshot() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    showAppAlert('Koneksi internet diperlukan untuk membuat snapshot Cloud.');
+    return;
+  }
+  if (!isGdriveSessionActive()) {
+    loginGdrive();
+    return;
+  }
+  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+  if (!pin) {
+    showAppAlert('Harap masukkan PIN / Kata Sandi Enkripsi Google Drive terlebih dahulu.');
+    return;
+  }
+
+  try {
+    setSyncBadge('syncing', 'Menyimpan Snapshot...');
+    const payload = buildBackupPayload();
+    const fp = buildCloudDataFingerprint(payload);
+    await uploadGdriveCloudSnapshot(payload, pin);
+    localStorage.setItem('vf_last_cloud_snapshot_fp', fp);
+    setSyncBadge(hasPendingCloudChanges() ? 'waiting' : 'synced');
+    renderGdriveSnapshotsList();
+    if (typeof showAppToast === 'function') {
+      showAppToast('Snapshot Cloud Tersimpan', 'Versi cadangan terbaru berhasil disimpan di Google Drive (maks. 5 versi).', { tone: 'emerald', duration: 3500 });
+    }
+  } catch (err) {
+    setSyncBadge('error', 'Gagal Snapshot');
+    showAppAlert('Gagal menyimpan snapshot Cloud: ' + (err.message || err));
+  }
+}
+
+async function restoreGdriveCloudSnapshot(fileId) {
+  if (!fileId) return;
+  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+  if (!pin) {
+    showAppAlert('Harap masukkan PIN / Kata Sandi Enkripsi untuk mendekripsi snapshot.');
+    return;
+  }
+  const token = await ensureValidGdriveToken();
+  if (!token) {
+    showAppAlert('Sesi Google Drive tidak aktif. Silakan login ulang.');
+    return;
+  }
+
+  try {
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const encryptedContent = await res.text();
+    const decryptedPayload = await decryptE2EE(encryptedContent, pin);
+    promptRestoreConfirmation(decryptedPayload);
+  } catch (err) {
+    showAppAlert('Gagal memulihkan snapshot Cloud. Pastikan PIN enkripsi benar. (' + (err.message || err) + ')');
+  }
+}
+
+async function deleteGdriveCloudSnapshot(fileId) {
+  if (!fileId) return;
+  if (!(await showAppConfirm('Hapus versi snapshot Cloud ini secara permanen dari Google Drive?', 'Hapus Snapshot Cloud'))) return;
+  const token = await ensureValidGdriveToken();
+  if (!token) return;
+
+  try {
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+    cachedCloudSnapshots = cachedCloudSnapshots.filter(s => s.id !== fileId);
+    renderGdriveSnapshotsList();
+  } catch (err) {
+    showAppAlert('Gagal menghapus snapshot Cloud: ' + (err.message || err));
+  }
+}
+
