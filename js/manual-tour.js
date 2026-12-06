@@ -87,7 +87,7 @@ function getPageTourStepsForCurrentContext(forcedContext = null) {
       contextLabel: 'Menu Anggaran',
       steps: [
         { selector: '#budget-month-selector', title: 'Periode Bulan Anggaran', desc: 'Tentukan bulan target yang ingin Anda pantau atau atur batas pengeluarannya.' },
-        { selector: '[onclick="openBudgetModal()"]', title: 'Atur Limit & Salin Bulan Lalu', desc: 'Tetapkan batas pengeluaran per kategori atau salin langsung dari anggaran bulan sebelumnya.' },
+        { selector: '[onclick="openSetBudgetModal()"]', title: 'Atur Limit & Salin Bulan Lalu', desc: 'Tetapkan batas pengeluaran per kategori atau salin langsung dari anggaran bulan sebelumnya.' },
         { selector: '#budget-search-input', title: 'Cari & Filter Kategori Anggaran', desc: 'Saring kartu anggaran berdasarkan nama kategori, klasifikasi biaya, atau urutkan persentase serapannya.' },
         { selector: '#budget-cards-grid', title: 'Kartu Progres Serapan Anggaran', desc: 'Menampilkan bilah indikator warna (Hijau Aman, Kuning Waspada, Merah Overrun) beserta sisa dana tiap kategori.' }
       ]
@@ -103,7 +103,7 @@ function getPageTourStepsForCurrentContext(forcedContext = null) {
     settings: {
       contextLabel: 'Menu Pengaturan',
       steps: [
-        { selector: '#setting-account-body', title: 'Rekening & Sumber Dana + Rekonsiliasi', desc: 'Tambah rekening, ubah saldo awal, sembunyikan dari total kas, atau jalankan Rekonsiliasi Saldo agar sesuai catatan bank.' },
+        { selector: '#setting-account-body, [onclick="toggleSettingAccountCollapse()"]', title: 'Rekening & Sumber Dana + Rekonsiliasi', desc: 'Tambah rekening, ubah saldo awal, sembunyikan dari total kas, atau jalankan Rekonsiliasi Saldo agar sesuai catatan bank.' },
         { selector: '#header-txpref-setting', title: 'Preferensi Default Form Transaksi', desc: 'Atur sumber dana dan kategori bawaan untuk Pengeluaran, Pemasukan, dan Asal/Tujuan Transfer.' },
         { selector: '[onclick="toggleSettingPaydayCollapse()"]', title: 'Jadwal Gajian & Siklus Tutup Buku', desc: 'Atur tanggal mulai periode bulanan (misal tiap tanggal 25 atau H-1 akhir bulan) agar seluruh laporan mengikuti siklus gaji.' },
         { selector: '[onclick="toggleSettingBackupCollapse()"]', title: 'Google Drive E2EE Sync & Auto-Backup', desc: 'Tautkan Google OAuth Client ID & PIN Enkripsi untuk sinkronisasi otomatis antar perangkat serta cadangan File Explorer.' },
@@ -275,6 +275,11 @@ function startInteractivePageTour(forcedContext = null) {
     steps: built.steps,
     index: 0
   };
+  if (typeof history !== 'undefined' && typeof history.pushState === 'function') {
+    if (!history.state || !history.state.ftPageTour) {
+      history.pushState({ ftPageTour: true }, '');
+    }
+  }
   _renderActivePageTourStep();
   return true;
 }
@@ -291,12 +296,20 @@ function stepPageTour(delta) {
   _renderActivePageTourStep();
 }
 
-function closePageTour() {
+function closePageTour(options = {}) {
   activePageTourState = null;
-  if (typeof document === 'undefined') return;
-  const overlay = document.getElementById('ft-page-tour-overlay');
-  if (overlay && overlay.parentNode) {
-    overlay.parentNode.removeChild(overlay);
+  if (typeof document !== 'undefined') {
+    const overlay = document.getElementById('ft-page-tour-overlay');
+    if (overlay && overlay.parentNode) {
+      overlay.parentNode.removeChild(overlay);
+    }
+  }
+  if (typeof syncBackgroundScrollLock === 'function') {
+    syncBackgroundScrollLock();
+  }
+  if (!options?.skipHistoryBack && typeof history !== 'undefined' && history.state && history.state.ftPageTour) {
+    if (typeof suppressNextPopstate !== 'undefined') suppressNextPopstate = true;
+    history.back();
   }
 }
 

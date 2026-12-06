@@ -128,7 +128,9 @@ function openSavingsGoalModal(editId = null) {
 function openSavingsGoalPreset(presetKey) {
   const today = new Date();
   const futureDate = (monthsAhead) => {
-    const d = new Date(today.getFullYear(), today.getMonth() + monthsAhead, today.getDate());
+    const base = new Date(today.getFullYear(), today.getMonth() + monthsAhead, 1);
+    const maxDay = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
+    const d = new Date(base.getFullYear(), base.getMonth(), Math.min(today.getDate(), maxDay));
     return getLocalDateStr(d);
   };
   const presets = {

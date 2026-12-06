@@ -127,7 +127,6 @@ function forgotPinViaGoogle() {
           if (curEmail) localStorage.setItem('vf_gdrive_owner_email', curEmail);
         }
 
-        document.getElementById('app-lock-overlay')?.classList.add('hidden');
         openModal('applock-reset-modal');
         lucide.createIcons();
       } catch (_) {
@@ -156,6 +155,7 @@ async function submitResetNewPin() {
   if (typeof persistState === 'function') persistState(true);
 
   closeModal('applock-reset-modal');
+  document.getElementById('app-lock-overlay')?.classList.add('hidden');
   isAppCurrentlyLocked = false;
   renderAppLockSettingsUI();
   showAppAlert("PIN berhasil direset! Aplikasi telah terbuka.");

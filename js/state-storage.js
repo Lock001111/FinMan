@@ -457,6 +457,7 @@ const allModalIds = [
   'transaction-modal',
   'account-modal',
   'category-modal',
+  'quick-add-cat-modal',
   'budget-modal',
   'restore-confirm-modal',
   'export-options-modal',
@@ -572,12 +573,18 @@ function sanitizeState() {
       if (Array.isArray(t.splits) && t.splits.length > 0) {
         const fallbackTypeCatId = (categories.find(c => c.type === t.type) || categories[0]).id;
         const cleanSplits = t.splits
-          .map(s => ({
-            categoryId: (s && s.categoryId && categories.some(c => c.id === s.categoryId)) ? s.categoryId : fallbackTypeCatId,
-            subcategory: s && s.subcategory ? String(s.subcategory).trim() : '',
-            amount: parseFloat(s && s.amount) || 0,
-            note: s && s.note ? String(s.note).trim() : ''
-          }))
+          .map(s => {
+            const matchedSplitCat = s && s.categoryId ? categories.find(c => c.id === s.categoryId) : null;
+            const validSplitCatId = (matchedSplitCat && (matchedSplitCat.type === t.type || !categories.some(c => c.type === t.type)))
+              ? matchedSplitCat.id
+              : fallbackTypeCatId;
+            return {
+              categoryId: validSplitCatId,
+              subcategory: s && s.subcategory ? String(s.subcategory).trim() : '',
+              amount: parseFloat(s && s.amount) || 0,
+              note: s && s.note ? String(s.note).trim() : ''
+            };
+          })
           .filter(s => s.amount > 0);
         if (cleanSplits.length >= 2) {
           t.splits = cleanSplits;
@@ -594,8 +601,9 @@ function sanitizeState() {
       } else {
         delete t.splits;
       }
-      if (!t.categoryId || !categories.some(c => c.id === t.categoryId)) {
-        const sameTypeCat = categories.find(c => c.type === t.type);
+      const matchedCat = t.categoryId ? categories.find(c => c.id === t.categoryId) : null;
+      const sameTypeCat = categories.find(c => c.type === t.type);
+      if (!matchedCat || (sameTypeCat && matchedCat.type !== t.type)) {
         t.categoryId = (sameTypeCat || categories[0]).id;
       }
     }
@@ -1161,6 +1169,29 @@ window.addEventListener('popstate', (e) => {
   }
 
   // =========================================================================
+  // PRIORITAS -1: DIALOG KONFIRMASI/ALERT & LAYAR KUNCI PIN (APPLOCK)
+  // =========================================================================
+  const appDialogEl = document.getElementById('app-dialog-modal');
+  if (appDialogEl && !appDialogEl.classList.contains('hidden')) {
+    const cancelBtn = document.getElementById('app-dialog-cancel');
+    const okBtn = document.getElementById('app-dialog-ok');
+    if (cancelBtn && !cancelBtn.classList.contains('hidden')) cancelBtn.click();
+    else if (okBtn) okBtn.click();
+    return;
+  }
+
+  const appLockOverlayEl = document.getElementById('app-lock-overlay');
+  if (appLockOverlayEl && !appLockOverlayEl.classList.contains('hidden')) {
+    const resetModalEl = document.getElementById('applock-reset-modal');
+    if (resetModalEl && !resetModalEl.classList.contains('hidden')) {
+      closeModal('applock-reset-modal', { skipHistoryBack: true });
+    } else {
+      history.pushState({ tab: currentActiveTab || 'dashboard' }, '', '#app');
+    }
+    return;
+  }
+
+  // =========================================================================
   // PRIORITAS 0: JIKA KEYPAD VIRTUAL TERBUKA, TUTUP KEYPAD TERLEBIH DAHULU
   // =========================================================================
   const numpadEl = document.getElementById('global-inapp-numpad');
@@ -1170,37 +1201,41 @@ window.addEventListener('popstate', (e) => {
   }
 
   // =========================================================================
-  // PRIORITAS 1: JIKA ADA MODAL POP-UP TERBUKA, TUTUP MODAL TERLEBIH DAHULU!
-  // (Modal selalu menutup layar utama, jadi tombol Back harus menutup modal)
+  // PRIORITAS 1: JIKA ADA TUR / MODAL POP-UP TERBUKA, TUTUP YANG PALING ATAS!
   // =========================================================================
   const tourOverlayEl = document.getElementById('ft-page-tour-overlay');
   if (tourOverlayEl && !tourOverlayEl.classList.contains('hidden')) {
-    if (typeof closePageTour === 'function') closePageTour();
+    if (typeof closePageTour === 'function') closePageTour({ skipHistoryBack: true });
     else tourOverlayEl.classList.add('hidden');
     syncBackgroundScrollLock();
     return;
   }
 
-  let modalWasClosed = false;
-  allModalIds.forEach(id => {
-    const el = document.getElementById(id);
-    if (el && !el.classList.contains('hidden')) {
-      if (id === 'export-preview-modal') {
-        if (typeof pdfPreviewRenderSeq !== 'undefined') pdfPreviewRenderSeq++;
-        if (typeof cleanupPendingExportPreviewUrl === 'function') cleanupPendingExportPreviewUrl();
-        if (typeof pendingExportPreviewState !== 'undefined') pendingExportPreviewState = null;
-      }
-      el.classList.add('hidden');
-      modalWasClosed = true;
-    }
-  });
+  const getModalZ = (el) => {
+    if (!el) return 0;
+    try {
+      const compZ = typeof window.getComputedStyle === 'function' ? parseInt(window.getComputedStyle(el).zIndex, 10) : NaN;
+      if (!isNaN(compZ)) return compZ;
+    } catch (_) {}
+    const cls = String(el.className || '');
+    const match = cls.match(/\bz-\[(\d+)\]|\bz-(\d+)\b/);
+    return match ? parseInt(match[1] || match[2], 10) : 50;
+  };
 
-  if (modalWasClosed) {
-    closeInAppNumpad(false);
-    closeMobileMenu();
-    syncBackgroundScrollLock();
-    lucide.createIcons();
-    return; // Formulir ditutup dengan benar via fungsi Back
+  const openModalCandidates = allModalIds
+    .map((id, idx) => {
+      const el = document.getElementById(id);
+      if (!el || el.classList.contains('hidden')) return null;
+      return { id, idx, z: getModalZ(el) };
+    })
+    .filter(Boolean);
+
+  if (openModalCandidates.length > 0) {
+    openModalCandidates.sort((a, b) => (a.z - b.z) || (a.idx - b.idx));
+    const topModal = openModalCandidates[openModalCandidates.length - 1];
+    closeModal(topModal.id, { skipHistoryBack: true });
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return;
   }
 
   // =========================================================================

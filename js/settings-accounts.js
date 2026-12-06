@@ -44,6 +44,14 @@ function saveAccount(e) {
 
   if (!name) return;
 
+  if (id && isArchived) {
+    const hasOtherActive = accounts.some(a => !a.isArchived && a.id !== id);
+    if (!hasOtherActive) {
+      showAppAlert('Minimal harus ada 1 rekening aktif agar pencatatan transaksi tetap dapat dilakukan.');
+      return;
+    }
+  }
+
   if (id) {
     // Mode Edit: Simpan persis sesuai ketikan user
     const idx = accounts.findIndex(a => a.id === id);
@@ -139,9 +147,15 @@ async function deleteAccount(id) {
     const remapTxList = (list) => {
       if (!Array.isArray(list)) return;
       list.forEach(t => {
-        if (t.accountId === id) t.accountId = fallbackAcc.id;
+        if (t.accountId === id) {
+          t.accountId = (remaining.find(a => !a.isArchived && a.id !== t.toAccountId)
+            || remaining.find(a => a.id !== t.toAccountId)
+            || fallbackAcc).id;
+        }
         if (t.toAccountId === id) {
-          t.toAccountId = remaining.find(a => a.id !== t.accountId)?.id || fallbackAcc.id;
+          t.toAccountId = (remaining.find(a => !a.isArchived && a.id !== t.accountId)
+            || remaining.find(a => a.id !== t.accountId)
+            || fallbackAcc).id;
         }
       });
     };
@@ -210,9 +224,32 @@ function saveCategory(e) {
   if (!name) return;
 
   if (id) {
+    const idx = categories.findIndex(c => c.id === id);
+    const prevCat = idx !== -1 ? categories[idx] : null;
+    if (prevCat && prevCat.type !== type) {
+      const catInUseByTx = (t) => t && t.type !== 'transfer' && (t.categoryId === id || (Array.isArray(t.splits) && t.splits.some(s => s.categoryId === id)));
+      const usedTxCount = transactions.filter(catInUseByTx).length
+        + ((typeof deletedTransactions !== 'undefined' && Array.isArray(deletedTransactions)) ? deletedTransactions.filter(catInUseByTx).length : 0);
+      const usedRecCount = (typeof recurringBills !== 'undefined' && Array.isArray(recurringBills))
+        ? recurringBills.filter(b => b.categoryId === id).length : 0;
+      const usedTplCount = (typeof txTemplates !== 'undefined' && Array.isArray(txTemplates))
+        ? txTemplates.filter(tpl => tpl.categoryId === id).length : 0;
+      const usedParamCount = (typeof customParameters !== 'undefined' && Array.isArray(customParameters))
+        ? customParameters.filter(p => p.categoryId === id).length : 0;
+      if (usedTxCount + usedRecCount + usedTplCount + usedParamCount > 0) {
+        showAppAlert(`Tipe kategori "${prevCat.name}" tidak dapat diubah karena sudah dipakai oleh transaksi, tagihan reminder, template, atau parameter kustom.`);
+        return;
+      }
+      if (prevCat.type === 'expense' && budgets && typeof budgets === 'object') {
+        Object.keys(budgets).forEach(mKey => {
+          if (budgets[mKey] && Object.prototype.hasOwnProperty.call(budgets[mKey], id)) {
+            delete budgets[mKey][id];
+          }
+        });
+      }
+    }
     // Mode Edit: Biarkan subkategori dan nama persis seperti editan user
     const subcategories = subsRaw ? subsRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
-    const idx = categories.findIndex(c => c.id === id);
     if (idx !== -1) categories[idx] = { id, name, type, expenseClass, subcategories };
   } else {
     // Mode Baru: Terapkan Smart Title Case pada nama dan subkategori
