@@ -1,7 +1,7 @@
 // ==================== PWA Install/Update Engine, Lifecycle Sync & Mobile In-App Numpad ====================
 
 // ==================== PWA INSTALLATION & UPDATE ENGINE ====================
-const APP_VERSION = 'v1.4.0';
+const APP_VERSION = 'v1.4.1';
 
 let deferredInstallPrompt = null;
 let pwaWaitingWorker = null;
@@ -360,10 +360,11 @@ async function fetchAppVersionFromSW(options = {}) {
   return activeSwVersionCheckPromise;
 }
 	
-	function showExitConfirmModal() {
+function showExitConfirmModal() {
   const el = document.getElementById('exit-confirm-modal');
   if (el) {
     el.classList.remove('hidden');
+    if (typeof syncBackgroundScrollLock === 'function') syncBackgroundScrollLock();
     lucide.createIcons();
   }
 }
@@ -372,6 +373,7 @@ function closeExitConfirmModal() {
   const el = document.getElementById('exit-confirm-modal');
   if (el) {
     el.classList.add('hidden');
+    if (typeof syncBackgroundScrollLock === 'function') syncBackgroundScrollLock();
   }
 }
 
@@ -401,7 +403,9 @@ document.addEventListener('visibilitychange', () => {
   } else if (document.visibilityState === 'visible') {
     // Saat aplikasi dibuka kembali: langsung periksa data baru, notifikasi, & pembaruan versi PWA
     if (navigator.onLine) {
-      if (isGdriveSessionActive()) {
+      if (typeof handleAppReturnCloudSync === 'function') {
+        handleAppReturnCloudSync('visibility');
+      } else if (isGdriveSessionActive()) {
         autoPullFromCloud();
       }
       const nowMs = Date.now();

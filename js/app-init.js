@@ -75,7 +75,7 @@ function initPickers() {
   
   setVal('trend-month-input', activeReportingMonth);
   setVal('analysis-month-picker', activeReportingMonth);
-  setVal('export-month-input', `${curYear}-${curMonth}`);
+  setVal('export-month-input', activeReportingMonth);
 
   setVal('dash-year-selector', dashboardSelectedYear);
   setVal('trend-source-year', curYear);

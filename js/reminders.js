@@ -288,7 +288,10 @@ function advanceRecurringBillSchedule(bill, txDateStr, txAmount = null) {
 
   // Tutup toast pengingat jika masih tampil di layar
   try {
-    document.querySelector(`[data-toast-key="rec-${bill.id}"]`)?.remove();
+    const targetToastKey = `rec-${String(bill.id)}`;
+    document.querySelectorAll('[data-toast-key]').forEach(el => {
+      if (el.getAttribute('data-toast-key') === targetToastKey) el.remove();
+    });
   } catch (_) {}
 
   // Tagihan 1 Kali Saja: langsung hapus dari daftar reminder setelah dibayar
@@ -1638,8 +1641,12 @@ function autoDetectRecurringHistory() {
   // Hitung otomatis masa berlaku (interval hari antar transaksi terakhir)
   let calculatedValidity = 28;
   if (matchedHistoricalRecurringTxs.length >= 2) {
-    const d1 = new Date(matchedHistoricalRecurringTxs[0].date);
-    const d2 = new Date(matchedHistoricalRecurringTxs[1].date);
+    const d1 = typeof parseLocalDate === 'function'
+      ? parseLocalDate(matchedHistoricalRecurringTxs[0].date)
+      : new Date(matchedHistoricalRecurringTxs[0].date + 'T00:00:00');
+    const d2 = typeof parseLocalDate === 'function'
+      ? parseLocalDate(matchedHistoricalRecurringTxs[1].date)
+      : new Date(matchedHistoricalRecurringTxs[1].date + 'T00:00:00');
     const diffDays = Math.round(Math.abs(d1 - d2) / 86400000);
     if (diffDays >= 20 && diffDays <= 365) {
       calculatedValidity = diffDays;

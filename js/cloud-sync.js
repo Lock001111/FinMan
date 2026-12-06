@@ -19,6 +19,9 @@ let pendingTokenRefreshPromise = null;
 let pendingTokenRefreshHasGesture = false;
 let tokenRefreshAttemptSeq = 0;
 let gdriveNeedsGestureRefresh = false;
+let nextAutoGestureRefreshRetryAt = 0;
+let lastAppReturnSyncAt = 0;
+let prewarmGsiPromise = null;
 let pendingCloudPushPin = null;
 let pendingCloudPushForce = false;
 
@@ -1377,9 +1380,28 @@ function updateSyncBadgeForRefreshNeeded() {
   updateGdriveStatusUI(true);
 }
 
+function prewarmGdriveAuthClient() {
+  if (!isGdriveSessionActive() || !getGdriveClientId()) return Promise.resolve(false);
+  if (typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) {
+    return Promise.resolve(initGdriveAuth());
+  }
+  if (prewarmGsiPromise) return prewarmGsiPromise;
+  prewarmGsiPromise = waitForGoogleGsiClient(8000).then((loaded) => {
+    prewarmGsiPromise = null;
+    if (loaded && isGdriveSessionActive() && getGdriveClientId()) {
+      return initGdriveAuth();
+    }
+    return false;
+  }).catch(() => {
+    prewarmGsiPromise = null;
+    return false;
+  });
+  return prewarmGsiPromise;
+}
+
 // Memastikan token Google selalu valid selama sesi aktif
 async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
-  const { allowBackgroundPopup = false, interactiveOnFail = false } = options;
+  const { allowBackgroundPopup = false, interactiveOnFail = false, fromUserGesture = false } = options;
   const savedToken = gdriveAccessToken || localStorage.getItem('vf_gdrive_access_token');
 
   // Jika sudah melebihi batas idle sesi, tandai sesi berakhir tanpa menghapus Client ID / PIN / Email
@@ -1404,15 +1426,16 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
     return savedToken;
   }
 
-  const hasGesture = hasBrowserUserActivation() || interactiveOnFail;
+  const hasGesture = Boolean(fromUserGesture) || hasBrowserUserActivation() || interactiveOnFail;
 
   // Jangan paksa membuka popup di latar belakang bila tidak ada klik/interaksi pengguna
   if (!hasGesture && !allowBackgroundPopup) {
+    prewarmGdriveAuthClient();
     updateSyncBadgeForRefreshNeeded();
     return null;
   }
 
-  // Jika ada refresh latar belakang yang menggantung dan kini user melakukan klik langsung, mulai attempt baru
+  // Jika ada refresh dengan gesture yang sedang berjalan (atau background refresh jika tanpa gesture), gunakan promise yang sama
   if (pendingTokenRefreshPromise && (pendingTokenRefreshHasGesture || !hasGesture)) {
     return pendingTokenRefreshPromise;
   }
@@ -1434,6 +1457,7 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
 
     const clientId = getGdriveClientId();
     if (!clientId || typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
+      prewarmGdriveAuthClient();
       finish(null);
       return;
     }
@@ -1447,7 +1471,8 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
     const timeoutTimer = setTimeout(() => {
       activeGdriveTokenCallback = null;
       activeGdriveTokenErrorCallback = null;
-      if (!hasGesture) updateSyncBadgeForRefreshNeeded();
+      if (!interactiveOnFail) nextAutoGestureRefreshRetryAt = Date.now() + 6000;
+      updateSyncBadgeForRefreshNeeded();
       finish(null);
     }, timeoutMs);
 
@@ -1457,6 +1482,7 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
       activeGdriveTokenErrorCallback = null;
       if (tokenResponse && tokenResponse.access_token) {
         gdriveNeedsGestureRefresh = false;
+        nextAutoGestureRefreshRetryAt = 0;
         updateGdriveStatusUI(true);
         finish(gdriveAccessToken);
       } else {
@@ -1470,8 +1496,10 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
       activeGdriveTokenErrorCallback = null;
       const errType = String(err?.type || err?.error || '');
       if (errType === 'popup_failed_to_open' || errType === 'popup_closed') {
+        nextAutoGestureRefreshRetryAt = Date.now() + 6000;
         updateSyncBadgeForRefreshNeeded();
       } else if (errType) {
+        nextAutoGestureRefreshRetryAt = Date.now() + 12000;
         setSyncBadge('error', 'Perlu Login Ulang');
       }
       finish(null);
@@ -1486,6 +1514,7 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
       clearTimeout(timeoutTimer);
       activeGdriveTokenCallback = null;
       activeGdriveTokenErrorCallback = null;
+      nextAutoGestureRefreshRetryAt = Date.now() + 6000;
       updateSyncBadgeForRefreshNeeded();
       finish(null);
     }
@@ -1983,6 +2012,47 @@ function waitForGoogleGsiClient(maxWaitMs = 6000) {
   });
 }
 
+async function triggerGdriveAutoRefreshAndSync(options = {}) {
+  const { fromUserGesture = false } = options || {};
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  if (!isGdriveSessionActive() || !getGdrivePin() || !getGdriveClientId()) return false;
+  if (isSyncConflictLocked) return false;
+
+  const tok = await ensureValidGdriveToken(false, { fromUserGesture });
+  if (!tok) return false;
+
+  if (!isSyncConflictLocked && hasPendingCloudChanges()) {
+    await flushPendingCloudPush();
+  }
+  await autoPullFromCloud(false);
+  const modalEl = document.getElementById('sync-badge-modal');
+  if (modalEl && !modalEl.classList.contains('hidden')) {
+    renderSyncQueueLiveBox();
+  }
+  return true;
+}
+
+function maybeTriggerGdriveRefreshOnUserGesture(targetEl = null) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (isSyncConflictLocked) return;
+  if (!isGdriveSessionActive() || !getGdrivePin() || !getGdriveClientId()) return;
+  if (!gdriveNeedsGestureRefresh && isGdriveTokenValid(180000)) return;
+  if (pendingTokenRefreshPromise && pendingTokenRefreshHasGesture) return;
+  if (Date.now() < nextAutoGestureRefreshRetryAt) return;
+
+  // Abaikan bila user mengklik tombol login/refresh eksplisit agar tidak memanggil popup dua kali
+  if (targetEl && typeof targetEl.closest === 'function') {
+    if (targetEl.closest('#btn-gdrive-refresh, #btn-gdrive-login')) return;
+  }
+
+  if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
+    prewarmGdriveAuthClient();
+    return;
+  }
+
+  triggerGdriveAutoRefreshAndSync({ fromUserGesture: true }).catch(() => {});
+}
+
 let isInitialCloudSyncRunning = false;
 
 async function triggerInitialCloudAutoSync() {
@@ -1998,9 +2068,16 @@ async function triggerInitialCloudAutoSync() {
 
   isInitialCloudSyncRunning = true;
   try {
+    nextAutoGestureRefreshRetryAt = 0;
     const needsRefresh = !isGdriveTokenValid(60000);
     if (needsRefresh) {
+      // Pre-warm client di latar belakang agar siap pada interaksi pertama (tanpa menunda user gesture)
+      prewarmGdriveAuthClient();
+      if (hasBrowserUserActivation() && typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) {
+        return await triggerGdriveAutoRefreshAndSync();
+      }
       await waitForGoogleGsiClient(6000);
+      if (isGdriveSessionActive() && getGdriveClientId()) initGdriveAuth();
       if (!hasBrowserUserActivation()) {
         updateSyncBadgeForRefreshNeeded();
         return false;
@@ -2020,13 +2097,41 @@ async function triggerInitialCloudAutoSync() {
   }
 }
 
+async function handleAppReturnCloudSync(source = 'visibility') {
+  const now = Date.now();
+  if (now - lastAppReturnSyncAt < 1200) return false;
+  lastAppReturnSyncAt = now;
+  nextAutoGestureRefreshRetryAt = 0;
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    setSyncBadge('offline');
+    return false;
+  }
+  if (!isGdriveSessionActive() || !getGdrivePin()) return false;
+
+  prewarmGdriveAuthClient();
+
+  if (gdriveNeedsGestureRefresh || !isGdriveTokenValid(60000)) {
+    if (hasBrowserUserActivation() && typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) {
+      return await triggerGdriveAutoRefreshAndSync();
+    }
+    updateSyncBadgeForRefreshNeeded();
+    return false;
+  }
+
+  if (!isSyncConflictLocked && hasPendingCloudChanges()) {
+    await flushPendingCloudPush();
+  }
+  return await autoPullFromCloud(false);
+}
+
 async function onTabSwitchCloudSync(tabName) {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   if (!isGdriveSessionActive()) return;
   if (!getGdrivePin()) return;
 
   const needsTokenRefresh = gdriveNeedsGestureRefresh || !isGdriveTokenValid(300000);
-  if (needsTokenRefresh && hasBrowserUserActivation()) {
+  if (needsTokenRefresh && (hasBrowserUserActivation() || (pendingTokenRefreshPromise && pendingTokenRefreshHasGesture))) {
     const tok = await ensureValidGdriveToken(false);
     if (!tok) return;
   }
@@ -2047,7 +2152,26 @@ async function onTabSwitchCloudSync(tabName) {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
+    nextAutoGestureRefreshRetryAt = 0;
     triggerInitialCloudAutoSync();
+  });
+  window.addEventListener('focus', () => {
+    if (document.visibilityState === 'visible') {
+      handleAppReturnCloudSync('focus');
+    }
+  });
+  window.addEventListener('pageshow', (e) => {
+    if (e && e.persisted) {
+      handleAppReturnCloudSync('pageshow');
+    }
+  });
+}
+
+if (typeof document !== 'undefined') {
+  ['click', 'keydown', 'touchend'].forEach((evtName) => {
+    document.addEventListener(evtName, (e) => {
+      maybeTriggerGdriveRefreshOnUserGesture(e?.target || null);
+    }, { capture: true, passive: true });
   });
 }
 

@@ -402,7 +402,12 @@ function renderDashboard() {
   }
 
   const monthBudgets = budgets[selectedMonthVal] || {};
-  const totalBudgetLimit = Object.values(monthBudgets).reduce((a, b) => a + (parseFloat(b) || 0), 0);
+  const totalBudgetLimit = Object.entries(monthBudgets).reduce((sum, [catId, val]) => {
+    const isValidExpenseCat = typeof categories !== 'undefined' && Array.isArray(categories)
+      ? categories.some(c => c.id === catId && c.type === 'expense')
+      : true;
+    return isValidExpenseCat ? sum + (parseFloat(val) || 0) : sum;
+  }, 0);
 
   let availableFundsForDaily = 0;
   let basisLabel = '';
@@ -701,9 +706,9 @@ function renderDashboardYearlyChart() {
         }
       }
     } else {
-      const d = new Date(tx.date);
-      if (d.getFullYear() === year) {
-        const m = d.getMonth();
+      const dateParts = String(tx.date).split('-').map(Number);
+      if (dateParts[0] === year) {
+        const m = (dateParts[1] || 0) - 1;
         if (m >= 0 && m < 12) {
           if (tx.type === 'income') monthlyIncome[m] += parseFloat(tx.amount) || 0;
           else if (tx.type === 'expense') monthlyExpense[m] += parseFloat(tx.amount) || 0;

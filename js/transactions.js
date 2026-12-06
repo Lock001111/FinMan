@@ -907,6 +907,25 @@ function renderDrillDownContent(params) {
       if (!matchedCat) return false;
     }
 
+    if (Array.isArray(params.otherKeys) && params.otherKeys.length > 0) {
+      if (params.otherEntity === 'tag') {
+        const keySet = new Set(params.otherKeys.map(k => String(k || '').trim().replace(/^#+/, '').toLowerCase()));
+        if (!Array.isArray(tx.tags) || !tx.tags.some(tg => keySet.has(String(tg).trim().replace(/^#+/, '').toLowerCase()))) {
+          return false;
+        }
+      } else if (params.otherEntity === 'subcategory') {
+        const keySet = new Set(params.otherKeys.map(k => String(k || '').trim().toLowerCase()));
+        if (!entries.some(en => keySet.has((en.subcategory || '').trim().toLowerCase()))) {
+          return false;
+        }
+      } else {
+        const keySet = new Set(params.otherKeys.map(k => String(k || '')));
+        if (!entries.some(en => keySet.has(String(en.categoryId || '')))) {
+          return false;
+        }
+      }
+    }
+
     return true;
   }).sort((a, b) => {
     if (b.date !== a.date) return b.date > a.date ? 1 : -1;
@@ -1018,6 +1037,9 @@ function renderDrillDownContent(params) {
   } else if (params.subcategory && params.subcategory !== 'ALL') {
     displayTitle = params.subcategory;
     displaySubtitle = params.parentCategory ? `Kategori: ${params.parentCategory}` : 'Subkategori Pengeluaran';
+  } else if (params.tabLabel && Array.isArray(params.otherKeys)) {
+    displayTitle = params.tabLabel;
+    displaySubtitle = 'Gabungan Kategori / Entitas Lainnya';
   } else if (params.category && params.category !== 'ALL') {
     displayTitle = params.category;
     displaySubtitle = params.type === 'income' ? 'Kategori Pemasukan' : 'Kategori Pengeluaran';
@@ -1030,7 +1052,8 @@ function renderDrillDownContent(params) {
     (params.category && params.category !== 'ALL') ||
     (params.subcategory && params.subcategory !== 'ALL') ||
     (params.tag && params.tag !== 'ALL') ||
-    (params.expenseClass && params.expenseClass !== 'ALL')
+    (params.expenseClass && params.expenseClass !== 'ALL') ||
+    (Array.isArray(params.otherKeys) && params.otherKeys.length > 0)
   );
   if (params.year && !(params.type === 'ALL' && !hasSpecificEntity)) {
     displaySubtitle += ` • Tahun ${params.year}`;
@@ -1159,12 +1182,45 @@ function changeAllTimePageSize(val) {
   renderTransactions();
 }
 
-function toggleNoteExpand(txId) {
-  // Gunakan querySelectorAll pada kelas agar kedua tampilan (Desktop & HP) merespons seketika
-  const prevElements = document.querySelectorAll(`.note-prev-${txId}`);
-  const fullElements = document.querySelectorAll(`.note-full-${txId}`);
-  prevElements.forEach(el => el.classList.toggle('hidden'));
-  fullElements.forEach(el => el.classList.toggle('hidden'));
+function escapeJsStrForAttr(val) {
+  const s = String(val ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n');
+  return typeof escapeHtml === 'function' ? escapeHtml(s) : s;
+}
+
+function toggleNoteExpand(target) {
+  let txIdStr = '';
+  if (target && typeof target === 'object' && target.nodeType === 1) {
+    const ownBox = typeof target.closest === 'function' ? target.closest('.tx-note-box') : null;
+    if (ownBox) {
+      txIdStr = ownBox.getAttribute('data-tx-note-id') || '';
+      if (!txIdStr) {
+        ownBox.querySelectorAll('.tx-note-prev, .tx-note-full').forEach(el => el.classList.toggle('hidden'));
+        return;
+      }
+    }
+  } else if (target !== null && target !== undefined) {
+    txIdStr = String(target);
+  }
+  if (!txIdStr) return;
+
+  // Iterasi atribut secara aman agar semua transaksi lama dengan ID mengandung '.', ':', '/', spasi, atau tanda kutip tetap bisa dibuka di Desktop & HP
+  document.querySelectorAll('[data-tx-note-box="1"]').forEach(box => {
+    if (box.getAttribute('data-tx-note-id') === txIdStr) {
+      box.querySelectorAll('.tx-note-prev, .tx-note-full').forEach(el => el.classList.toggle('hidden'));
+    }
+  });
+
+  // Fallback kompatibilitas jika ada elemen legacy dengan kelas .note-prev-* / .note-full-*
+  try {
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      document.querySelectorAll(`.note-prev-${CSS.escape(txIdStr)}`).forEach(el => el.classList.toggle('hidden'));
+      document.querySelectorAll(`.note-full-${CSS.escape(txIdStr)}`).forEach(el => el.classList.toggle('hidden'));
+    }
+  } catch (_) {}
 }
 
 function toggleMobileIoMenu() {
@@ -1407,12 +1463,15 @@ function updateTxBulkBarUI(displayedIds = lastRenderedDisplayedTxIds) {
 }
 
 function toggleTxSelection(txId, checked) {
-  if (!txId) return;
-  if (checked) selectedTxIds.add(txId);
-  else selectedTxIds.delete(txId);
+  if (txId === null || txId === undefined || txId === '') return;
+  const idStr = String(txId);
+  if (checked) selectedTxIds.add(idStr);
+  else selectedTxIds.delete(idStr);
 
-  document.querySelectorAll(`.tx-row-chk[data-tx-id="${txId}"]`).forEach(chk => {
-    chk.checked = Boolean(checked);
+  document.querySelectorAll('.tx-row-chk').forEach(chk => {
+    if (chk.getAttribute('data-tx-id') === idStr) {
+      chk.checked = Boolean(checked);
+    }
   });
   updateTxBulkBarUI();
 }
@@ -1631,10 +1690,13 @@ function attachMobileTxSwipeHandlers() {
     let baseOffset = 0;
     let curOffset = 0;
     let mode = null; // 'horizontal' | 'vertical'
+    let isTracking = false;
 
     inner.addEventListener('touchstart', (e) => {
+      isTracking = false;
       if (!e.touches || e.touches.length !== 1) return;
       if (e.target.closest('button, input, label, a, select')) return;
+      isTracking = true;
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
       baseOffset = card.dataset.swipeOpen === '1' ? -MAX_SWIPE : 0;
@@ -1644,7 +1706,7 @@ function attachMobileTxSwipeHandlers() {
     }, { passive: true });
 
     inner.addEventListener('touchmove', (e) => {
-      if (!e.touches || e.touches.length !== 1 || mode === 'vertical') return;
+      if (!isTracking || !e.touches || e.touches.length !== 1 || mode === 'vertical') return;
       const dx = e.touches[0].clientX - startX;
       const dy = e.touches[0].clientY - startY;
 
@@ -1669,7 +1731,9 @@ function attachMobileTxSwipeHandlers() {
     }, { passive: true });
 
     inner.addEventListener('touchend', () => {
-      if (mode !== 'horizontal') return;
+      const wasHorizontal = isTracking && mode === 'horizontal';
+      isTracking = false;
+      if (!wasHorizontal) return;
       inner.style.transition = 'transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)';
       if (curOffset <= -55) {
         inner.style.transform = `translateX(-${MAX_SWIPE}px)`;
@@ -1922,27 +1986,32 @@ function renderTransactions() {
     const canMoveDown = (idx < displayedTxs.length - 1 && displayedTxs[idx + 1].date === tx.date);
 
     const rawNote = String(tx.note || '');
-    const isLongNote = rawNote.length > 35 || rawNote.includes('\n');
-    const formattedFullNote = escapeHtml(rawNote).replace(/\n/g, '<br/>');
-    const firstLineNote = escapeHtml(rawNote.split('\n')[0].slice(0, 35)) + (isLongNote ? '...' : '');
+    const normalizedNote = rawNote.replace(/\r\n?/g, '\n');
+    const trimmedNote = normalizedNote.trim();
+    const isLongNote = normalizedNote.length > 35 || normalizedNote.includes('\n');
+    const formattedFullNote = escapeHtml(normalizedNote).replace(/\n/g, '<br/>');
+    const firstNonEmptyLine = trimmedNote.split('\n')[0] || '';
+    const firstLineNote = escapeHtml(firstNonEmptyLine.slice(0, 35)) + (isLongNote ? '...' : '');
+    const safeTxAttrId = escapeHtml(String(tx.id));
+    const safeTxJsArg = escapeJsStrForAttr(tx.id);
 
     let noteHtml = `<span class="text-slate-400 italic text-xs">-</span>`;
-    if (rawNote.trim() !== '') {
+    if (trimmedNote !== '') {
       if (!isLongNote) {
-        noteHtml = `<div class="whitespace-pre-line text-xs text-slate-700">${escapeHtml(rawNote)}</div>`;
+        noteHtml = `<div class="whitespace-pre-line break-words [overflow-wrap:anywhere] text-xs text-slate-700">${escapeHtml(normalizedNote)}</div>`;
       } else {
         noteHtml = `
-          <div class="text-xs">
-            <div class="note-prev-${tx.id} text-slate-700">
+          <div class="tx-note-box text-xs min-w-0" data-tx-note-box="1" data-tx-note-id="${safeTxAttrId}">
+            <div class="tx-note-prev text-slate-700 break-words [overflow-wrap:anywhere]">
               <span>${firstLineNote}</span>
-              <button type="button" onclick="toggleNoteExpand('${tx.id}')" class="ml-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline">
+              <button type="button" onclick="toggleNoteExpand(this)" class="ml-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 underline cursor-pointer">
                 Lihat
               </button>
             </div>
-            <div class="note-full-${tx.id} hidden whitespace-pre-line text-slate-700 bg-slate-50 p-2 rounded-lg border border-slate-200 mt-1 leading-relaxed">
+            <div class="tx-note-full hidden text-slate-700 bg-slate-50 p-2 rounded-lg border border-slate-200 mt-1 leading-relaxed break-words [overflow-wrap:anywhere] max-w-md sm:max-w-lg">
               ${formattedFullNote}
-              <div class="mt-1">
-                <button type="button" onclick="toggleNoteExpand('${tx.id}')" class="text-[10px] font-semibold text-slate-500 hover:text-slate-800 underline">
+              <div class="mt-1.5">
+                <button type="button" onclick="toggleNoteExpand(this)" class="text-[10px] font-semibold text-slate-500 hover:text-slate-800 underline cursor-pointer">
                   Tutup
                 </button>
               </div>
@@ -1956,7 +2025,7 @@ function renderTransactions() {
       ? `<div class="flex flex-wrap gap-1 mt-1">${tx.tags.map(tg => `<span class="inline-block px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 border border-slate-200/80 text-[10px] font-medium">#${escapeHtml(tg)}</span>`).join('')}</div>`
       : '';
 
-    const noteWithTagsHtml = (rawNote.trim() === '' && tagsHtml) ? tagsHtml : `${noteHtml}${tagsHtml}`;
+    const noteWithTagsHtml = (trimmedNote === '' && tagsHtml) ? tagsHtml : `${noteHtml}${tagsHtml}`;
 
     // Tampilan Desktop (Tabel)
     if (tbody) {
@@ -1964,7 +2033,7 @@ function renderTransactions() {
       tr.className = `hover:bg-slate-50/80 transition border-b border-slate-100 ${isSelected ? 'bg-slate-100/80' : ''}`;
       tr.innerHTML = `
         <td class="tx-col-select px-2.5 py-3 text-center w-9 ${txTableEditMode ? '' : 'hidden'}">
-          <input type="checkbox" data-tx-id="${tx.id}" ${isSelected ? 'checked' : ''} onchange="toggleTxSelection('${tx.id}', this.checked)" aria-label="Pilih transaksi" class="tx-row-chk rounded text-emerald-600 focus:ring-slate-400 h-4 w-4 cursor-pointer" />
+          <input type="checkbox" data-tx-id="${safeTxAttrId}" ${isSelected ? 'checked' : ''} onchange="toggleTxSelection('${safeTxJsArg}', this.checked)" aria-label="Pilih transaksi" class="tx-row-chk rounded text-emerald-600 focus:ring-slate-400 h-4 w-4 cursor-pointer" />
         </td>
         <td class="px-3 py-3 whitespace-nowrap text-slate-500 font-medium tabular-nums">${escapeHtml(tx.date)}</td>
         <td class="px-3 py-3 text-slate-700">${sourceColHtml}</td>
@@ -1975,7 +2044,7 @@ function renderTransactions() {
         <td class="tx-col-actions px-3 py-3 text-center whitespace-nowrap ${txTableEditMode ? '' : 'hidden'}">
           <div class="inline-flex items-center justify-center gap-1.5">
             ${canMoveUp ? `
-              <button type="button" onclick="moveTransaction('${tx.id}', 'up')" data-tooltip="Pindahkan transaksi ke atas" aria-label="Pindahkan transaksi ke atas" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
+              <button type="button" onclick="moveTransaction('${safeTxJsArg}', 'up')" data-tooltip="Pindahkan transaksi ke atas" aria-label="Pindahkan transaksi ke atas" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
                 <i data-lucide="arrow-up" class="w-4 h-4"></i>
               </button>
             ` : `
@@ -1984,7 +2053,7 @@ function renderTransactions() {
               </button>
             `}
             ${canMoveDown ? `
-              <button type="button" onclick="moveTransaction('${tx.id}', 'down')" data-tooltip="Pindahkan transaksi ke bawah" aria-label="Pindahkan transaksi ke bawah" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
+              <button type="button" onclick="moveTransaction('${safeTxJsArg}', 'down')" data-tooltip="Pindahkan transaksi ke bawah" aria-label="Pindahkan transaksi ke bawah" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
                 <i data-lucide="arrow-down" class="w-4 h-4"></i>
               </button>
             ` : `
@@ -1992,13 +2061,13 @@ function renderTransactions() {
                 <i data-lucide="arrow-down" class="w-4 h-4"></i>
               </button>
             `}
-            <button type="button" onclick="duplicateTransaction('${tx.id}')" data-tooltip="Duplikat ke hari ini" aria-label="Duplikat transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
+            <button type="button" onclick="duplicateTransaction('${safeTxJsArg}')" data-tooltip="Duplikat ke hari ini" aria-label="Duplikat transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
               <i data-lucide="copy" class="w-4 h-4"></i>
             </button>
-            <button type="button" onclick="editTransaction('${tx.id}')" data-tooltip="Ubah transaksi" aria-label="Ubah transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-emerald-700 transition shrink-0">
+            <button type="button" onclick="editTransaction('${safeTxJsArg}')" data-tooltip="Ubah transaksi" aria-label="Ubah transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-emerald-700 transition shrink-0">
               <i data-lucide="edit-3" class="w-4 h-4"></i>
             </button>
-            <button type="button" onclick="deleteTransaction('${tx.id}')" data-tooltip="Hapus transaksi" aria-label="Hapus transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
+            <button type="button" onclick="deleteTransaction('${safeTxJsArg}')" data-tooltip="Hapus transaksi" aria-label="Hapus transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
               <i data-lucide="trash-2" class="w-4 h-4"></i>
             </button>
           </div>
@@ -2012,20 +2081,20 @@ function renderTransactions() {
       const wrapper = document.createElement('div');
       wrapper.className = 'tx-swipe-card rounded-xl';
       wrapper.setAttribute('data-tx-swipe-card', 'true');
-      wrapper.setAttribute('data-tx-id', tx.id);
+      wrapper.setAttribute('data-tx-id', String(tx.id));
 
       const hasSplit = !isTransfer && Array.isArray(tx.splits) && tx.splits.length >= 2;
       wrapper.innerHTML = `
         <div class="tx-swipe-actions" data-no-tab-swipe="true">
-          <button type="button" onclick="editTransaction('${tx.id}')" class="w-[52px] h-full bg-slate-700 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold">
+          <button type="button" onclick="editTransaction('${safeTxJsArg}')" class="w-[52px] h-full bg-slate-700 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold">
             <i data-lucide="edit-3" class="w-4 h-4"></i>
             <span>Ubah</span>
           </button>
-          <button type="button" onclick="duplicateTransaction('${tx.id}')" class="w-[52px] h-full bg-slate-600 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold">
+          <button type="button" onclick="duplicateTransaction('${safeTxJsArg}')" class="w-[52px] h-full bg-slate-600 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold">
             <i data-lucide="copy" class="w-4 h-4"></i>
             <span>Salin</span>
           </button>
-          <button type="button" onclick="deleteTransaction('${tx.id}')" class="w-[52px] h-full bg-rose-600/90 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold rounded-r-xl">
+          <button type="button" onclick="deleteTransaction('${safeTxJsArg}')" class="w-[52px] h-full bg-rose-600/90 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold rounded-r-xl">
             <i data-lucide="trash-2" class="w-4 h-4"></i>
             <span>Hapus</span>
           </button>
@@ -2034,7 +2103,7 @@ function renderTransactions() {
         <div class="tx-swipe-inner bg-white p-3.5 rounded-xl border ${isSelected ? 'border-slate-400 ring-1 ring-slate-300' : 'border-slate-200/90'} shadow-2xs space-y-2.5">
           <div class="flex items-center justify-between border-b border-slate-100 pb-2 gap-2">
             <div class="flex items-center gap-2 min-w-0">
-              <input type="checkbox" data-tx-id="${tx.id}" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleTxSelection('${tx.id}', this.checked)" aria-label="Pilih transaksi" class="tx-row-chk rounded text-emerald-600 focus:ring-slate-400 h-4 w-4 cursor-pointer shrink-0" />
+              <input type="checkbox" data-tx-id="${safeTxAttrId}" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleTxSelection('${safeTxJsArg}', this.checked)" aria-label="Pilih transaksi" class="tx-row-chk rounded text-emerald-600 focus:ring-slate-400 h-4 w-4 cursor-pointer shrink-0" />
               <span class="text-xs font-medium text-slate-500 flex items-center gap-1.5 truncate tabular-nums">
                 <i data-lucide="calendar" class="w-3.5 h-3.5 shrink-0 text-slate-400"></i> ${escapeHtml(tx.date)}
               </span>
@@ -2065,7 +2134,7 @@ function renderTransactions() {
             </div>
           ` : '')}
 
-          ${(rawNote.trim() !== '' || tagsHtml) ? `
+          ${(trimmedNote !== '' || tagsHtml) ? `
             <div class="text-xs bg-slate-50/70 p-2.5 rounded-lg border border-slate-100">
               ${noteWithTagsHtml}
             </div>
@@ -2074,7 +2143,7 @@ function renderTransactions() {
           <div class="flex items-center justify-between pt-2 border-t border-slate-100">
             <div class="flex items-center gap-1.5">
               ${canMoveUp ? `
-                <button type="button" onclick="moveTransaction('${tx.id}', 'up')" data-tooltip="Pindahkan ke atas" aria-label="Pindahkan ke atas" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
+                <button type="button" onclick="moveTransaction('${safeTxJsArg}', 'up')" data-tooltip="Pindahkan ke atas" aria-label="Pindahkan ke atas" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
                   <i data-lucide="arrow-up" class="w-4 h-4"></i>
                 </button>
               ` : `
@@ -2083,7 +2152,7 @@ function renderTransactions() {
                 </button>
               `}
               ${canMoveDown ? `
-                <button type="button" onclick="moveTransaction('${tx.id}', 'down')" data-tooltip="Pindahkan ke bawah" aria-label="Pindahkan ke bawah" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
+                <button type="button" onclick="moveTransaction('${safeTxJsArg}', 'down')" data-tooltip="Pindahkan ke bawah" aria-label="Pindahkan ke bawah" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
                   <i data-lucide="arrow-down" class="w-4 h-4"></i>
                 </button>
               ` : `
@@ -2094,13 +2163,13 @@ function renderTransactions() {
             </div>
 
             <div class="flex items-center gap-1.5">
-              <button type="button" onclick="duplicateTransaction('${tx.id}')" data-tooltip="Duplikat ke hari ini" aria-label="Duplikat transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
+              <button type="button" onclick="duplicateTransaction('${safeTxJsArg}')" data-tooltip="Duplikat ke hari ini" aria-label="Duplikat transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
                 <i data-lucide="copy" class="w-4 h-4"></i>
               </button>
-              <button type="button" onclick="editTransaction('${tx.id}')" data-tooltip="Ubah transaksi" aria-label="Ubah transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-emerald-700 transition shrink-0">
+              <button type="button" onclick="editTransaction('${safeTxJsArg}')" data-tooltip="Ubah transaksi" aria-label="Ubah transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-emerald-700 transition shrink-0">
                 <i data-lucide="edit-3" class="w-4 h-4"></i>
               </button>
-              <button type="button" onclick="deleteTransaction('${tx.id}')" data-tooltip="Hapus transaksi" aria-label="Hapus transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
+              <button type="button" onclick="deleteTransaction('${safeTxJsArg}')" data-tooltip="Hapus transaksi" aria-label="Hapus transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
                 <i data-lucide="trash-2" class="w-4 h-4"></i>
               </button>
             </div>
@@ -3558,11 +3627,12 @@ function saveTransaction(e) {
     });
   }
 
-  let finalCompiledNote = cleanMain;
+  const compiledMain = existingId ? cleanMain : toSmartTitleCase(cleanMain);
+  let finalCompiledNote = compiledMain;
   if (paramLines.length > 0) {
-    finalCompiledNote = cleanMain ? `${cleanMain}\n${paramLines.join('\n')}` : paramLines.join('\n');
+    finalCompiledNote = compiledMain ? `${compiledMain}\n${paramLines.join('\n')}` : paramLines.join('\n');
   }
-  const note = finalCompiledNote;
+  const finalNote = finalCompiledNote;
   // ===============================================================================
 	  
   if (type === 'transfer') {
@@ -3571,8 +3641,6 @@ function saveTransaction(e) {
       return;
     }
   }
-
-  const finalNote = existingId ? note : toSmartTitleCase(note);
   const txCandidate = {
     id: existingId || ('tx-' + Date.now()),
     type,
@@ -3954,10 +4022,10 @@ function renderTrashBinModal() {
         </div>
         <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/70">
           <div class="text-sm mr-1">${amountHtml}</div>
-          <button type="button" onclick="restoreDeletedTransaction('${escapeHtml(item.id)}')" class="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition whitespace-nowrap shrink-0">
+          <button type="button" onclick="restoreDeletedTransaction('${escapeJsStrForAttr(item.id)}')" class="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition whitespace-nowrap shrink-0">
             <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Pulihkan
           </button>
-          <button type="button" onclick="permanentlyDeleteFromTrash('${escapeHtml(item.id)}')" data-tooltip="Hapus Permanen" aria-label="Hapus Permanen" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
+          <button type="button" onclick="permanentlyDeleteFromTrash('${escapeJsStrForAttr(item.id)}')" data-tooltip="Hapus Permanen" aria-label="Hapus Permanen" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
             <i data-lucide="trash-2" class="w-4 h-4"></i>
           </button>
         </div>

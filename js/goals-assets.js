@@ -2163,7 +2163,7 @@ function restoreDismissedTemplateSuggestion(idx) {
   }
 }
 
-function restoreAllDismissedTemplateSuggestions() {
+async function restoreAllDismissedTemplateSuggestions() {
   const total = getDismissedTemplateSuggestionsCount();
   if (total === 0) return;
 
@@ -2185,10 +2185,11 @@ function restoreAllDismissedTemplateSuggestions() {
   };
 
   if (typeof showAppConfirm === 'function') {
-    showAppConfirm(
+    const ok = await showAppConfirm(
       `Pulihkan semua (${total}) saran template yang diabaikan? Saran transaksi yang masih relevan akan muncul kembali di panel Saran Template.`,
-      doClear
+      'Pulihkan Saran Template'
     );
+    if (ok) doClear();
   } else {
     doClear();
   }

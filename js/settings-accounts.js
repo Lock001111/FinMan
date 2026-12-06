@@ -55,9 +55,23 @@ function saveAccount(e) {
   }
 
   if (txPreferences && accounts.some(a => !a.isArchived)) {
-    const defAcc = accounts.find(a => a.id === txPreferences.defaultAccountId);
-    if (!defAcc || defAcc.isArchived) {
-      txPreferences.defaultAccountId = accounts.find(a => !a.isArchived)?.id || accounts[0]?.id || '';
+    const fallbackAccId = accounts.find(a => !a.isArchived)?.id || '';
+    const isArchivedOrMissing = (accId) => {
+      if (!accId) return false;
+      const found = accounts.find(a => a.id === accId);
+      return !found || found.isArchived;
+    };
+    if (!txPreferences.defaultAccountId || isArchivedOrMissing(txPreferences.defaultAccountId)) {
+      txPreferences.defaultAccountId = fallbackAccId || accounts[0]?.id || '';
+    }
+    if (isArchivedOrMissing(txPreferences.defaultIncomeAccountId)) {
+      txPreferences.defaultIncomeAccountId = '';
+    }
+    if (isArchivedOrMissing(txPreferences.defaultTransferFromAccountId)) {
+      txPreferences.defaultTransferFromAccountId = '';
+    }
+    if (isArchivedOrMissing(txPreferences.defaultTransferToAccountId)) {
+      txPreferences.defaultTransferToAccountId = '';
     }
   }
 
@@ -268,6 +282,13 @@ async function deleteCategory(id) {
     }
     if (typeof customParameters !== 'undefined' && Array.isArray(customParameters)) {
       customParameters = customParameters.filter(cp => cp.categoryId !== id);
+    }
+    if (typeof budgets === 'object' && budgets !== null) {
+      Object.keys(budgets).forEach(monthKey => {
+        if (budgets[monthKey] && Object.prototype.hasOwnProperty.call(budgets[monthKey], id)) {
+          delete budgets[monthKey][id];
+        }
+      });
     }
     if (txPreferences) {
       if (txPreferences.defaultCategoryId === id) txPreferences.defaultCategoryId = '';
@@ -625,6 +646,7 @@ function renderSettings() {
 	  applySettingPaydayCollapseUI();
 	  applySettingAppLockCollapseUI();
 	  applySettingBackupCollapseUI();
+	  applySettingManualCollapseUI();
 	  
   // Render daftar pengingat tagihan, target tabungan, aset investasi & template cepat di pengaturan
   renderRecurringBillsWidget();
@@ -863,6 +885,38 @@ function applySettingAppLockCollapseUI() {
     if (icon) icon.setAttribute('data-lucide', 'chevron-up');
   }
   lucide.createIcons();
+}
+
+let isSettingManualCollapsed = JSON.parse(localStorage.getItem('vf_setting_manual_collapsed') || 'false');
+
+function toggleSettingManualCollapse() {
+  isSettingManualCollapsed = !isSettingManualCollapsed;
+  localStorage.setItem('vf_setting_manual_collapsed', JSON.stringify(isSettingManualCollapsed));
+  applySettingManualCollapseUI();
+}
+
+function applySettingManualCollapseUI() {
+  const body = document.getElementById('setting-manual-body');
+  const icon = document.getElementById('icon-chevron-manual-setting');
+  const header = document.getElementById('header-manual-setting');
+  if (!body) return;
+
+  if (isSettingManualCollapsed) {
+    body.classList.add('hidden');
+    if (header) {
+      header.classList.add('rounded-b-2xl');
+      header.classList.remove('border-b');
+    }
+    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
+  } else {
+    body.classList.remove('hidden');
+    if (header) {
+      header.classList.remove('rounded-b-2xl');
+      header.classList.add('border-b');
+    }
+    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
+  }
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 	
 	

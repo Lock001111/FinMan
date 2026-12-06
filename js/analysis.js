@@ -402,19 +402,27 @@ function renderAnalysisView() {
   }
 	  
 	  // ==================== KALKULATOR DANA DARURAT (IDE #5 — STRICTLY LIKUID) ====================
+  const liquidAccIds = new Set(
+    accounts.filter(a => ['Bank', 'E-Wallet', 'Cash'].includes(a.type)).map(a => a.id)
+  );
   let totalLiquidAssets = 0;
   accounts.forEach(a => {
-    if (['Bank', 'E-Wallet', 'Cash'].includes(a.type)) {
+    if (liquidAccIds.has(a.id)) {
       totalLiquidAssets += (parseFloat(a.initialBalance) || 0);
     }
   });
-  // Hitung mutasi aset likuid (tidak menyertakan investmentAssets non-likuid)
+  // Hitung mutasi hanya pada rekening likuid (tidak menyertakan Kartu Kredit maupun investmentAssets non-likuid)
   transactions.forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
-    if (tx.type === 'income') totalLiquidAssets += amt;
-    else if (tx.type === 'expense') totalLiquidAssets -= amt;
-    else if (tx.type === 'transfer' && fee > 0) totalLiquidAssets -= fee;
+    if (tx.type === 'income' && liquidAccIds.has(tx.accountId)) {
+      totalLiquidAssets += amt;
+    } else if (tx.type === 'expense' && liquidAccIds.has(tx.accountId)) {
+      totalLiquidAssets -= amt;
+    } else if (tx.type === 'transfer') {
+      if (liquidAccIds.has(tx.accountId)) totalLiquidAssets -= (amt + fee);
+      if (liquidAccIds.has(tx.toAccountId)) totalLiquidAssets += amt;
+    }
   });
 
   // Biaya hidup wajib per bulan = Pengeluaran Tetap + Pengeluaran Berkala (dibagi bulan berjalan jika mode tahunan)
@@ -423,31 +431,38 @@ function renderAnalysisView() {
         ? getElapsedReportingPeriodsCount(parseInt(filterPrefix) || curYear)
         : getElapsedMonthsCount(parseInt(filterPrefix) || curYear))
     : 1;
-  const mandatoryMonthlyCost = ((fixedExpense + periodicExpense) || totalOutflow || emergencyDivisor) / emergencyDivisor;
-  const survivalMonths = Math.max(0, (totalLiquidAssets / mandatoryMonthlyCost)).toFixed(1);
+  const rawMandatoryBase = (fixedExpense + periodicExpense) || totalOutflow;
+  const hasMandatoryCost = rawMandatoryBase > 0;
+  const mandatoryMonthlyCost = hasMandatoryCost ? (rawMandatoryBase / emergencyDivisor) : 0;
+  const survivalMonthsNum = hasMandatoryCost ? Math.max(0, (totalLiquidAssets / mandatoryMonthlyCost)) : 0;
+  const survivalMonths = survivalMonthsNum.toFixed(1);
 
   const maskLiquidNw = typeof isMaskActive === 'function' ? isMaskActive(isNetWorthHidden) : Boolean(isNetWorthHidden);
   setText('emg-fund-liquid', maskLiquidNw ? 'Rp ••••••' : formatCurrency(totalLiquidAssets));
   setText('emg-fund-cost', hideAnaExpense ? 'Rp ••••••' : formatCurrency(mandatoryMonthlyCost));
-  setText('emg-fund-months', `${survivalMonths} Bulan`);
+  setText('emg-fund-months', hasMandatoryCost ? `${survivalMonths} Bulan` : '0.0 Bulan');
 
   const emgBadge = document.getElementById('emg-fund-badge');
   const emgEval = document.getElementById('emg-fund-eval');
   const emgProgress = document.getElementById('emg-fund-progress');
 
   if (emgBadge && emgEval && emgProgress) {
-    const pct = Math.min(100, Math.round((survivalMonths / 6) * 100));
+    const pct = hasMandatoryCost ? Math.min(100, Math.round((survivalMonthsNum / 6) * 100)) : 0;
     emgProgress.style.width = `${pct}%`;
 
-    if (survivalMonths >= 6) {
+    if (!hasMandatoryCost) {
+      emgBadge.textContent = 'Belum Ada Pengeluaran';
+      emgBadge.className = 'px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200';
+      emgEval.textContent = 'Catat pengeluaran tetap/berkala pada periode ini untuk menghitung rasio ketahanan dana darurat.';
+    } else if (survivalMonthsNum >= 6) {
       emgBadge.textContent = 'Sangat Kuat (Ideal)';
       emgBadge.className = 'px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300';
       emgEval.textContent = 'Dana darurat sangat kokoh (> 6 bulan biaya hidup).';
-    } else if (survivalMonths >= 3) {
+    } else if (survivalMonthsNum >= 3) {
       emgBadge.textContent = 'Sehat & Cukup';
       emgBadge.className = 'px-3 py-1 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-300';
       emgEval.textContent = 'Memenuhi standar keamanan darurat (3–6 bulan).';
-    } else if (survivalMonths >= 1) {
+    } else if (survivalMonthsNum >= 1) {
       emgBadge.textContent = 'Perlu Waspada';
       emgBadge.className = 'px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300';
       emgEval.textContent = 'Hanya cukup bertahan 1–2 bulan. Tingkatkan tabungan.';
@@ -1845,28 +1860,38 @@ function computeAnalysisReportData(scope, filterPrefix) {
   };
 
   // Dana Darurat (Strictly Likuid)
+  const liquidAccIds = new Set(
+    accounts.filter(a => ['Bank', 'E-Wallet', 'Cash'].includes(a.type)).map(a => a.id)
+  );
   let totalLiquidAssets = 0;
   accounts.forEach(a => {
-    if (['Bank', 'E-Wallet', 'Cash'].includes(a.type)) totalLiquidAssets += (parseFloat(a.initialBalance) || 0);
+    if (liquidAccIds.has(a.id)) totalLiquidAssets += (parseFloat(a.initialBalance) || 0);
   });
   transactions.forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
-    if (tx.type === 'income') totalLiquidAssets += amt;
-    else if (tx.type === 'expense') totalLiquidAssets -= amt;
-    else if (tx.type === 'transfer' && fee > 0) totalLiquidAssets -= fee;
+    if (tx.type === 'income' && liquidAccIds.has(tx.accountId)) totalLiquidAssets += amt;
+    else if (tx.type === 'expense' && liquidAccIds.has(tx.accountId)) totalLiquidAssets -= amt;
+    else if (tx.type === 'transfer') {
+      if (liquidAccIds.has(tx.accountId)) totalLiquidAssets -= (amt + fee);
+      if (liquidAccIds.has(tx.toAccountId)) totalLiquidAssets += amt;
+    }
   });
 
   const targetYearNum = parseInt(filterPrefix.split('-')[0]) || curYear;
   const elapsedMonths = isYear
     ? Math.max(1, (typeof getElapsedReportingPeriodsCount === 'function' ? getElapsedReportingPeriodsCount(targetYearNum, paydaySpec) : getElapsedMonthsCount(targetYearNum)))
     : 1;
-  const mandatoryMonthlyCost = ((fixedExpense + periodicExpense) || totalOutflow || elapsedMonths) / elapsedMonths;
-  const survivalMonths = Math.max(0, (totalLiquidAssets / mandatoryMonthlyCost));
-  let emergencyStatus = 'Kritis (< 1 Bulan)';
-  if (survivalMonths >= 6) emergencyStatus = 'Sangat Kuat (Ideal)';
-  else if (survivalMonths >= 3) emergencyStatus = 'Sehat & Cukup';
-  else if (survivalMonths >= 1) emergencyStatus = 'Perlu Waspada';
+  const rawMandatoryBase = (fixedExpense + periodicExpense) || totalOutflow;
+  const hasMandatoryCost = rawMandatoryBase > 0;
+  const mandatoryMonthlyCost = hasMandatoryCost ? (rawMandatoryBase / elapsedMonths) : 0;
+  const survivalMonths = hasMandatoryCost ? Math.max(0, (totalLiquidAssets / mandatoryMonthlyCost)) : 0;
+  let emergencyStatus = hasMandatoryCost ? 'Kritis (< 1 Bulan)' : 'Belum Ada Pengeluaran';
+  if (hasMandatoryCost) {
+    if (survivalMonths >= 6) emergencyStatus = 'Sangat Kuat (Ideal)';
+    else if (survivalMonths >= 3) emergencyStatus = 'Sehat & Cukup';
+    else if (survivalMonths >= 1) emergencyStatus = 'Perlu Waspada';
+  }
 
   // Frekuensi tertinggi (> 1x), max 20 untuk tahunan
   let topFrequencies = Object.values(subcatFreqMap)

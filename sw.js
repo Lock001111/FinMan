@@ -1,5 +1,5 @@
 // UBAH NOMOR VERSI INI SETIAP KALI ANDA MEMPERBARUI KODE UNTUK MEMICU NOTIFIKASI UPDATE
-const APP_VERSION = 'v1.4.0';
+const APP_VERSION = 'v1.4.1';
 const CACHE_NAME = `fintrack-${APP_VERSION}`;
 
 // DAFTAR LENGKAP BERKAS INTI & PUSTAKA CDN YANG DIKUNCI KE PENYIMPANAN OFFLINE
@@ -29,6 +29,9 @@ const ASSETS_TO_CACHE = [
   './js/cloud-sync.js',
   './js/applock-fs.js',
   './js/pwa-numpad.js',
+  './js/manual-diagrams.js',
+  './js/manual-tour.js',
+  './js/manual-book.js',
   './js/app-init.js',
   // Pustaka Tampilan & Desain
   'https://cdn.tailwindcss.com',

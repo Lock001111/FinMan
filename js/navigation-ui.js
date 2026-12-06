@@ -452,7 +452,6 @@ function applyThemeSettings() {
   const headerDarkBtn = document.getElementById('btn-header-darkmode');
   const headerDarkIcon = document.getElementById('icon-header-darkmode');
   if (headerDarkBtn) {
-    headerDarkBtn.title = isDark ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap';
     headerDarkBtn.setAttribute('data-tooltip', isDark ? 'Mode Gelap Aktif (Klik untuk Mode Terang)' : 'Aktifkan Mode Gelap');
   }
   if (headerDarkIcon) {

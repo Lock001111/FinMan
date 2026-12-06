@@ -163,7 +163,11 @@ const defaultSettingPrefs = {
   isSettingGoalsCollapsed: false,
   isSettingInvestmentsCollapsed: false,
   isSettingTemplatesCollapsed: false,
+  isSettingTxPrefCollapsed: false,
+  isSettingPaydayCollapsed: false,
   isSettingBackupCollapsed: false,
+  isSettingAppLockCollapsed: false,
+  isSettingManualCollapsed: false,
   fsBackupDelaySeconds: 60
 };
 
@@ -193,7 +197,11 @@ function normalizeSettingPrefs(raw) {
     isSettingGoalsCollapsed: Boolean(src.isSettingGoalsCollapsed),
     isSettingInvestmentsCollapsed: Boolean(src.isSettingInvestmentsCollapsed),
     isSettingTemplatesCollapsed: Boolean(src.isSettingTemplatesCollapsed),
+    isSettingTxPrefCollapsed: Boolean(src.isSettingTxPrefCollapsed),
+    isSettingPaydayCollapsed: Boolean(src.isSettingPaydayCollapsed),
     isSettingBackupCollapsed: Boolean(src.isSettingBackupCollapsed),
+    isSettingAppLockCollapsed: Boolean(src.isSettingAppLockCollapsed),
+    isSettingManualCollapsed: Boolean(src.isSettingManualCollapsed),
     fsBackupDelaySeconds: [15, 30, 60, 120].includes(delay) ? delay : 60
   };
 }
@@ -231,8 +239,16 @@ function getCurrentSettingPrefsSnapshot() {
       ? isSettingInvestmentsCollapsed : readBoolStorageSafe('vf_setting_inv_collapsed', false),
     isSettingTemplatesCollapsed: typeof isSettingTemplatesCollapsed !== 'undefined'
       ? isSettingTemplatesCollapsed : readBoolStorageSafe('vf_setting_tpl_collapsed', false),
+    isSettingTxPrefCollapsed: typeof isSettingTxPrefCollapsed !== 'undefined'
+      ? isSettingTxPrefCollapsed : readBoolStorageSafe('vf_setting_txpref_collapsed', false),
+    isSettingPaydayCollapsed: typeof isSettingPaydayCollapsed !== 'undefined'
+      ? isSettingPaydayCollapsed : readBoolStorageSafe('vf_setting_payday_collapsed', false),
     isSettingBackupCollapsed: typeof isSettingBackupCollapsed !== 'undefined'
       ? isSettingBackupCollapsed : readBoolStorageSafe('vf_setting_backup_collapsed', false),
+    isSettingAppLockCollapsed: typeof isSettingAppLockCollapsed !== 'undefined'
+      ? isSettingAppLockCollapsed : readBoolStorageSafe('vf_setting_applock_collapsed', false),
+    isSettingManualCollapsed: typeof isSettingManualCollapsed !== 'undefined'
+      ? isSettingManualCollapsed : readBoolStorageSafe('vf_setting_manual_collapsed', false),
     fsBackupDelaySeconds: fsDelay
   });
 }
@@ -247,7 +263,11 @@ function applySettingPrefs(raw) {
   try { localStorage.setItem('vf_setting_goals_collapsed', JSON.stringify(norm.isSettingGoalsCollapsed)); } catch (_) {}
   try { localStorage.setItem('vf_setting_inv_collapsed', JSON.stringify(norm.isSettingInvestmentsCollapsed)); } catch (_) {}
   try { localStorage.setItem('vf_setting_tpl_collapsed', JSON.stringify(norm.isSettingTemplatesCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_txpref_collapsed', JSON.stringify(norm.isSettingTxPrefCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_payday_collapsed', JSON.stringify(norm.isSettingPaydayCollapsed)); } catch (_) {}
   try { localStorage.setItem('vf_setting_backup_collapsed', JSON.stringify(norm.isSettingBackupCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_applock_collapsed', JSON.stringify(norm.isSettingAppLockCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_manual_collapsed', JSON.stringify(norm.isSettingManualCollapsed)); } catch (_) {}
 
   if (typeof recurringViewMode !== 'undefined') recurringViewMode = norm.recurringViewMode;
   if (typeof isSettingAccountCollapsed !== 'undefined') isSettingAccountCollapsed = norm.isSettingAccountCollapsed;
@@ -257,7 +277,11 @@ function applySettingPrefs(raw) {
   if (typeof isSettingGoalsCollapsed !== 'undefined') isSettingGoalsCollapsed = norm.isSettingGoalsCollapsed;
   if (typeof isSettingInvestmentsCollapsed !== 'undefined') isSettingInvestmentsCollapsed = norm.isSettingInvestmentsCollapsed;
   if (typeof isSettingTemplatesCollapsed !== 'undefined') isSettingTemplatesCollapsed = norm.isSettingTemplatesCollapsed;
+  if (typeof isSettingTxPrefCollapsed !== 'undefined') isSettingTxPrefCollapsed = norm.isSettingTxPrefCollapsed;
+  if (typeof isSettingPaydayCollapsed !== 'undefined') isSettingPaydayCollapsed = norm.isSettingPaydayCollapsed;
   if (typeof isSettingBackupCollapsed !== 'undefined') isSettingBackupCollapsed = norm.isSettingBackupCollapsed;
+  if (typeof isSettingAppLockCollapsed !== 'undefined') isSettingAppLockCollapsed = norm.isSettingAppLockCollapsed;
+  if (typeof isSettingManualCollapsed !== 'undefined') isSettingManualCollapsed = norm.isSettingManualCollapsed;
   if (typeof fsBackupConfig !== 'undefined' && fsBackupConfig) {
     fsBackupConfig.delaySeconds = norm.fsBackupDelaySeconds;
     try { localStorage.setItem('vf_fs_backup_config', JSON.stringify(fsBackupConfig)); } catch (_) {}
@@ -273,6 +297,8 @@ function applySettingPrefs(raw) {
   if (typeof applySettingTxPrefCollapseUI === 'function') applySettingTxPrefCollapseUI();
   if (typeof applySettingPaydayCollapseUI === 'function') applySettingPaydayCollapseUI();
   if (typeof applySettingBackupCollapseUI === 'function') applySettingBackupCollapseUI();
+  if (typeof applySettingAppLockCollapseUI === 'function') applySettingAppLockCollapseUI();
+  if (typeof applySettingManualCollapseUI === 'function') applySettingManualCollapseUI();
 }
 	
 	// ==================== INDEPENDENT SCROLL RETENTION PER MENU ====================
@@ -460,7 +486,10 @@ const allModalIds = [
   'quick-tpl-param-modal',
   'trash-bin-modal',
   'reconcile-history-modal',
-  'investment-history-modal'
+  'investment-history-modal',
+  'dismissed-tpl-suggestions-modal',
+  'manual-book-modal',
+  'pwa-update-success-modal'
 ];
 
 // Data Siklus Tagihan Berulang Berbasis Masa Berlaku Hari
@@ -516,9 +545,18 @@ function sanitizeState() {
     c.subcategories.sort((a, b) => a.localeCompare(b, 'id'));
   });
 
+  const usedTxIds = new Set();
   const sanitizeTxRecord = (t, i) => {
     if (!t || typeof t !== 'object') return null;
-    if (!t.id) t.id = 'tx-' + (i + 1);
+    let cleanId = (t.id !== undefined && t.id !== null) ? String(t.id).trim() : '';
+    if (!cleanId) cleanId = 'tx-' + (i + 1);
+    if (usedTxIds.has(cleanId)) {
+      let suffix = 2;
+      while (usedTxIds.has(`${cleanId}-${suffix}`)) suffix++;
+      cleanId = `${cleanId}-${suffix}`;
+    }
+    usedTxIds.add(cleanId);
+    t.id = cleanId;
     t.amount = parseFloat(t.amount) || 0;
     t.adminFee = parseFloat(t.adminFee) || 0;
     t.date = t.date ? String(t.date).slice(0, 10) : getLocalDateStr();
@@ -532,9 +570,10 @@ function sanitizeState() {
       delete t.splits;
     } else {
       if (Array.isArray(t.splits) && t.splits.length > 0) {
+        const fallbackTypeCatId = (categories.find(c => c.type === t.type) || categories[0]).id;
         const cleanSplits = t.splits
           .map(s => ({
-            categoryId: (s && s.categoryId && categories.some(c => c.id === s.categoryId)) ? s.categoryId : categories[0].id,
+            categoryId: (s && s.categoryId && categories.some(c => c.id === s.categoryId)) ? s.categoryId : fallbackTypeCatId,
             subcategory: s && s.subcategory ? String(s.subcategory).trim() : '',
             amount: parseFloat(s && s.amount) || 0,
             note: s && s.note ? String(s.note).trim() : ''
@@ -747,9 +786,12 @@ function sanitizeState() {
     const toAccId = tType === 'transfer'
       ? ((tpl.toAccountId && accounts.some(a => a.id === tpl.toAccountId)) ? tpl.toAccountId : (accounts.find(a => a.id !== accId)?.id || accounts[0].id))
       : null;
+    const fallbackTplCatId = tType === 'transfer'
+      ? ''
+      : (categories.find(c => c.type === tType) || categories[0]).id;
     const cleanSplits = (tType !== 'transfer' && Array.isArray(tpl.splits))
       ? tpl.splits.map(s => ({
-          categoryId: (s && s.categoryId && categories.some(c => c.id === s.categoryId)) ? s.categoryId : categories[0].id,
+          categoryId: (s && s.categoryId && categories.some(c => c.id === s.categoryId)) ? s.categoryId : fallbackTplCatId,
           subcategory: s && s.subcategory ? String(s.subcategory).trim() : '',
           amount: Math.max(0, parseFloat(s && s.amount) || 0),
           note: s && s.note ? String(s.note).trim() : ''
@@ -761,7 +803,7 @@ function sanitizeState() {
       type: tType,
       accountId: accId,
       toAccountId: toAccId,
-      categoryId: tType === 'transfer' ? '' : ((tpl.categoryId && categories.some(c => c.id === tpl.categoryId)) ? tpl.categoryId : categories[0].id),
+      categoryId: tType === 'transfer' ? '' : ((tpl.categoryId && categories.some(c => c.id === tpl.categoryId)) ? tpl.categoryId : fallbackTplCatId),
       subcategory: tType === 'transfer' ? '' : String(tpl.subcategory || '').trim(),
       amount: Math.max(0, parseFloat(tpl.amount) || 0),
       adminFee: tType === 'transfer' ? Math.max(0, parseFloat(tpl.adminFee) || 0) : 0,
@@ -892,12 +934,132 @@ function purgeExpiredDeletedTransactions() {
 
 sanitizeState();
 
-// --- MODAL UTILITIES ---
+// --- MODAL UTILITIES & POPUP SCROLL ISOLATION ---
+let savedModalBodyPaddingRight = null;
+
+function hasAnyVisibleModalOverlay() {
+  if (typeof document === 'undefined') return false;
+  const modalEls = document.querySelectorAll('[id$="-modal"]');
+  for (let i = 0; i < modalEls.length; i++) {
+    if (!modalEls[i].classList.contains('hidden')) return true;
+  }
+  const appLock = document.getElementById('app-lock-overlay');
+  if (appLock && !appLock.classList.contains('hidden')) return true;
+  const pageTour = document.getElementById('ft-page-tour-overlay');
+  if (pageTour && !pageTour.classList.contains('hidden')) return true;
+  return false;
+}
+
+function syncBackgroundScrollLock() {
+  if (typeof document === 'undefined' || !document.documentElement || !document.body) return;
+  const shouldLock = hasAnyVisibleModalOverlay();
+  const root = document.documentElement;
+  const isLocked = root.classList.contains('ft-modal-scroll-locked');
+
+  if (shouldLock && !isLocked) {
+    const sbw = typeof window !== 'undefined'
+      ? Math.max(0, window.innerWidth - root.clientWidth)
+      : 0;
+    savedModalBodyPaddingRight = document.body.style.paddingRight || '';
+    root.classList.add('ft-modal-scroll-locked');
+    if (sbw > 0) {
+      const computedPad = parseFloat(window.getComputedStyle(document.body).paddingRight) || 0;
+      document.body.style.paddingRight = `${computedPad + sbw}px`;
+    }
+  } else if (!shouldLock && isLocked) {
+    root.classList.remove('ft-modal-scroll-locked');
+    if (savedModalBodyPaddingRight !== null) {
+      document.body.style.paddingRight = savedModalBodyPaddingRight;
+      savedModalBodyPaddingRight = null;
+    } else {
+      document.body.style.paddingRight = '';
+    }
+  }
+}
+
+function canElementScrollInWheelDirection(el, deltaX, deltaY) {
+  if (!el || el === document.body || el === document.documentElement) return false;
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return false;
+  const style = window.getComputedStyle(el);
+
+  if (Math.abs(deltaY) > 0) {
+    const oy = style.overflowY;
+    if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollHeight > el.clientHeight + 1) {
+      if (deltaY < 0 && el.scrollTop > 0) return true;
+      if (deltaY > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;
+    }
+  }
+  if (Math.abs(deltaX) > 0) {
+    const ox = style.overflowX;
+    if ((ox === 'auto' || ox === 'scroll' || ox === 'overlay') && el.scrollWidth > el.clientWidth + 1) {
+      if (deltaX < 0 && el.scrollLeft > 0) return true;
+      if (deltaX > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1) return true;
+    }
+  }
+  return false;
+}
+
+if (typeof document !== 'undefined') {
+  // Isolasi total mouse-wheel agar scroll hanya berlaku untuk area pop-up yang terbuka, tidak membocor ke menu utama
+  document.addEventListener('wheel', (e) => {
+    if (!document.documentElement.classList.contains('ft-modal-scroll-locked')) return;
+    let node = e.target;
+    let activeOverlay = null;
+    while (node && node !== document.body && node !== document.documentElement) {
+      if (node.id && (node.id.endsWith('-modal') || node.id === 'app-lock-overlay' || node.id === 'ft-page-tour-overlay') && !node.classList.contains('hidden')) {
+        activeOverlay = node;
+        break;
+      }
+      node = node.parentElement;
+    }
+    if (!activeOverlay) {
+      e.preventDefault();
+      return;
+    }
+    let cur = e.target;
+    while (cur && cur !== activeOverlay) {
+      if (canElementScrollInWheelDirection(cur, e.deltaX || 0, e.deltaY || 0)) {
+        return; // Izinkan scroll normal di dalam kontainer pop-up
+      }
+      cur = cur.parentElement;
+    }
+    // Jika berada di backdrop, header/footer pop-up, atau sudah mentok batas atas/bawah pop-up: tahan di pop-up
+    e.preventDefault();
+  }, { passive: false, capture: true });
+
+  // Pantau perubahan visibilitas modal apa pun (termasuk app-dialog-modal, exit-confirm-modal, app-lock-overlay)
+  const setupModalScrollObserver = () => {
+    if (!document.body || typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver((mutations) => {
+      for (let i = 0; i < mutations.length; i++) {
+        const t = mutations[i].target;
+        if (t && t.id && (t.id.endsWith('-modal') || t.id === 'app-lock-overlay' || t.id === 'ft-page-tour-overlay')) {
+          syncBackgroundScrollLock();
+          break;
+        }
+      }
+    });
+    observer.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['class'],
+      subtree: true
+    });
+    syncBackgroundScrollLock();
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupModalScrollObserver);
+  } else {
+    setupModalScrollObserver();
+  }
+}
+
 function openModal(id) { 
   closeMobileMenu();
 	  const el = document.getElementById(id); 
   if (el) {
     el.classList.remove('hidden'); 
+    syncBackgroundScrollLock();
     if (typeof syncSearchableSelectsInContainer === 'function') {
       syncSearchableSelectsInContainer(el);
     }
@@ -905,17 +1067,19 @@ function openModal(id) {
   }
 }
 
-function closeModal(id) {
+function closeModal(id, options = {}) {
   closeInAppNumpad();
-  if (id === 'export-preview-modal' && typeof cleanupPendingExportPreviewUrl === 'function') {
-    cleanupPendingExportPreviewUrl();
+  if (id === 'export-preview-modal') {
+    if (typeof pdfPreviewRenderSeq !== 'undefined') pdfPreviewRenderSeq++;
+    if (typeof cleanupPendingExportPreviewUrl === 'function') cleanupPendingExportPreviewUrl();
     if (typeof pendingExportPreviewState !== 'undefined') pendingExportPreviewState = null;
   }
   const el = document.getElementById(id);
   if (el) {
     el.classList.add('hidden');
   }
-  if (history.state && history.state.modalId === id) {
+  syncBackgroundScrollLock();
+  if (!options?.skipHistoryBack && history.state && history.state.modalId === id) {
     suppressNextPopstate = true;
     history.back();
   }
@@ -933,6 +1097,7 @@ function closeAllOpenModals() {
       el.classList.add('hidden');
     }
   });
+  syncBackgroundScrollLock();
 }
 
 // Tutup pop-up otomatis saat user mengklik area gelap (backdrop) di luar kartu pop-up
@@ -1008,10 +1173,23 @@ window.addEventListener('popstate', (e) => {
   // PRIORITAS 1: JIKA ADA MODAL POP-UP TERBUKA, TUTUP MODAL TERLEBIH DAHULU!
   // (Modal selalu menutup layar utama, jadi tombol Back harus menutup modal)
   // =========================================================================
+  const tourOverlayEl = document.getElementById('ft-page-tour-overlay');
+  if (tourOverlayEl && !tourOverlayEl.classList.contains('hidden')) {
+    if (typeof closePageTour === 'function') closePageTour();
+    else tourOverlayEl.classList.add('hidden');
+    syncBackgroundScrollLock();
+    return;
+  }
+
   let modalWasClosed = false;
   allModalIds.forEach(id => {
     const el = document.getElementById(id);
     if (el && !el.classList.contains('hidden')) {
+      if (id === 'export-preview-modal') {
+        if (typeof pdfPreviewRenderSeq !== 'undefined') pdfPreviewRenderSeq++;
+        if (typeof cleanupPendingExportPreviewUrl === 'function') cleanupPendingExportPreviewUrl();
+        if (typeof pendingExportPreviewState !== 'undefined') pendingExportPreviewState = null;
+      }
       el.classList.add('hidden');
       modalWasClosed = true;
     }
@@ -1020,6 +1198,7 @@ window.addEventListener('popstate', (e) => {
   if (modalWasClosed) {
     closeInAppNumpad(false);
     closeMobileMenu();
+    syncBackgroundScrollLock();
     lucide.createIcons();
     return; // Formulir ditutup dengan benar via fungsi Back
   }

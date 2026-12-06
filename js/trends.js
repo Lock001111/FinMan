@@ -1074,18 +1074,34 @@ function renderStandardTrendsChart() {
   let hasBudgetConfigured = false;
   const budgetObj = (typeof budgets === 'object' && budgets !== null) ? budgets : {};
 
+  const isValidExpenseBudgetKey = (catId, val) => {
+    if (!(parseFloat(val) > 0)) return false;
+    return typeof categories === 'undefined' || !Array.isArray(categories)
+      ? true
+      : categories.some(c => c.id === catId && c.type === 'expense');
+  };
+  const sumValidExpenseBudgets = (mBud, targetCatId) => {
+    if (!mBud || typeof mBud !== 'object') return 0;
+    if (targetCatId && targetCatId !== 'ALL') {
+      return isValidExpenseBudgetKey(targetCatId, mBud[targetCatId]) ? (parseFloat(mBud[targetCatId]) || 0) : 0;
+    }
+    return Object.entries(mBud).reduce((sum, [cId, val]) => (
+      isValidExpenseBudgetKey(cId, val) ? sum + (parseFloat(val) || 0) : sum
+    ), 0);
+  };
+
   if (trendEntity !== 'tag' && !(trendEntity === 'subcategory' && catFilter === 'ALL')) {
     if (trendScope === 'month') {
       const mBud = budgetObj[monthVal] || {};
       hasBudgetConfigured = (catFilter !== 'ALL')
-        ? (parseFloat(mBud[catFilter]) > 0)
-        : Object.values(mBud).some(v => parseFloat(v) > 0);
+        ? isValidExpenseBudgetKey(catFilter, mBud[catFilter])
+        : Object.entries(mBud).some(([cId, v]) => isValidExpenseBudgetKey(cId, v));
     } else if (trendScope === 'year' || trendScope === 'rolling12') {
       for (const mKey of timeKeys) {
         const mBud = budgetObj[mKey] || {};
         if (catFilter !== 'ALL') {
-          if (parseFloat(mBud[catFilter]) > 0) { hasBudgetConfigured = true; break; }
-        } else if (Object.values(mBud).some(v => parseFloat(v) > 0)) {
+          if (isValidExpenseBudgetKey(catFilter, mBud[catFilter])) { hasBudgetConfigured = true; break; }
+        } else if (Object.entries(mBud).some(([cId, v]) => isValidExpenseBudgetKey(cId, v))) {
           hasBudgetConfigured = true;
           break;
         }
@@ -1095,8 +1111,8 @@ function renderStandardTrendsChart() {
         for (let m = 1; m <= 12; m++) {
           const mBud = budgetObj[`${yKey}-${String(m).padStart(2, '0')}`] || {};
           if (catFilter !== 'ALL') {
-            if (parseFloat(mBud[catFilter]) > 0) { hasBudgetConfigured = true; break; }
-          } else if (Object.values(mBud).some(v => parseFloat(v) > 0)) {
+            if (isValidExpenseBudgetKey(catFilter, mBud[catFilter])) { hasBudgetConfigured = true; break; }
+          } else if (Object.entries(mBud).some(([cId, v]) => isValidExpenseBudgetKey(cId, v))) {
             hasBudgetConfigured = true;
             break;
           }
@@ -1307,7 +1323,9 @@ function renderStandardTrendsChart() {
         label: `Lainnya (${others.length} ${entityNoun})`,
         rawData: lainnyaData,
         totalSpent: lainnyaTotal,
-        isLainnya: true
+        isLainnya: true,
+        otherKeys: others.map(o => o.key),
+        otherEntity: trendEntity
       });
     }
     activeSeries = top5;
@@ -1342,6 +1360,8 @@ function renderStandardTrendsChart() {
       pointHitRadius: 20,
       _entityKey: s.key,
       _isLainnya: s.isLainnya,
+      _otherKeys: s.otherKeys || null,
+      _otherEntity: s.otherEntity || '',
       _isReference: false
     };
   });
@@ -1402,9 +1422,7 @@ function renderStandardTrendsChart() {
         const budgetData = timeSlots.map(slot => {
           if (!slot.isElapsed) return null;
           const mBud = budgetObj[slot.key] || {};
-          return catFilter !== 'ALL'
-            ? (parseFloat(mBud[catFilter]) || 0)
-            : Object.values(mBud).reduce((a, b) => a + (parseFloat(b) || 0), 0);
+          return sumValidExpenseBudgets(mBud, catFilter);
         });
         datasets.push({
           label: (trendEntity === 'subcategory' || catFilter !== 'ALL') ? 'Batas Limit Kategori' : 'Total Limit Anggaran',
@@ -1420,9 +1438,7 @@ function renderStandardTrendsChart() {
         });
       } else if (trendScope === 'month') {
         const mBud = budgetObj[monthVal] || {};
-        const monthlyLimit = catFilter !== 'ALL'
-          ? (parseFloat(mBud[catFilter]) || 0)
-          : Object.values(mBud).reduce((a, b) => a + (parseFloat(b) || 0), 0);
+        const monthlyLimit = sumValidExpenseBudgets(mBud, catFilter);
         if (monthlyLimit > 0) {
           const dailyLimit = monthlyLimit / Math.max(1, timeSlots.length);
           datasets.push({
@@ -1442,9 +1458,7 @@ function renderStandardTrendsChart() {
           let yBud = 0;
           for (let m = 1; m <= 12; m++) {
             const mBud = budgetObj[`${slot.key}-${String(m).padStart(2, '0')}`] || {};
-            yBud += catFilter !== 'ALL'
-              ? (parseFloat(mBud[catFilter]) || 0)
-              : Object.values(mBud).reduce((a, b) => a + (parseFloat(b) || 0), 0);
+            yBud += sumValidExpenseBudgets(mBud, catFilter);
           }
           return yBud;
         });
@@ -1466,9 +1480,7 @@ function renderStandardTrendsChart() {
     if (hasBudgetConfigured && trendShowBudget && budgetCheckbox && budgetCheckbox.checked) {
       if (trendScope === 'month') {
         const mBud = budgetObj[monthVal] || {};
-        const monthlyLimit = catFilter !== 'ALL'
-          ? (parseFloat(mBud[catFilter]) || 0)
-          : Object.values(mBud).reduce((a, b) => a + (parseFloat(b) || 0), 0);
+        const monthlyLimit = sumValidExpenseBudgets(mBud, catFilter);
 
         if (monthlyLimit > 0) {
           const totalDays = Math.max(1, timeSlots.length);
@@ -1497,9 +1509,7 @@ function renderStandardTrendsChart() {
         let runBud = 0;
         const cumBudgetData = timeSlots.map(slot => {
           const mBud = budgetObj[slot.key] || {};
-          const mLim = catFilter !== 'ALL'
-            ? (parseFloat(mBud[catFilter]) || 0)
-            : Object.values(mBud).reduce((a, b) => a + (parseFloat(b) || 0), 0);
+          const mLim = sumValidExpenseBudgets(mBud, catFilter);
           runBud += mLim;
           return runBud;
         });
@@ -1602,9 +1612,15 @@ function renderStandardTrendsChart() {
           let subName = '';
           let tagName = '';
           let parentCatName = '';
+          let tabLabelOverride = '';
+          let otherKeys = null;
+          let otherEntity = '';
 
           if (c.ds._isLainnya) {
             catName = catFilter !== 'ALL' ? (categories.find(cat => cat.id === catFilter)?.name || 'ALL') : 'ALL';
+            tabLabelOverride = c.ds.label || 'Lainnya';
+            otherKeys = Array.isArray(c.ds._otherKeys) ? c.ds._otherKeys : null;
+            otherEntity = c.ds._otherEntity || trendEntity;
           } else if (trendEntity === 'tag') {
             tagName = c.ds._entityKey || c.ds.label.replace(/^#+/, '');
             if (catFilter !== 'ALL') {
@@ -1625,10 +1641,13 @@ function renderStandardTrendsChart() {
           }
 
           overlappingItems.push({
+            tabLabel: tabLabelOverride,
             category: catName,
             subcategory: subName,
             tag: tagName,
             parentCategory: parentCatName,
+            otherKeys,
+            otherEntity,
             type: 'expense',
             year: targetSlot.periodType === 'year' ? targetTimeKey : null,
             month: targetSlot.periodType === 'month' ? targetTimeKey : null,

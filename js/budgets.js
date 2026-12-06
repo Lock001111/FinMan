@@ -292,7 +292,11 @@ function populateBudgetModalCategoryOptions(selectedCatId = null) {
 }
 
 function onBudgetModalCatSearch(query) {
-  populateBudgetModalCategoryOptions(query);
+  const q = String(query || '').trim().toLowerCase();
+  const expenseCats = categories.filter(c => c.type === 'expense');
+  const matched = expenseCats.find(c => c.id === query)
+    || (q ? expenseCats.find(c => c.name.toLowerCase().includes(q)) : null);
+  populateBudgetModalCategoryOptions(matched ? matched.id : null);
   updateBudgetModalAnalytics();
 }
 

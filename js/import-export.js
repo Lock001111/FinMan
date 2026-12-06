@@ -883,13 +883,22 @@ function buildExcelExportPackage(type, layoutMode) {
     };
   };
 
+  const paydaySpec = typeof getCustomPaydaySpec === 'function' ? getCustomPaydaySpec() : { isCustom: false };
+  const matchesExportPeriod = (txDate, periodKey) => {
+    if (!txDate || !periodKey) return false;
+    if (typeof isDateInReportingPeriod === 'function') {
+      return isDateInReportingPeriod(txDate, periodKey, paydaySpec);
+    }
+    return String(txDate).startsWith(String(periodKey));
+  };
+
   if (type === 'yearly') {
     const year = document.getElementById('export-year-select')?.value || String(curYear);
-    scopeTxsAll = transactions.filter(t => t.date && t.date.startsWith(year));
+    scopeTxsAll = transactions.filter(t => matchesExportPeriod(t.date, year));
     for (let m = 1; m <= 12; m++) {
       const monthKey = `${year}-${String(m).padStart(2, '0')}`;
       const monthName = monthNamesID[m - 1];
-      const monthTxs = scopeTxsAll.filter(t => t.date && t.date.startsWith(monthKey));
+      const monthTxs = scopeTxsAll.filter(t => matchesExportPeriod(t.date, monthKey));
       sheets.push(buildSheetEntry(monthName, monthTxs));
     }
     filename = `FinTrack_Laporan_Transaksi_Tahunan_${year}${suffixLayout}.xlsx`;
@@ -898,7 +907,7 @@ function buildExcelExportPackage(type, layoutMode) {
     const parts = monthVal.split('-').map(Number);
     const y = parts[0] || curYear;
     const m = parts[1] || 1;
-    scopeTxsAll = transactions.filter(t => t.date && t.date.startsWith(monthVal));
+    scopeTxsAll = transactions.filter(t => matchesExportPeriod(t.date, monthVal));
     sheets.push(buildSheetEntry(`${monthNamesID[m - 1]} ${y}`, scopeTxsAll));
     filename = `FinTrack_Laporan_Transaksi_Bulanan_${monthVal}${suffixLayout}.xlsx`;
   } else {
@@ -929,6 +938,14 @@ function buildPdfExportPackage(type, layoutMode) {
   const accountBalances = computeExportAccountBalances();
   const exportTimeLabel = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
   const isPerAccount = layoutMode === 'per_account';
+  const paydaySpec = typeof getCustomPaydaySpec === 'function' ? getCustomPaydaySpec() : { isCustom: false };
+  const matchesExportPeriod = (txDate, periodKey) => {
+    if (!txDate || !periodKey) return false;
+    if (typeof isDateInReportingPeriod === 'function') {
+      return isDateInReportingPeriod(txDate, periodKey, paydaySpec);
+    }
+    return String(txDate).startsWith(String(periodKey));
+  };
 
   let scopeTxs = [];
   let title = '';
@@ -939,23 +956,26 @@ function buildPdfExportPackage(type, layoutMode) {
 
   if (type === 'yearly') {
     const year = document.getElementById('export-year-select')?.value || String(curYear);
-    scopeTxs = transactions.filter(t => t.date && t.date.startsWith(year));
+    const yearRange = typeof getReportingYearRange === 'function' ? getReportingYearRange(year, paydaySpec) : null;
+    scopeTxs = transactions.filter(t => matchesExportPeriod(t.date, year));
     title = `Laporan Keuangan Tahunan (${year})`;
-    periodBadge = `Tahun ${year}`;
+    periodBadge = (yearRange && yearRange.isCustomCycle)
+      ? `Tahun ${year} (${yearRange.shortRangeLabel})`
+      : `Tahun ${year}`;
     filename = `FinTrack_Laporan_Transaksi_Tahunan_${year}${suffixLayout}.pdf`;
 
     for (let m = 1; m <= 12; m++) {
       const mKey = `${year}-${String(m).padStart(2, '0')}`;
       let inM = 0, outM = 0;
-      const monthTxCount = scopeTxs.filter(t => t.date && t.date.startsWith(mKey)).length;
-      scopeTxs.filter(t => t.date && t.date.startsWith(mKey)).forEach(t => {
+      const monthTxs = scopeTxs.filter(t => matchesExportPeriod(t.date, mKey));
+      monthTxs.forEach(t => {
         const amt = parseFloat(t.amount) || 0;
         const fee = parseFloat(t.adminFee) || 0;
         if (t.type === 'income') inM += amt;
         else if (t.type === 'expense') outM += amt;
         else if (t.type === 'transfer' && fee > 0) outM += fee;
       });
-      monthlyRows.push([monthNamesID[m - 1], String(monthTxCount), formatCurrency(inM), formatCurrency(outM), formatSignedCurrency(inM - outM)]);
+      monthlyRows.push([monthNamesID[m - 1], String(monthTxs.length), formatCurrency(inM), formatCurrency(outM), formatSignedCurrency(inM - outM)]);
     }
   } else if (type === 'monthly') {
     const monthVal = document.getElementById('export-month-input')?.value || dashboardSelectedMonth;
@@ -963,9 +983,10 @@ function buildPdfExportPackage(type, layoutMode) {
     const y = parts[0] || curYear;
     const m = parts[1] || 1;
     const monthName = `${monthNamesID[m - 1]} ${y}`;
-    scopeTxs = transactions.filter(t => t.date && t.date.startsWith(monthVal));
+    const mRange = typeof getReportingPeriodRange === 'function' ? getReportingPeriodRange(monthVal, paydaySpec) : null;
+    scopeTxs = transactions.filter(t => matchesExportPeriod(t.date, monthVal));
     title = `Laporan Keuangan Bulanan — ${monthName}`;
-    periodBadge = monthName;
+    periodBadge = (mRange && mRange.isCustomCycle) ? `${monthName} (${mRange.shortRangeLabel})` : monthName;
     filename = `FinTrack_Laporan_Transaksi_Bulanan_${monthVal}${suffixLayout}.pdf`;
   } else {
     scopeTxs = [...transactions];
@@ -1283,9 +1304,9 @@ function previewDocumentExport() {
     return;
   }
 
-  closeModal('export-options-modal');
-  renderExportPreviewModal();
+  closeModal('export-options-modal', { skipHistoryBack: true });
   openModal('export-preview-modal');
+  renderExportPreviewModal();
   lucide.createIcons();
 }
 
@@ -1309,17 +1330,26 @@ function renderExportPreviewModal() {
   const dlLbl = document.getElementById('export-preview-download-label');
 
   const backBtn = document.getElementById('export-preview-back-btn');
-  if (backBtn) backBtn.classList.toggle('hidden', Boolean(state.isCategoryExport));
+  if (backBtn) {
+    backBtn.classList.toggle('hidden', Boolean(state.isCategoryExport));
+    const backLbl = backBtn.querySelector('span');
+    if (backLbl) backLbl.textContent = state.isManualBookExport ? 'Kembali ke Panduan' : 'Ubah Opsi';
+  }
 
   if (iconWrap) iconWrap.className = `p-2 rounded-xl shrink-0 ${isExcel ? 'bg-emerald-50 text-emerald-600' : 'bg-rose-50 text-rose-600'}`;
   if (iconEl) iconEl.setAttribute('data-lucide', isExcel ? 'file-spreadsheet' : 'file-text');
   if (titleEl) {
-    titleEl.textContent = state.isCategoryExport
-      ? 'Preview Ekspor Daftar Kategori (.xlsx)'
-      : (isExcel ? 'Preview Ekspor Excel (.xlsx)' : 'Preview Ekspor PDF (.pdf)');
+    titleEl.textContent = state.isManualBookExport
+      ? (state.title || 'Preview Manual Book FinTrack (.pdf)')
+      : state.isCategoryExport
+        ? 'Preview Ekspor Daftar Kategori (.xlsx)'
+        : (isExcel ? 'Preview Ekspor Excel (.xlsx)' : 'Preview Ekspor PDF (.pdf)');
   }
   if (badgeEl) {
-    if (state.isCategoryExport) {
+    if (state.isManualBookExport) {
+      badgeEl.textContent = state.manualDocData?.editionLabel || (state.manualEdition === 'compact' ? 'Versi Ringkas' : 'Versi Lengkap');
+      badgeEl.className = `text-[10px] font-bold px-2 py-0.5 rounded-full border ${state.manualEdition === 'compact' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`;
+    } else if (state.isCategoryExport) {
       badgeEl.textContent = 'Daftar Kategori';
       badgeEl.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200';
     } else if (state.isAnalysisExport) {
@@ -1334,7 +1364,9 @@ function renderExportPreviewModal() {
     }
   }
   if (subEl) {
-    if (state.isCategoryExport) {
+    if (state.isManualBookExport) {
+      subEl.textContent = state.subtitle || 'Pratinjau Manual Book FinTrack bergambar lengkap sebelum mengunduh PDF.';
+    } else if (state.isCategoryExport) {
       subEl.textContent = 'Pratinjau daftar kategori & subkategori sebelum mengunduh file Excel.';
     } else if (state.isAnalysisExport) {
       subEl.textContent = `Pratinjau laporan analisa finansial${state.includeTrends ? ' beserta Analisa Tren relevan' : ''} (${state.analysisData?.periodLabel || ''}) sebelum mengunduh file.`;
@@ -1347,10 +1379,33 @@ function renderExportPreviewModal() {
   if (fnEl) fnEl.textContent = state.filename;
   if (dlLbl) dlLbl.textContent = isExcel ? 'Unduh Excel (.xlsx)' : 'Unduh PDF (.pdf)';
 
-  // Ringkasan KPI + Info Analisa / Saldo Rekening Bertransaksi / Daftar Kategori
+  // Ringkasan KPI + Info Analisa / Saldo Rekening Bertransaksi / Daftar Kategori / Manual Book
   const summaryWrap = document.getElementById('export-preview-summary');
   if (summaryWrap) {
-    if (state.isCategoryExport && state.categorySummary) {
+    if (state.isManualBookExport && state.manualDocData) {
+      const md = state.manualDocData;
+      const totalPlates = (md.chapters || []).reduce((acc, ch) => acc + (Array.isArray(ch.plates) ? ch.plates.length : 0), 0);
+      summaryWrap.innerHTML = `
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+            <span class="text-[10px] text-slate-500 font-semibold block">Edisi Panduan</span>
+            <strong class="text-sm text-slate-900">${escapeHtml(md.editionLabel)}</strong>
+          </div>
+          <div class="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+            <span class="text-[10px] text-emerald-700 font-semibold block">Total Bab</span>
+            <strong class="text-sm text-emerald-700">${md.chapters.length} Bab</strong>
+          </div>
+          <div class="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200">
+            <span class="text-[10px] text-blue-700 font-semibold block">Diagram Visual UI</span>
+            <strong class="text-sm text-blue-700">${totalPlates} Ilustrasi Anotasi</strong>
+          </div>
+          <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+            <span class="text-[10px] text-slate-500 font-semibold block">Versi Sinkron</span>
+            <strong class="text-sm text-slate-900">${escapeHtml(md.meta?.version || 'v1.4.1')}</strong>
+          </div>
+        </div>
+      `;
+    } else if (state.isCategoryExport && state.categorySummary) {
       const cs = state.categorySummary;
       summaryWrap.innerHTML = `
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
@@ -1614,6 +1669,13 @@ async function renderPdfPagesPreview(state) {
     if (pageInfoEl) pageInfoEl.textContent = `Dokumen A4 • ${totalPages} Halaman`;
     pagesWrap.innerHTML = '';
 
+    let waits = 0;
+    while (!pagesWrap.clientWidth && waits < 8 && typeof requestAnimationFrame === 'function') {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (seq !== pdfPreviewRenderSeq) return;
+      waits++;
+    }
+
     const containerWidth = Math.max(260, (pagesWrap.clientWidth || 720) - 36);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
 
@@ -1685,6 +1747,11 @@ function renderExportPreviewBody() {
 
   if (state.isAnalysisExport) {
     renderAnalysisExportPreviewBody(state, tableWrap);
+    return;
+  }
+
+  if (state.isManualBookExport && typeof renderManualBookPreviewTableBody === 'function') {
+    renderManualBookPreviewTableBody(state, tableWrap);
     return;
   }
 
@@ -1873,15 +1940,27 @@ function closeExportPreviewModal() {
   pdfPreviewRenderSeq++;
   const pagesWrap = document.getElementById('export-preview-pdf-pages');
   if (pagesWrap) pagesWrap.innerHTML = '';
+  const backBtn = document.getElementById('export-preview-back-btn');
+  if (backBtn) {
+    backBtn.classList.remove('hidden');
+    const backLbl = backBtn.querySelector('span');
+    if (backLbl) backLbl.textContent = 'Ubah Opsi';
+  }
   cleanupPendingExportPreviewUrl();
   pendingExportPreviewState = null;
   closeModal('export-preview-modal');
 }
 
 function backToExportOptionsFromPreview() {
+  const isManualBook = Boolean(pendingExportPreviewState?.isManualBookExport);
+  const manualEdition = pendingExportPreviewState?.manualEdition || null;
   const wasAnalysis = Boolean(pendingExportPreviewState?.isAnalysisExport);
   closeExportPreviewModal();
-  openModal(wasAnalysis ? 'analysis-export-modal' : 'export-options-modal');
+  if (isManualBook && typeof openManualBookModal === 'function') {
+    openManualBookModal(manualEdition);
+  } else {
+    openModal(wasAnalysis ? 'analysis-export-modal' : 'export-options-modal');
+  }
   lucide.createIcons();
 }
 
@@ -2008,9 +2087,9 @@ function previewAnalysisDocumentExport() {
     return;
   }
 
-  closeModal('analysis-export-modal');
-  renderExportPreviewModal();
+  closeModal('analysis-export-modal', { skipHistoryBack: true });
   openModal('export-preview-modal');
+  renderExportPreviewModal();
   lucide.createIcons();
 }
 
@@ -6265,8 +6344,9 @@ function prepareTxImportPreview(candidateRows, totalSourceRows = candidateRows.l
   const newRows = [];
   let duplicateCount = 0;
   const seenInImport = new Set();
+  const usedImportIds = new Set(Array.isArray(transactions) ? transactions.map(t => String(t.id)) : []);
 
-  (candidateRows || []).forEach(r => {
+  (candidateRows || []).forEach((r, idx) => {
     const dateStr = String(r.date || '').substring(0, 10);
     const amount = Math.abs(parseFloat(r.amount)) || 0;
     const adminFee = Math.abs(parseFloat(r.adminFee)) || 0;
@@ -6309,8 +6389,13 @@ function prepareTxImportPreview(candidateRows, totalSourceRows = candidateRows.l
       duplicateCount++;
     } else {
       seenInImport.add(txFingerprint);
+      let rowId = (r.id !== undefined && r.id !== null) ? String(r.id).trim() : '';
+      if (!rowId || usedImportIds.has(rowId)) {
+        rowId = 'tx-' + Date.now() + '-' + idx + '-' + Math.random().toString(36).slice(2, 6);
+      }
+      usedImportIds.add(rowId);
       newRows.push({
-        id: r.id || ('tx-' + Date.now() + Math.random().toString().slice(2, 6)),
+        id: rowId,
         date: dateStr,
         type,
         accountId,
