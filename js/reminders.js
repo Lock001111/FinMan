@@ -362,9 +362,18 @@ function advanceRecurringBillSchedule(bill, txDateStr, txAmount = null) {
     return { removed: false, id: bill.id, name: bill.name, customDueDate: bill.customDueDate };
   }
 
-  // Siklus Harian: maju dari tanggal transaksi pembayaran + masa berlaku hari
-  const nextDaysDue = parseLocalDate(txDateStr);
+  // Siklus Harian:
+  // - Jika dibayar sebelum/tepat deadline: maju dari deadline sebelumnya + masa berlaku hari
+  // - Jika pembayaran terlewat dari deadline: maju dari tanggal pembayaran + masa berlaku hari
+  const prevDueD = prevDueStr ? parseLocalDate(prevDueStr) : null;
+  if (prevDueD) prevDueD.setHours(0, 0, 0, 0);
+  const txDay = new Date(txD.getTime());
+  txDay.setHours(0, 0, 0, 0);
+
+  const baseDate = (prevDueD && txDay <= prevDueD) ? prevDueD : txDay;
+  const nextDaysDue = new Date(baseDate.getTime());
   nextDaysDue.setDate(nextDaysDue.getDate() + resolved.validityDays);
+  nextDaysDue.setHours(0, 0, 0, 0);
   bill.customDueDate = getLocalDateStr(nextDaysDue);
   return { removed: false, id: bill.id, name: bill.name, customDueDate: bill.customDueDate };
 }

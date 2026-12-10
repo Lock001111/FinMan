@@ -2248,9 +2248,23 @@ function renderTxTemplateSuggestionsPanel(suggestions) {
   `;
 }
 
+let isQuickTplExpanded = false;
+
+function toggleQuickTemplatesExpanded() {
+  isQuickTplExpanded = !isQuickTplExpanded;
+  renderTxTemplatesWidgets();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
 function renderTxTemplatesWidgets() {
   const badge = document.getElementById('badge-tpl-count-header');
   if (badge) badge.textContent = `${txTemplates.length} Template`;
+
+  const dashCountBadge = document.getElementById('dash-quick-tpl-count');
+  if (dashCountBadge) {
+    dashCountBadge.textContent = String(txTemplates.length);
+    dashCountBadge.classList.toggle('hidden', txTemplates.length === 0);
+  }
 
   const dismissedCount = getDismissedTemplateSuggestionsCount();
   [
@@ -2267,20 +2281,20 @@ function renderTxTemplatesWidgets() {
   cachedTxTemplateSuggestions = computeTxTemplateSuggestions(2, 4);
 
   const renderQuickChip = (tpl, compact = false) => {
-    const colorCls = 'border-slate-200/90 bg-slate-50/85 text-slate-700 hover:bg-slate-100 hover:border-slate-300';
+    const colorCls = 'border-slate-200/90 bg-slate-50/80 text-slate-700 hover:bg-slate-100 hover:border-slate-300';
     const dotCls = tpl.type === 'income'
       ? 'bg-emerald-500/80'
       : (tpl.type === 'transfer' ? 'bg-sky-500/80' : 'bg-rose-400/80');
     const fmtAmt = (v) => typeof formatMoneyDisplay === 'function' ? formatMoneyDisplay(v) : formatCurrency(v);
     const amtText = tpl.amount > 0 ? ` • ${fmtAmt(tpl.amount)}` : '';
     return `
-      <div class="inline-flex items-center rounded-xl border ${colorCls} transition shrink-0 overflow-hidden shadow-2xs">
-        <button type="button" onclick="applyTxTemplate('${tpl.id}', false)" class="px-2.5 py-1.5 text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap">
+      <div class="inline-flex items-stretch max-w-full rounded-xl border ${colorCls} transition overflow-hidden shadow-2xs">
+        <button type="button" onclick="applyTxTemplate('${tpl.id}', false)" class="px-2.5 py-1.5 text-[11px] font-semibold flex items-center gap-1.5 min-w-0 text-left">
           <span class="w-1.5 h-1.5 rounded-full ${dotCls} shrink-0"></span>
-          <span>${escapeHtml(tpl.name)}${compact ? '' : amtText}</span>
+          <span class="truncate">${escapeHtml(tpl.name)}${compact ? '' : amtText}</span>
         </button>
         ${tpl.amount > 0 ? `
-          <button type="button" onclick="applyTxTemplate('${tpl.id}', true)" data-tooltip="Catat langsung hari ini (${fmtAmt(tpl.amount)})" class="px-2 py-1.5 border-l border-slate-200/80 bg-white/80 hover:bg-emerald-600 hover:text-white text-[10px] font-bold text-slate-600 transition tabular-nums">
+          <button type="button" onclick="applyTxTemplate('${tpl.id}', true)" data-tooltip="Catat langsung hari ini (${fmtAmt(tpl.amount)})" class="px-2.5 py-1.5 border-l border-slate-200/80 bg-white hover:bg-emerald-600 hover:text-white text-[10px] font-bold text-slate-600 transition tabular-nums shrink-0 inline-flex items-center">
             +1
           </button>
         ` : ''}
@@ -2291,13 +2305,13 @@ function renderTxTemplatesWidgets() {
   const renderSuggestionQuickChip = (sug, idx) => {
     const fmtAmt = (v) => typeof formatMoneyDisplay === 'function' ? formatMoneyDisplay(v) : formatCurrency(v);
     return `
-      <div class="inline-flex items-center rounded-xl border border-dashed border-amber-300 bg-amber-50/75 text-amber-900 shrink-0 overflow-hidden shadow-2xs">
-        <button type="button" onclick="acceptTxTemplateSuggestion(${idx})" data-tooltip="Klik untuk simpan sebagai Template Cepat (${sug.count}x tercatat)" class="px-2.5 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap hover:bg-amber-100/80 transition">
+      <div class="inline-flex items-stretch max-w-full rounded-xl border border-dashed border-amber-300 bg-amber-50/80 text-amber-900 overflow-hidden shadow-2xs">
+        <button type="button" onclick="acceptTxTemplateSuggestion(${idx})" data-tooltip="Klik untuk simpan sebagai Template Cepat (${sug.count}x tercatat)" class="px-2.5 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1.5 min-w-0 hover:bg-amber-100/80 transition text-left">
           <i data-lucide="sparkles" class="w-3 h-3 text-amber-600 shrink-0"></i>
-          <span>Saran: ${escapeHtml(sug.title)} • ${fmtAmt(sug.amount)} (${sug.count}x)</span>
-          <span class="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">+ Simpan</span>
+          <span class="truncate">Saran: ${escapeHtml(sug.title)} • ${fmtAmt(sug.amount)} (${sug.count}x)</span>
+          <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold shrink-0">+ Simpan</span>
         </button>
-        <button type="button" onclick="dismissTxTemplateSuggestion(${idx})" data-tooltip="Abaikan saran" aria-label="Abaikan saran" class="px-1.5 py-1.5 border-l border-amber-200/80 text-amber-700 hover:bg-amber-100 transition inline-flex items-center justify-center">
+        <button type="button" onclick="dismissTxTemplateSuggestion(${idx})" data-tooltip="Abaikan saran" aria-label="Abaikan saran" class="px-2 py-1.5 border-l border-amber-200/80 text-amber-700 hover:bg-amber-100 transition inline-flex items-center justify-center shrink-0">
           <i data-lucide="x" class="w-3 h-3"></i>
         </button>
       </div>
@@ -2305,15 +2319,26 @@ function renderTxTemplatesWidgets() {
   };
 
   const quickSugHtml = cachedTxTemplateSuggestions.slice(0, 2).map((sug, idx) => renderSuggestionQuickChip(sug, idx)).join('');
+  const MAX_COLLAPSED_QUICK_CHIPS = 8;
+  const visibleTemplates = (isQuickTplExpanded || txTemplates.length <= MAX_COLLAPSED_QUICK_CHIPS)
+    ? txTemplates
+    : txTemplates.slice(0, MAX_COLLAPSED_QUICK_CHIPS);
+  const hiddenTplCount = Math.max(0, txTemplates.length - visibleTemplates.length);
+  const toggleMoreBtnHtml = txTemplates.length > MAX_COLLAPSED_QUICK_CHIPS
+    ? `<button type="button" onclick="toggleQuickTemplatesExpanded()" class="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-emerald-700 inline-flex items-center gap-1 transition whitespace-nowrap">
+        <i data-lucide="${isQuickTplExpanded ? 'chevron-up' : 'chevron-down'}" class="w-3.5 h-3.5"></i>
+        <span>${isQuickTplExpanded ? 'Ringkas' : `+${hiddenTplCount} Lainnya`}</span>
+      </button>`
+    : '';
 
   ['dash-quick-templates', 'tx-quick-templates-bar'].forEach(elId => {
     const container = document.getElementById(elId);
     if (!container) return;
     if (txTemplates.length === 0 && !quickSugHtml) {
-      container.innerHTML = `<span class="text-[11px] text-slate-400 italic">Belum ada template cepat. Klik "+ Kelola" atau "Simpan Template" saat mencatat transaksi.</span>`;
+      container.innerHTML = `<span class="text-[11px] text-slate-400 italic">Belum ada template cepat. Klik "+ Template" atau "Simpan Template" saat mencatat transaksi.</span>`;
     } else {
-      const tplHtml = txTemplates.map(tpl => renderQuickChip(tpl, false)).join('');
-      container.innerHTML = tplHtml + quickSugHtml;
+      const tplHtml = visibleTemplates.map(tpl => renderQuickChip(tpl, false)).join('');
+      container.innerHTML = tplHtml + toggleMoreBtnHtml + quickSugHtml;
     }
   });
 
@@ -2326,9 +2351,9 @@ function renderTxTemplatesWidgets() {
     } else {
       modalStripWrap.classList.remove('hidden');
       modalStrip.innerHTML = txTemplates.map(tpl => `
-        <button type="button" onclick="applyTxTemplate('${tpl.id}', false)" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-[11px] font-bold text-slate-700 whitespace-nowrap inline-flex items-center gap-1 transition shrink-0">
-          <i data-lucide="zap" class="w-3 h-3 text-amber-500"></i>
-          <span>${escapeHtml(tpl.name)}</span>
+        <button type="button" onclick="applyTxTemplate('${tpl.id}', false)" class="px-2.5 py-1 max-w-full rounded-lg border border-slate-200 bg-white hover:bg-emerald-50 hover:border-emerald-300 text-[11px] font-bold text-slate-700 inline-flex items-center gap-1 transition min-w-0">
+          <i data-lucide="zap" class="w-3 h-3 text-amber-500 shrink-0"></i>
+          <span class="truncate">${escapeHtml(tpl.name)}</span>
         </button>
       `).join('');
     }
@@ -2701,7 +2726,7 @@ function renderReconcileHistoryModal() {
     return;
   }
 
-  const isMasked = typeof isMaskActive === 'function' ? isMaskActive(isNetWorthHidden) : isNetWorthHidden;
+  const isMasked = typeof isGlobalPrivacyActive === 'function' ? isGlobalPrivacyActive() : false;
 
   listEl.innerHTML = filtered.map(log => {
     const dt = log.timestamp ? new Date(log.timestamp) : parseLocalDate(log.date);
