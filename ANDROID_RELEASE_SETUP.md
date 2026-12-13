@@ -6,23 +6,30 @@ Dokumen ini merangkum langkah-langkah manual yang perlu dilakukan **sekali saja*
 
 ---
 
-## Bagian 1: Setup Keystore Android (Agar Update APK Tidak Konflik)
+## Bagian 1: Setup Keystore & SHA-1 Android (Tanpa Install JDK / Android Studio)
 
-> Jangan sampai keystore hilang, karena update APK in-place mewajibkan tanda tangan digital (certificate) yang sama.
+> **Kabar Baik**: Anda **tidak perlu menginstal Android Studio, Java, atau JDK** di komputer Anda sama sekali! GitHub Actions telah kami sediakan untuk membuat Keystore dan mengekstrak SHA-1 secara otomatis di cloud dalam 15 detik.
 
-1. Pastikan JDK terpasang di komputer Anda, lalu jalankan perintah berikut untuk membuat keystore rilis permanen:
-   ```bash
-   keytool -genkeypair -v -keystore fintrack-release.jks -alias fintrack -keyalg RSA -keysize 2048 -validity 10000
-   ```
-2. Simpan **Keystore Password**, **Key Alias** (`fintrack`), dan **Key Password** di tempat aman.
-3. Ambil sidik jari **SHA-1** (untuk Google Cloud Console di Bagian 2):
-   ```bash
-   keytool -list -v -keystore fintrack-release.jks -alias fintrack
-   ```
-   Salin nilai `SHA1` (contoh: `AA:BB:CC:...`).
-4. Konversi berkas `fintrack-release.jks` ke **Base64** (untuk GitHub Secret):
-   - **Linux / macOS**: `base64 -w 0 fintrack-release.jks` (macOS: `base64 -i fintrack-release.jks | tr -d '\n'`)
-   - **Windows PowerShell**: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("fintrack-release.jks"))`
+### Cara 1 (Paling Mudah — Cukup 1 Klik di GitHub):
+1. Buka repositori GitHub Anda di browser (setelah kode dipush).
+2. Klik tab **Actions** di bagian atas repositori.
+3. Pada panel sebelah kiri, klik workflow bernama **`Generate Android Release Keystore & SHA-1`**.
+4. Klik tombol **Run workflow** (sebelah kanan) -> klik **Run workflow** warna hijau.
+5. Tunggu sekitar 10–15 detik hingga muncul tanda centang hijau.
+6. Klik pada baris riwayat eksekusi tersebut:
+   - Di layar ringkasan (*Job Summary*), Anda akan langsung melihat nilai **SHA-1 Fingerprint** (tinggal salin untuk Google Cloud Console di Bagian 2).
+   - Di layar yang sama, Anda akan melihat nilai untuk **4 GitHub Secrets** (tinggal salin ke `Settings -> Secrets and variables -> Actions` di Bagian 3).
+   - Di bagian bawah (*Artifacts*), Anda juga bisa mengunduh file cadangan `fintrack-release.jks` untuk disimpan di Google Drive Anda.
+
+---
+
+### Cara 2 (Opsional — Hanya jika Anda memiliki JDK di komputer lokal):
+Jika di masa mendatang Anda memiliki komputer dengan JDK:
+```bash
+keytool -genkeypair -v -keystore fintrack-release.jks -alias fintrack -keyalg RSA -keysize 2048 -validity 10000
+keytool -list -v -keystore fintrack-release.jks -alias fintrack
+base64 -w 0 fintrack-release.jks
+```
 
 ---
 
