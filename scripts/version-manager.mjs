@@ -60,12 +60,21 @@ function syncAllFiles(version) {
   const versionCode = computeVersionCode(cleanVer);
   const updatedFiles = [];
 
-  // 1. package.json
+  // 1. package.json & package-lock.json
   if (replaceIfExists('package.json', (raw) => {
     const pkg = JSON.parse(raw);
     pkg.version = cleanVer;
     return JSON.stringify(pkg, null, 2) + '\n';
   })) updatedFiles.push('package.json');
+
+  if (replaceIfExists('package-lock.json', (raw) => {
+    const lock = JSON.parse(raw);
+    lock.version = cleanVer;
+    if (lock.packages && lock.packages['']) {
+      lock.packages[''].version = cleanVer;
+    }
+    return JSON.stringify(lock, null, 2) + '\n';
+  })) updatedFiles.push('package-lock.json');
 
   // 2. sw.js
   if (replaceIfExists('sw.js', (raw) =>

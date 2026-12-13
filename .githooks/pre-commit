@@ -4,7 +4,7 @@ set -euo pipefail
 # Jangan naikkan versi pada initial commit repo agar rilis perdana tetap v1.5.0
 if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
   node scripts/version-manager.mjs --sync >/dev/null
-  git add package.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml 2>/dev/null || true
+  git add package.json package-lock.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml 2>/dev/null || true
   exit 0
 fi
 
@@ -23,10 +23,10 @@ fi
 if [ "$NEEDS_BUMP" = "true" ]; then
   if ! echo "$STAGED" | grep -qx 'package.json'; then
     node scripts/version-manager.mjs --bump patch >/dev/null
-    git add package.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml 2>/dev/null || true
+    git add package.json package-lock.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml 2>/dev/null || true
     echo "[FinTrack Auto-Version] Versi dinaikkan otomatis sebelum commit."
   else
     node scripts/version-manager.mjs --sync >/dev/null
-    git add sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml 2>/dev/null || true
+    git add package.json package-lock.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml 2>/dev/null || true
   fi
 fi

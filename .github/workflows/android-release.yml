@@ -45,10 +45,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
 
       - name: Install NPM Dependencies
-        run: npm ci --ignore-scripts
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --ignore-scripts || npm install --ignore-scripts --no-audit --no-fund
+          else
+            npm install --ignore-scripts --no-audit --no-fund
+          fi
 
       - name: Auto-Version & Sync Version Files
         id: ver
@@ -67,7 +71,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml
+          git add package.json package-lock.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): auto-bump version to ${{ steps.ver.outputs.tag }} [skip ci]"
             git push
