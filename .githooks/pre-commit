@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Jangan naikkan versi pada initial commit repo agar rilis perdana tetap v1.5.0
+if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+  node scripts/version-manager.mjs --sync >/dev/null
+  git add package.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml 2>/dev/null || true
+  exit 0
+fi
+
+# Jika commit menyentuh kode aplikasi/Android namun package.json belum dinaikkan dari HEAD,
+# naikkan versi patch otomatis & sinkronkan ke semua berkas terkait.
+STAGED=$(git diff --cached --name-only || true)
+if [ -z "$STAGED" ]; then
+  exit 0
+fi
+
+NEEDS_BUMP=false
+if echo "$STAGED" | grep -Eq '^(android/|js/|index\.html|manifest\.json|sw\.js|capacitor\.config\.json)'; then
+  NEEDS_BUMP=true
+fi
+
+if [ "$NEEDS_BUMP" = "true" ]; then
+  if ! echo "$STAGED" | grep -qx 'package.json'; then
+    node scripts/version-manager.mjs --bump patch >/dev/null
+    git add package.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml 2>/dev/null || true
+    echo "[FinTrack Auto-Version] Versi dinaikkan otomatis sebelum commit."
+  else
+    node scripts/version-manager.mjs --sync >/dev/null
+    git add sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml 2>/dev/null || true
+  fi
+fi

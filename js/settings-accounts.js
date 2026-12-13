@@ -684,6 +684,7 @@ function renderSettings() {
 	  applySettingAppLockCollapseUI();
 	  applySettingBackupCollapseUI();
 	  applySettingManualCollapseUI();
+	  applySettingAndroidCollapseUI();
 	  
   // Render daftar pengingat tagihan, target tabungan, aset investasi & template cepat di pengaturan
   renderRecurringBillsWidget();
@@ -693,6 +694,9 @@ function renderSettings() {
   renderCustomParameters();
   if (typeof renderCustomPaydaySettingsUI === 'function') renderCustomPaydaySettingsUI();
   renderBackupSettingsView();
+  if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.renderAndroidNativeSettingsUI === 'function') {
+    NativeBridge.renderAndroidNativeSettingsUI();
+  }
   lucide.createIcons();
 }
 
@@ -939,6 +943,38 @@ function applySettingManualCollapseUI() {
   if (!body) return;
 
   if (isSettingManualCollapsed) {
+    body.classList.add('hidden');
+    if (header) {
+      header.classList.add('rounded-b-2xl');
+      header.classList.remove('border-b');
+    }
+    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
+  } else {
+    body.classList.remove('hidden');
+    if (header) {
+      header.classList.remove('rounded-b-2xl');
+      header.classList.add('border-b');
+    }
+    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
+  }
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+let isSettingAndroidCollapsed = JSON.parse(localStorage.getItem('vf_setting_android_collapsed') || 'false');
+
+function toggleSettingAndroidCollapse() {
+  isSettingAndroidCollapsed = !isSettingAndroidCollapsed;
+  localStorage.setItem('vf_setting_android_collapsed', JSON.stringify(isSettingAndroidCollapsed));
+  applySettingAndroidCollapseUI();
+}
+
+function applySettingAndroidCollapseUI() {
+  const body = document.getElementById('setting-android-body');
+  const icon = document.getElementById('icon-chevron-android-setting');
+  const header = document.getElementById('header-android-setting');
+  if (!body) return;
+
+  if (isSettingAndroidCollapsed) {
     body.classList.add('hidden');
     if (header) {
       header.classList.add('rounded-b-2xl');

@@ -2887,6 +2887,21 @@ function downloadTrendChartPng(canvasId, filePrefix = 'grafik') {
   const filename = `FinTrack_${safePrefix}_${dateStamp}.png`;
 
   const dataUrl = exportCanvas.toDataURL('image/png');
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    NativeBridge.saveAndShareExportFile(filename, dataUrl, {
+      title: `Grafik FinTrack (${filePrefix})`,
+      dialogTitle: 'Simpan / Bagikan Gambar Grafik'
+    }).then((res) => {
+      if (typeof showAppToast === 'function') {
+        showAppToast('Gambar Grafik Disimpan', `${filename} disimpan ke ${res?.locationText || 'Documents/FinTrack'}.`, { tone: 'emerald', duration: 4000, dedupeKey: `png-${canvasId}` });
+      }
+    }).catch((err) => {
+      console.error('Gagal simpan PNG grafik di Android:', err);
+      if (typeof showAppAlert === 'function') showAppAlert('Gagal menyimpan gambar grafik.');
+    });
+    return true;
+  }
+
   const link = document.createElement('a');
   link.href = dataUrl;
   link.download = filename;

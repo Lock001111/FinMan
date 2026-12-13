@@ -73,7 +73,66 @@ function initInactivityListeners() {
   }, 5000);
 }
 
-function forgotPinViaGoogle() {
+async function verifyGoogleAccountForPinReset(accessToken) {
+  if (!accessToken) {
+    showAppAlert("Autentikasi akun Google gagal.");
+    return;
+  }
+  try {
+    const expectedPid = localStorage.getItem('vf_gdrive_owner_pid') || '';
+    const expectedEmail = (localStorage.getItem('vf_gdrive_owner_email') || '').toLowerCase();
+
+    const aboutRes = await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,permissionId)', {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    const aboutData = aboutRes.ok ? await aboutRes.json() : null;
+    const curPid = aboutData?.user?.permissionId ? String(aboutData.user.permissionId) : '';
+    const curEmail = aboutData?.user?.emailAddress ? String(aboutData.user.emailAddress).toLowerCase() : '';
+
+    if (expectedPid && curPid && curPid !== expectedPid) {
+      showAppAlert("Akun Google yang dipilih tidak cocok dengan pemilik sinkronisasi Cloud di perangkat ini.");
+      return;
+    }
+    if (!expectedPid && expectedEmail && curEmail && curEmail !== expectedEmail) {
+      showAppAlert("Email Google yang dipilih tidak cocok dengan akun sinkronisasi Cloud di perangkat ini.");
+      return;
+    }
+    if (!expectedPid && !expectedEmail) {
+      // Belum ada cache identitas pemilik lokal -> pastikan akun Google ini memiliki file cadangan FinTrack
+      const q = encodeURIComponent("(name='katalog_keuangan_secure.backup' or name='fintrack_encrypted_backup.json') and 'appDataFolder' in parents and trashed=false");
+      const filesRes = await fetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id)`, {
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      const filesData = filesRes.ok ? await filesRes.json() : null;
+      if (!filesData || !Array.isArray(filesData.files) || filesData.files.length === 0) {
+        showAppAlert("Akun Google ini tidak memiliki cadangan FinTrack maupun catatan kepemilikan di perangkat ini.");
+        return;
+      }
+      if (curPid) localStorage.setItem('vf_gdrive_owner_pid', curPid);
+      if (curEmail) localStorage.setItem('vf_gdrive_owner_email', curEmail);
+    }
+
+    openModal('applock-reset-modal');
+    lucide.createIcons();
+  } catch (_) {
+    showAppAlert("Gagal memverifikasi kepemilikan akun Google.");
+  }
+}
+
+async function forgotPinViaGoogle() {
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    try {
+      const res = await NativeBridge.nativeGoogleSignIn(true);
+      await verifyGoogleAccountForPinReset(res?.accessToken || '');
+    } catch (err) {
+      const msg = String(err?.message || err || '');
+      if (!msg.toLowerCase().includes('batal')) {
+        showAppAlert("Autentikasi akun Google Android gagal: " + msg);
+      }
+    }
+    return;
+  }
+
   const clientId = localStorage.getItem('vf_gdrive_client_id');
   if (!clientId) {
     showAppAlert("Aplikasi belum terhubung dengan Google Client ID di Pengaturan.");
@@ -89,49 +148,7 @@ function forgotPinViaGoogle() {
     client_id: clientId,
     scope: 'https://www.googleapis.com/auth/drive.appdata',
     callback: async (res) => {
-      if (!res || !res.access_token) {
-        showAppAlert("Autentikasi akun Google gagal.");
-        return;
-      }
-      try {
-        const expectedPid = localStorage.getItem('vf_gdrive_owner_pid') || '';
-        const expectedEmail = (localStorage.getItem('vf_gdrive_owner_email') || '').toLowerCase();
-
-        const aboutRes = await fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,permissionId)', {
-          headers: { Authorization: `Bearer ${res.access_token}` }
-        });
-        const aboutData = aboutRes.ok ? await aboutRes.json() : null;
-        const curPid = aboutData?.user?.permissionId ? String(aboutData.user.permissionId) : '';
-        const curEmail = aboutData?.user?.emailAddress ? String(aboutData.user.emailAddress).toLowerCase() : '';
-
-        if (expectedPid && curPid && curPid !== expectedPid) {
-          showAppAlert("Akun Google yang dipilih tidak cocok dengan pemilik sinkronisasi Cloud di perangkat ini.");
-          return;
-        }
-        if (!expectedPid && expectedEmail && curEmail && curEmail !== expectedEmail) {
-          showAppAlert("Email Google yang dipilih tidak cocok dengan akun sinkronisasi Cloud di perangkat ini.");
-          return;
-        }
-        if (!expectedPid && !expectedEmail) {
-          // Belum ada cache identitas pemilik lokal -> pastikan akun Google ini memiliki file cadangan FinTrack
-          const q = encodeURIComponent("(name='katalog_keuangan_secure.backup' or name='fintrack_encrypted_backup.json') and 'appDataFolder' in parents and trashed=false");
-          const filesRes = await fetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id)`, {
-            headers: { Authorization: `Bearer ${res.access_token}` }
-          });
-          const filesData = filesRes.ok ? await filesRes.json() : null;
-          if (!filesData || !Array.isArray(filesData.files) || filesData.files.length === 0) {
-            showAppAlert("Akun Google ini tidak memiliki cadangan FinTrack maupun catatan kepemilikan di perangkat ini.");
-            return;
-          }
-          if (curPid) localStorage.setItem('vf_gdrive_owner_pid', curPid);
-          if (curEmail) localStorage.setItem('vf_gdrive_owner_email', curEmail);
-        }
-
-        openModal('applock-reset-modal');
-        lucide.createIcons();
-      } catch (_) {
-        showAppAlert("Gagal memverifikasi kepemilikan akun Google.");
-      }
+      await verifyGoogleAccountForPinReset(res?.access_token || '');
     }
   });
   tokenClient.requestAccessToken({ prompt: 'select_account' });
@@ -303,6 +320,16 @@ async function verifyFsPermission(handle, withPrompt = false) {
 }
 
 async function initFsAutoBackup() {
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    if (fsBackupConfig.enabled) {
+      setText('fs-target-display', fsBackupConfig.fileName || 'Documents/FinTrack/autobackup_keuangan.backup');
+      updateFsStatusUI(true);
+    } else {
+      updateFsStatusUI(false);
+    }
+    return;
+  }
+
   if (!('showSaveFilePicker' in window)) {
     setText('fs-status-badge', 'Tidak Didukung Browser');
     const badge = document.getElementById('fs-status-badge');
@@ -327,17 +354,20 @@ function updateFsStatusUI(isGranted) {
   const targetDisp = document.getElementById('fs-target-display');
   const syncLabel = document.getElementById('fs-last-sync-label');
 
-  const targetName = fsFileHandle?.name || fsBackupConfig.fileName || 'autobackup_keuangan.backup';
+  const isNative = typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative();
+  const targetName = fsFileHandle?.name || fsBackupConfig.fileName || (isNative ? 'Documents/FinTrack/autobackup_keuangan.backup' : 'autobackup_keuangan.backup');
 
-  if (fsFileHandle && fsBackupConfig.enabled) {
+  if ((isNative || fsFileHandle) && fsBackupConfig.enabled) {
     if (targetDisp) {
-      targetDisp.textContent = `📁 File Explorer: ${targetName}`;
+      targetDisp.textContent = isNative ? `📱 ${targetName}` : `📁 File Explorer: ${targetName}`;
       targetDisp.classList.remove('text-slate-400');
       targetDisp.classList.add('text-emerald-700', 'font-bold');
     }
 
     if (btnDisconnect) btnDisconnect.classList.remove('hidden');
-    if (btnConnect) btnConnect.innerHTML = `<i data-lucide="refresh-cw" class="w-4 h-4"></i> Ganti Berkas File Explorer`;
+    if (btnConnect) btnConnect.innerHTML = isNative
+      ? `<i data-lucide="refresh-cw" class="w-4 h-4"></i> Simpan Ulang ke Documents/FinTrack`
+      : `<i data-lucide="refresh-cw" class="w-4 h-4"></i> Ganti Berkas File Explorer`;
 
     if (isGranted) {
       if (badge) {
@@ -361,7 +391,9 @@ function updateFsStatusUI(isGranted) {
       badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-white text-slate-500 border border-slate-300 shrink-0';
     }
     if (btnDisconnect) btnDisconnect.classList.add('hidden');
-    if (btnConnect) btnConnect.innerHTML = `<i data-lucide="folder-open" class="w-4 h-4"></i> Hubungkan Berkas di File Explorer`;
+    if (btnConnect) btnConnect.innerHTML = isNative
+      ? `<i data-lucide="folder-open" class="w-4 h-4"></i> Aktifkan Auto-Backup Documents/FinTrack`
+      : `<i data-lucide="folder-open" class="w-4 h-4"></i> Hubungkan Berkas di File Explorer`;
   }
 
   if (syncLabel) {
@@ -376,6 +408,22 @@ function updateFsStatusUI(isGranted) {
 }
 
 async function connectFsTarget() {
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    try {
+      fsBackupConfig.enabled = true;
+      fsBackupConfig.fileName = 'Documents/FinTrack/autobackup_keuangan.backup';
+      isFsFirstRun = false;
+      await writeFsAutoBackupFile();
+      persistState(false);
+      updateFsStatusUI(true);
+      showAppAlert('Auto-Backup otomatis aktif di folder Documents/FinTrack/autobackup_keuangan.backup pada perangkat Android Anda.', 'Auto-Backup Android Aktif');
+    } catch (err) {
+      console.error(err);
+      showAppAlert('Gagal menulis cadangan otomatis ke penyimpanan Android.');
+    }
+    return;
+  }
+
   if (!('showSaveFilePicker' in window)) {
     showAppAlert('Fitur File System Access API memerlukan browser Chromium (Chrome, Edge, Opera, Brave).');
     return;
@@ -408,7 +456,7 @@ async function connectFsTarget() {
 }
 
 async function disconnectFsTarget() {
-  if (await showAppConfirm('Putuskan sinkronisasi otomatis ke File Explorer? Berkas di komputer Anda tidak akan dihapus.', 'Putuskan Auto-Backup')) {
+  if (await showAppConfirm('Putuskan sinkronisasi otomatis ke penyimpanan perangkat? Berkas cadangan Anda tidak akan dihapus.', 'Putuskan Auto-Backup')) {
     fsFileHandle = null;
     fsBackupConfig.enabled = false;
     fsBackupConfig.fileName = '';
@@ -427,7 +475,23 @@ function updateFsConfig() {
 }
 
 async function writeFsAutoBackupFile() {
-  if (!fsFileHandle || !fsBackupConfig.enabled) return;
+  if (!fsBackupConfig.enabled) return;
+
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    try {
+      const payload = buildBackupPayload();
+      await NativeBridge.writeNativeAutoBackup(payload);
+      fsBackupConfig.lastSynced = new Date().toISOString();
+      isFsFirstRun = false;
+      updateFsStatusUI(true);
+    } catch (err) {
+      console.warn('Gagal menulis auto-backup Android:', err);
+      updateFsStatusUI(false);
+    }
+    return;
+  }
+
+  if (!fsFileHandle) return;
   try {
     const hasPerm = await verifyFsPermission(fsFileHandle, isFsFirstRun);
     if (!hasPerm) {
@@ -450,7 +514,8 @@ async function writeFsAutoBackupFile() {
 }
 
 function scheduleFsAutoBackup() {
-  if (!fsFileHandle || !fsBackupConfig.enabled) return;
+  const isNative = typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative();
+  if ((!isNative && !fsFileHandle) || !fsBackupConfig.enabled) return;
   if (fsDebounceTimer) clearTimeout(fsDebounceTimer);
   const delayMs = isFsFirstRun ? 5000 : (fsBackupConfig.delaySeconds || 60) * 1000;
 

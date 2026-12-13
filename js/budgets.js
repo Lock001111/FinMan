@@ -394,6 +394,14 @@ function showBudgetOverrunNotification(info) {
   setText('overrun-modal-spent', `${formatMoneyDisplay(info.totalSpent, dashPrivacy.expense)} (${info.pct}%)`);
   setText('overrun-modal-diff', formatMoneyDisplay(info.overAmount, dashPrivacy.expense, '+'));
 
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    NativeBridge.sendNativeImmediateNotification(
+      `FinTrack: Anggaran "${info.catName}" Terlampaui (${info.pct}%)`,
+      `Pengeluaran ${formatCurrency(info.totalSpent)} melewati batas ${formatCurrency(info.limitAmount)}.`,
+      { tag: `fintrack-budget-${info.catName}`, extra: { action: 'budget' } }
+    ).catch(() => {});
+  }
+
   openModal('budget-overrun-modal');
   lucide.createIcons();
 }

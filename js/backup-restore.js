@@ -72,14 +72,33 @@ function createManualBackup(downloadFile = true) {
   createSnapshot('Manual', downloadFile);
 }
 
-function downloadBackupFile(payload) {
+async function downloadBackupFile(payload) {
   const jsonStr = JSON.stringify(payload, null, 2);
+  const datePart = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const filename = `Keuangan_${datePart}.backup`;
+
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    try {
+      const res = await NativeBridge.saveAndShareExportFile(filename, jsonStr, {
+        title: 'Cadangan Data FinTrack',
+        dialogTitle: 'Simpan / Bagikan File Backup'
+      });
+      if (typeof showAppToast === 'function' && res) {
+        showAppToast('File Backup Disimpan', `${filename} disimpan ke ${res.locationText || 'Documents/FinTrack'}.`, { tone: 'emerald', duration: 4500 });
+      }
+      return;
+    } catch (err) {
+      console.error('Gagal simpan backup di Android:', err);
+      showAppAlert('Gagal menyimpan file cadangan ke penyimpanan Android.');
+      return;
+    }
+  }
+
   const blob = new Blob([jsonStr], { type: 'application/octet-stream' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  const datePart = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   a.href = url;
-  a.download = `Keuangan_${datePart}.backup`;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

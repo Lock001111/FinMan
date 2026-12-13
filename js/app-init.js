@@ -23,6 +23,13 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
 
   sanitizeState();
+  if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.isAndroidNative === 'function' && NativeBridge.isAndroidNative()) {
+    try {
+      await NativeBridge.init();
+    } catch (nativeErr) {
+      console.warn('Gagal menginisialisasi NativeBridge:', nativeErr);
+    }
+  }
   if (typeof initAllSearchableSelectComboboxes === 'function') initAllSearchableSelectComboboxes();
   if (typeof applyThemeSettings === 'function') applyThemeSettings();
   initPickers();

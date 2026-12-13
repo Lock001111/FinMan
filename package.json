@@ -1,6 +1,6 @@
 {
   "name": "fintrack",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "FinTrack - Personal Finance Manager",
   "private": true,
   "type": "module",
@@ -8,10 +8,26 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "build": "node -c server.js",
-    "lint": "node -c server.js"
+    "build": "node -c server.js && node scripts/prepare-web.mjs",
+    "lint": "node -c server.js",
+    "build:web": "node scripts/prepare-web.mjs",
+    "version:sync": "node scripts/version-manager.mjs --sync",
+    "version:bump": "node scripts/version-manager.mjs --bump patch",
+    "version:bump:minor": "node scripts/version-manager.mjs --bump minor",
+    "cap:sync": "node scripts/version-manager.mjs --sync && node scripts/prepare-web.mjs && npx cap sync android",
+    "prepare": "node scripts/install-hooks.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/cli": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/filesystem": "^7.0.0",
+    "@capacitor/local-notifications": "^7.0.0",
+    "@capacitor/network": "^7.0.0",
+    "@capacitor/share": "^7.0.0",
+    "@capacitor/splash-screen": "^7.0.0",
+    "@capacitor/status-bar": "^7.0.0",
     "express": "^4.21.2"
   }
 }

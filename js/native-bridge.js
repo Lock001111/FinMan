@@ -1,0 +1,1099 @@
+// ==================== FinTrack Native Android Bridge (Capacitor 7) ====================
+// Mengelola Google Auth Native, Local Notifications real-time, Export/Share & Auto-Backup File Native,
+// Sinkronisasi Home Screen Widget + Pengurasan Antrean Catat Cepat Tanpa Buka Aplikasi, Hardware Back,
+// serta Pemeriksa Pembaruan APK dari GitHub Releases.
+
+(function (global) {
+  'use strict';
+
+  const DEFAULT_GITHUB_REPO_KEY = 'vf_android_github_repo';
+  const NATIVE_AUTOBACKUP_DIR = 'FinTrack';
+  const NATIVE_AUTOBACKUP_FILE = 'autobackup_keuangan.backup';
+  const CH_BILLS = 'fintrack_bills';
+  const CH_RECONCILE = 'fintrack_reconcile';
+  const CH_BUDGETS = 'fintrack_budgets';
+
+  let nativeListenersInitialized = false;
+  let widgetSyncTimer = null;
+  let notifSyncTimer = null;
+  let lastApkCheckAt = 0;
+  let cachedLatestApkRelease = null;
+
+  function isCapacitorNative() {
+    try {
+      return Boolean(
+        typeof window !== 'undefined' &&
+        window.Capacitor &&
+        (typeof window.Capacitor.isNativePlatform === 'function'
+          ? window.Capacitor.isNativePlatform()
+          : window.Capacitor.getPlatform && window.Capacitor.getPlatform() !== 'web')
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isAndroidNative() {
+    try {
+      return isCapacitorNative() && window.Capacitor?.getPlatform?.() === 'android';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getPlugin(name) {
+    try {
+      if (!window.Capacitor || !window.Capacitor.Plugins) return null;
+      return window.Capacitor.Plugins[name] || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ==================== GOOGLE AUTH NATIVE (PLAY SERVICES) ====================
+  async function nativeGoogleGetStatus() {
+    const auth = getPlugin('FinTrackGoogleAuth');
+    if (!auth) return { signedIn: false, hasDriveScope: false, email: '' };
+    return await auth.getStatus();
+  }
+
+  async function nativeGoogleSignIn(forceSelectAccount = false) {
+    const auth = getPlugin('FinTrackGoogleAuth');
+    if (!auth) throw new Error('Plugin FinTrackGoogleAuth tidak tersedia di platform ini.');
+    return await auth.signIn({ forceSelectAccount: Boolean(forceSelectAccount) });
+  }
+
+  async function nativeGoogleGetAccessToken(options = {}) {
+    const auth = getPlugin('FinTrackGoogleAuth');
+    if (!auth) return null;
+    const {
+      interactive = false,
+      forceRefresh = false,
+      oldToken = ''
+    } = options || {};
+    return await auth.getAccessToken({
+      interactive: Boolean(interactive),
+      forceRefresh: Boolean(forceRefresh),
+      oldToken: String(oldToken || '')
+    });
+  }
+
+  async function nativeGoogleSignOut(oldToken = '') {
+    const auth = getPlugin('FinTrackGoogleAuth');
+    if (!auth) return { success: true };
+    return await auth.signOut({ oldToken: String(oldToken || '') });
+  }
+
+  // ==================== STATUS BAR & SPLASH SCREEN ====================
+  async function syncStatusBarTheme() {
+    if (!isAndroidNative()) return;
+    const StatusBar = getPlugin('StatusBar');
+    if (!StatusBar) return;
+    const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+    try {
+      await StatusBar.setOverlaysWebView({ overlay: false });
+      await StatusBar.setBackgroundColor({ color: isDark ? '#0f172a' : '#059669' });
+      await StatusBar.setStyle({ style: 'DARK' });
+    } catch (_) {}
+  }
+
+  async function hideSplashIfReady() {
+    if (!isCapacitorNative()) return;
+    const SplashScreen = getPlugin('SplashScreen');
+    if (!SplashScreen) return;
+    try {
+      await SplashScreen.hide();
+    } catch (_) {}
+  }
+
+  // ==================== REAL-TIME NATIVE LOCAL NOTIFICATIONS ====================
+  function hashPositiveNotifId(str, offsetBase = 100000) {
+    const s = String(str || 'fintrack');
+    let h = 0;
+    for (let i = 0; i < s.length; i++) {
+      h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+    }
+    return offsetBase + (Math.abs(h) % 90000);
+  }
+
+  async function ensureNotificationChannels() {
+    if (!isAndroidNative()) return;
+    const LN = getPlugin('LocalNotifications');
+    if (!LN || typeof LN.createChannel !== 'function') return;
+
+    const channels = [
+      {
+        id: CH_BILLS,
+        name: 'Pengingat Tagihan & Jatuh Tempo',
+        description: 'Notifikasi tagihan rutin H-1, hari H, dan keterlambatan.',
+        importance: 4,
+        visibility: 1,
+        vibration: true
+      },
+      {
+        id: CH_RECONCILE,
+        name: 'Pengingat Rekonsiliasi Saldo',
+        description: 'Pengingat mingguan hari Minggu sore & pengingat tunda.',
+        importance: 3,
+        visibility: 1,
+        vibration: true
+      },
+      {
+        id: CH_BUDGETS,
+        name: 'Peringatan Limit Anggaran',
+        description: 'Peringatan real-time saat pengeluaran mendekati atau melewati anggaran.',
+        importance: 4,
+        visibility: 1,
+        vibration: true
+      }
+    ];
+
+    for (const ch of channels) {
+      try {
+        await LN.createChannel(ch);
+      } catch (_) {}
+    }
+  }
+
+  async function ensureNativeNotificationPermission(requestIfNeeded = false) {
+    if (!isAndroidNative()) return false;
+    const LN = getPlugin('LocalNotifications');
+    if (!LN) return false;
+    try {
+      let perm = await LN.checkPermissions();
+      if (perm?.display === 'granted') return true;
+      if (requestIfNeeded) {
+        perm = await LN.requestPermissions();
+        return perm?.display === 'granted';
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function sendNativeImmediateNotification(title, body, options = {}) {
+    if (!isAndroidNative()) return false;
+    const LN = getPlugin('LocalNotifications');
+    if (!LN) return false;
+
+    const granted = await ensureNativeNotificationPermission(Boolean(options.requestPermission));
+    if (!granted) return false;
+    await ensureNotificationChannels();
+
+    const tag = String(options.tag || 'fintrack-alert');
+    const id = hashPositiveNotifId(tag, 500000);
+    const channelId = options.channelId || (tag.includes('reconcile') ? CH_RECONCILE : (tag.includes('budget') ? CH_BUDGETS : CH_BILLS));
+
+    try {
+      await LN.schedule({
+        notifications: [{
+          id,
+          title: String(title || 'FinTrack'),
+          body: String(body || ''),
+          channelId,
+          smallIcon: 'ic_stat_fintrack',
+          schedule: { at: new Date(Date.now() + 250), allowWhileIdle: true },
+          extra: options.extra || { action: tag.includes('reconcile') ? 'reconcile' : (tag.includes('budget') ? 'budget' : 'bill') }
+        }]
+      });
+      return true;
+    } catch (err) {
+      console.warn('Gagal kirim LocalNotification Android:', err);
+      return false;
+    }
+  }
+
+  async function syncNativeScheduledNotifications() {
+    if (!isAndroidNative()) return false;
+    const LN = getPlugin('LocalNotifications');
+    if (!LN) return false;
+
+    const granted = await ensureNativeNotificationPermission(false);
+    if (!granted) return false;
+    await ensureNotificationChannels();
+
+    try {
+      const pending = await LN.getPending();
+      const toCancel = (pending?.notifications || [])
+        .filter(n => n.id >= 200000 && n.id < 500000)
+        .map(n => ({ id: n.id }));
+      if (toCancel.length > 0) {
+        await LN.cancel({ notifications: toCancel });
+      }
+
+      const notifications = [];
+      const now = Date.now();
+      const maxFutureMs = 30 * 24 * 60 * 60 * 1000;
+
+      // 1. Jadwalkan pengingat tagihan rutin H-1 (09:00) dan H-0 (08:30)
+      if (typeof recurringBills !== 'undefined' && Array.isArray(recurringBills)) {
+        recurringBills.forEach(item => {
+          if (!item || !item.notify) return;
+          if (typeof resolveRecurringCycleInfo !== 'function' || typeof calcDueDateStr !== 'function' || typeof parseLocalDate !== 'function') return;
+          const resolved = resolveRecurringCycleInfo(item);
+          const dueDateStr = item.customDueDate || calcDueDateStr(
+            item.lastPaidDate,
+            resolved.validityDays,
+            resolved.cycleType,
+            resolved.dueDay,
+            resolved.cycleInterval,
+            resolved.dueMonth
+          );
+          if (!dueDateStr) return;
+
+          const dueH0 = parseLocalDate(dueDateStr);
+          dueH0.setHours(8, 30, 0, 0);
+          const amtText = typeof formatCurrency === 'function' ? formatCurrency(item.amount) : `Rp ${item.amount || 0}`;
+
+          const dueH1 = new Date(dueH0.getTime() - 24 * 60 * 60 * 1000);
+          dueH1.setHours(9, 0, 0, 0);
+
+          if (dueH1.getTime() > now + 5000 && dueH1.getTime() - now <= maxFutureMs) {
+            notifications.push({
+              id: hashPositiveNotifId(`h1-${item.id}-${dueDateStr}`, 200000),
+              title: 'FinTrack: Pengingat Tagihan Besok (H-1)',
+              body: `Tagihan "${item.name}" (${amtText}) akan jatuh tempo besok!`,
+              channelId: CH_BILLS,
+              smallIcon: 'ic_stat_fintrack',
+              schedule: { at: dueH1, allowWhileIdle: true },
+              extra: { action: 'bill', billId: String(item.id) }
+            });
+          }
+
+          if (dueH0.getTime() > now + 5000 && dueH0.getTime() - now <= maxFutureMs) {
+            notifications.push({
+              id: hashPositiveNotifId(`h0-${item.id}-${dueDateStr}`, 300000),
+              title: 'FinTrack: Tagihan Jatuh Tempo Hari Ini',
+              body: `Tagihan "${item.name}" (${amtText}) jatuh tempo hari ini! Ketuk untuk bayar cepat.`,
+              channelId: CH_BILLS,
+              smallIcon: 'ic_stat_fintrack',
+              schedule: { at: dueH0, allowWhileIdle: true },
+              extra: { action: 'bill', billId: String(item.id) }
+            });
+          }
+        });
+      }
+
+      // 2. Jadwalkan Rekonsiliasi Mingguan (Minggu 15:00 berikutnya)
+      const nextSunday = new Date();
+      const dayOfWeek = nextSunday.getDay();
+      let daysUntilSunday = (7 - dayOfWeek) % 7;
+      if (daysUntilSunday === 0 && (nextSunday.getHours() > 15 || (nextSunday.getHours() === 15 && nextSunday.getMinutes() > 0))) {
+        daysUntilSunday = 7;
+      }
+      nextSunday.setDate(nextSunday.getDate() + daysUntilSunday);
+      nextSunday.setHours(15, 0, 0, 0);
+      if (nextSunday.getTime() > now + 5000) {
+        notifications.push({
+          id: 410001,
+          title: 'FinTrack: Waktunya Rekonsiliasi Saldo',
+          body: 'Minggu sore! Cocokkan saldo aplikasi dengan saldo asli dompet & rekening Anda.',
+          channelId: CH_RECONCILE,
+          smallIcon: 'ic_stat_fintrack',
+          schedule: { at: nextSunday, allowWhileIdle: true },
+          extra: { action: 'reconcile' }
+        });
+      }
+
+      // Jika user menekan "Lewati" hari ini, jadwalkan ulang besok pagi jam 09:00
+      const todayStr = typeof getLocalDateStr === 'function' ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+      const deferredDate = localStorage.getItem('vf_reconcile_notif_deferred_date') || '';
+      if (deferredDate && deferredDate === todayStr) {
+        const tomorrow = new Date();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        tomorrow.setHours(9, 0, 0, 0);
+        notifications.push({
+          id: 410002,
+          title: 'FinTrack: Pengingat Ulang Rekonsiliasi Saldo',
+          body: 'Anda melewati rekonsiliasi kemarin. Yuk cocokkan saldo rekening sekarang!',
+          channelId: CH_RECONCILE,
+          smallIcon: 'ic_stat_fintrack',
+          schedule: { at: tomorrow, allowWhileIdle: true },
+          extra: { action: 'reconcile' }
+        });
+      }
+
+      if (notifications.length > 0) {
+        await LN.schedule({ notifications });
+      }
+      return true;
+    } catch (err) {
+      console.warn('Gagal menyinkronkan jadwal notifikasi Android:', err);
+      return false;
+    }
+  }
+
+  function scheduleNotificationSync(delayMs = 1500) {
+    if (!isAndroidNative()) return;
+    if (notifSyncTimer) clearTimeout(notifSyncTimer);
+    notifSyncTimer = setTimeout(() => {
+      notifSyncTimer = null;
+      syncNativeScheduledNotifications();
+    }, delayMs);
+  }
+
+  // ==================== FILE EKSPOR, SHARE & AUTO-BACKUP NATIVE ====================
+  function uint8ToBase64(bytes) {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+
+  async function toBase64Data(payload) {
+    if (typeof payload === 'string') {
+      if (payload.startsWith('data:') && payload.includes(';base64,')) {
+        return payload.split(';base64,')[1];
+      }
+      const enc = new TextEncoder().encode(payload);
+      return uint8ToBase64(enc);
+    }
+    if (payload instanceof Uint8Array) {
+      return uint8ToBase64(payload);
+    }
+    if (payload instanceof ArrayBuffer) {
+      return uint8ToBase64(new Uint8Array(payload));
+    }
+    if (typeof Blob !== 'undefined' && payload instanceof Blob) {
+      const buf = await payload.arrayBuffer();
+      return uint8ToBase64(new Uint8Array(buf));
+    }
+    return uint8ToBase64(new TextEncoder().encode(String(payload || '')));
+  }
+
+  async function saveAndShareExportFile(filename, dataOrBlob, opts = {}) {
+    if (!isAndroidNative()) return false;
+    const Filesystem = getPlugin('Filesystem');
+    const Share = getPlugin('Share');
+    if (!Filesystem) return false;
+
+    const safeName = String(filename || `FinTrack_${Date.now()}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const base64Data = await toBase64Data(dataOrBlob);
+    const relPath = `${NATIVE_AUTOBACKUP_DIR}/${safeName}`;
+
+    let savedUri = '';
+    let savedLocationText = '';
+    try {
+      const writeRes = await Filesystem.writeFile({
+        path: relPath,
+        data: base64Data,
+        directory: 'DOCUMENTS',
+        recursive: true
+      });
+      savedUri = writeRes?.uri || '';
+      savedLocationText = `Documents/${relPath}`;
+    } catch (_) {
+      const cacheRes = await Filesystem.writeFile({
+        path: safeName,
+        data: base64Data,
+        directory: 'CACHE',
+        recursive: true
+      });
+      savedUri = cacheRes?.uri || '';
+      savedLocationText = safeName;
+    }
+
+    if (opts.share !== false && Share && savedUri) {
+      try {
+        await Share.share({
+          title: opts.title || safeName,
+          text: opts.text || `Berkas FinTrack: ${safeName}`,
+          url: savedUri,
+          dialogTitle: opts.dialogTitle || 'Simpan / Bagikan Berkas FinTrack'
+        });
+      } catch (shareErr) {
+        // User cancelling share sheet is normal; file already written to Documents/FinTrack
+        if (!String(shareErr?.message || '').toLowerCase().includes('cancel')) {
+          console.warn('Share sheet gagal:', shareErr);
+        }
+      }
+    }
+
+    return { uri: savedUri, locationText: savedLocationText, filename: safeName };
+  }
+
+  async function writeNativeAutoBackup(backupPayload) {
+    if (!isAndroidNative()) return false;
+    const Filesystem = getPlugin('Filesystem');
+    if (!Filesystem) return false;
+    const jsonStr = JSON.stringify(backupPayload, null, 2);
+    const base64Data = await toBase64Data(jsonStr);
+    const res = await Filesystem.writeFile({
+      path: `${NATIVE_AUTOBACKUP_DIR}/${NATIVE_AUTOBACKUP_FILE}`,
+      data: base64Data,
+      directory: 'DOCUMENTS',
+      recursive: true
+    });
+    return { uri: res?.uri || '', path: `Documents/${NATIVE_AUTOBACKUP_DIR}/${NATIVE_AUTOBACKUP_FILE}` };
+  }
+
+  // ==================== WIDGET SNAPSHOT SYNC & ANTI-DUPLIKASI CATAT CEPAT ====================
+  function buildWidgetSnapshotPayload() {
+    const activePeriodKey = typeof getCurrentReportingMonthStr === 'function'
+      ? getCurrentReportingMonthStr()
+      : `${typeof curYear !== 'undefined' ? curYear : new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+
+    const periodRange = typeof getReportingPeriodRange === 'function'
+      ? getReportingPeriodRange(activePeriodKey)
+      : {
+          startDate: `${activePeriodKey}-01`,
+          endDate: `${activePeriodKey}-31`,
+          daysInPeriod: 30,
+          label: activePeriodKey
+        };
+
+    const todayStr = typeof getLocalDateStr === 'function' ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
+    const accList = Array.isArray(typeof accounts !== 'undefined' ? accounts : null) ? accounts : [];
+    const catList = Array.isArray(typeof categories !== 'undefined' ? categories : null) ? categories : [];
+    const txList = Array.isArray(typeof transactions !== 'undefined' ? transactions : null) ? transactions : [];
+    const tplList = Array.isArray(typeof txTemplates !== 'undefined' ? txTemplates : null) ? txTemplates : [];
+
+    const accountMap = new Map();
+    const accountBalances = {};
+    accList.forEach(a => {
+      if (!a || !a.id) return;
+      accountMap.set(String(a.id), a);
+      accountBalances[a.id] = parseFloat(a.initialBalance || 0) || 0;
+    });
+
+    const catMap = new Map();
+    catList.forEach(c => {
+      if (c && c.id) catMap.set(String(c.id), c);
+    });
+
+    let income = 0;
+    let expense = 0;
+    let todaySpend = 0;
+    const catSpendMap = {};
+    const monthTxs = [];
+
+    txList.forEach(tx => {
+      if (!tx) return;
+      const amt = parseFloat(tx.amount) || 0;
+      const fee = parseFloat(tx.adminFee) || 0;
+      const dStr = tx.date ? String(tx.date).slice(0, 10) : '';
+
+      if (tx.type === 'income') {
+        if (accountBalances[tx.accountId] !== undefined) accountBalances[tx.accountId] += amt;
+      } else if (tx.type === 'expense') {
+        if (accountBalances[tx.accountId] !== undefined) accountBalances[tx.accountId] -= amt;
+      } else if (tx.type === 'transfer') {
+        if (accountBalances[tx.accountId] !== undefined) accountBalances[tx.accountId] -= (amt + fee);
+        if (tx.toAccountId && accountBalances[tx.toAccountId] !== undefined) accountBalances[tx.toAccountId] += amt;
+      }
+
+      const inPeriod = typeof isDateInReportingPeriod === 'function'
+        ? isDateInReportingPeriod(dStr, activePeriodKey)
+        : (dStr >= periodRange.startDate && dStr <= periodRange.endDate);
+
+      if (inPeriod) {
+        if (tx.type === 'income') income += amt;
+        else if (tx.type === 'expense') expense += amt;
+        else if (tx.type === 'transfer' && fee > 0) expense += fee;
+
+        if (dStr === todayStr) {
+          if (tx.type === 'expense') todaySpend += amt;
+          else if (tx.type === 'transfer' && fee > 0) todaySpend += fee;
+        }
+
+        if (tx.type === 'expense') {
+          const entries = typeof getTxCategoryEntries === 'function'
+            ? getTxCategoryEntries(tx)
+            : [{ categoryId: tx.categoryId, amount: amt }];
+          entries.forEach(en => {
+            if (!en.categoryId) return;
+            catSpendMap[en.categoryId] = (catSpendMap[en.categoryId] || 0) + (parseFloat(en.amount) || 0);
+          });
+        }
+
+        const acc = accountMap.get(String(tx.accountId || ''));
+        const toAcc = tx.toAccountId ? accountMap.get(String(tx.toAccountId)) : null;
+        const cat = catMap.get(String(tx.categoryId || ''));
+        monthTxs.push({
+          id: String(tx.id || ''),
+          date: dStr,
+          type: tx.type || 'expense',
+          amount: amt,
+          adminFee: fee,
+          accountId: String(tx.accountId || ''),
+          accountName: acc ? acc.name : '',
+          toAccountId: tx.toAccountId ? String(tx.toAccountId) : '',
+          toAccountName: toAcc ? toAcc.name : '',
+          categoryId: String(tx.categoryId || ''),
+          categoryName: cat ? cat.name : (tx.type === 'transfer' ? 'Transfer' : 'Kategori'),
+          subcategory: String(tx.subcategory || ''),
+          note: String(tx.note || '')
+        });
+      }
+    });
+
+    monthTxs.sort((a, b) => {
+      if (a.date !== b.date) return b.date.localeCompare(a.date);
+      return b.id.localeCompare(a.id);
+    });
+
+    const cashBalance = Object.values(accountBalances).reduce((s, v) => s + v, 0);
+    const net = income - expense;
+
+    let elapsedDays = 1;
+    try {
+      const startObj = new Date(periodRange.startDate + 'T00:00:00');
+      const endObj = new Date(periodRange.endDate + 'T00:00:00');
+      const nowObj = new Date(todayStr + 'T00:00:00');
+      const refEnd = nowObj < endObj ? nowObj : endObj;
+      elapsedDays = Math.max(1, Math.floor((refEnd - startObj) / 86400000) + 1);
+    } catch (_) {
+      elapsedDays = Math.max(1, new Date().getDate());
+    }
+
+    const dailyAvg = expense > 0 ? Math.round(expense / elapsedDays) : 0;
+    const expenseRatioPct = income > 0 ? Math.min(999, Math.round((expense / income) * 100)) : (expense > 0 ? 100 : 0);
+
+    const topExpenseCategories = Object.entries(catSpendMap)
+      .map(([categoryId, amount]) => {
+        const cat = catMap.get(String(categoryId));
+        return {
+          categoryId,
+          name: cat ? cat.name : 'Lainnya',
+          amount,
+          pct: expense > 0 ? Math.round((amount / expense) * 100) : 0
+        };
+      })
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 6);
+
+    const activeAccounts = accList
+      .filter(a => a && !a.isArchived)
+      .map(a => ({
+        id: String(a.id),
+        name: String(a.name || ''),
+        type: String(a.type || 'Tunai'),
+        balance: accountBalances[a.id] || 0,
+        isArchived: false
+      }));
+
+    const widgetCats = catList
+      .slice()
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'id'))
+      .map(c => ({
+        id: String(c.id),
+        name: String(c.name || ''),
+        type: String(c.type || 'expense'),
+        subcategories: Array.isArray(c.subcategories) ? c.subcategories : []
+      }));
+
+    const widgetTpls = tplList.slice(0, 10).map(tpl => ({
+      id: String(tpl.id || ''),
+      name: String(tpl.name || ''),
+      type: String(tpl.type || 'expense'),
+      amount: parseFloat(tpl.amount) || 0,
+      accountId: String(tpl.accountId || ''),
+      toAccountId: tpl.toAccountId ? String(tpl.toAccountId) : '',
+      categoryId: String(tpl.categoryId || ''),
+      subcategory: String(tpl.subcategory || ''),
+      note: String(tpl.note || '')
+    }));
+
+    const globalMask = typeof isGlobalPrivacyActive === 'function'
+      ? isGlobalPrivacyActive()
+      : Boolean(typeof uiPrefs !== 'undefined' && uiPrefs?.globalPrivacyMasked);
+
+    return {
+      metrics: {
+        cycleLabel: periodRange.shortRangeLabel ? `${periodRange.label} (${periodRange.shortRangeLabel})` : periodRange.label,
+        income,
+        expense,
+        net,
+        cashBalance,
+        todaySpend,
+        dailyAvg,
+        expenseRatioPct,
+        txCount: monthTxs.length
+      },
+      accounts: activeAccounts,
+      categories: widgetCats,
+      transactions: monthTxs.slice(0, 40),
+      quickTemplates: widgetTpls,
+      topExpenseCategories,
+      txPreferences: typeof txPreferences !== 'undefined' ? txPreferences : {},
+      darkMode: Boolean(typeof uiPrefs !== 'undefined' && uiPrefs?.darkMode),
+      privacyMasked: Boolean(globalMask || (typeof isNetWorthHidden !== 'undefined' && isNetWorthHidden)),
+      updatedAt: Date.now()
+    };
+  }
+
+  async function syncWidgetSnapshotNow() {
+    if (!isAndroidNative()) return false;
+    const bridge = getPlugin('FinTrackWidgetBridge');
+    if (!bridge) return false;
+    try {
+      const payload = buildWidgetSnapshotPayload();
+      await bridge.syncSnapshot({ snapshot: JSON.stringify(payload) });
+      return true;
+    } catch (err) {
+      console.warn('Gagal menyinkronkan widget snapshot:', err);
+      return false;
+    }
+  }
+
+  function scheduleWidgetSync(delayMs = 450) {
+    if (!isAndroidNative()) return;
+    if (widgetSyncTimer) clearTimeout(widgetSyncTimer);
+    widgetSyncTimer = setTimeout(() => {
+      widgetSyncTimer = null;
+      syncWidgetSnapshotNow();
+    }, delayMs);
+  }
+
+  async function drainPendingWidgetTransactions(options = {}) {
+    if (!isAndroidNative()) return 0;
+    const bridge = getPlugin('FinTrackWidgetBridge');
+    if (!bridge) return 0;
+
+    try {
+      const res = await bridge.getPendingTransactions();
+      const pending = Array.isArray(res?.transactions) ? res.transactions : [];
+      if (pending.length === 0) return 0;
+
+      if (typeof transactions === 'undefined' || !Array.isArray(transactions)) return 0;
+      const existingIds = new Set(transactions.map(t => String(t.id || '')));
+      const existingWidgetIds = new Set(transactions.map(t => String(t.widgetTxId || '')).filter(Boolean));
+
+      const ackIds = [];
+      let addedCount = 0;
+
+      for (const raw of pending) {
+        if (!raw || !raw.id) continue;
+        const txId = String(raw.id);
+        const wId = String(raw.widgetTxId || txId);
+        ackIds.push(txId);
+        if (existingIds.has(txId) || existingWidgetIds.has(wId)) continue;
+
+        const cleanType = ['income', 'expense', 'transfer'].includes(raw.type) ? raw.type : 'expense';
+        const amount = parseFloat(raw.amount) || 0;
+        if (amount <= 0) continue;
+
+        const txObj = {
+          id: txId,
+          widgetTxId: wId,
+          type: cleanType,
+          amount,
+          adminFee: cleanType === 'transfer' ? (parseFloat(raw.adminFee) || 0) : 0,
+          date: raw.date ? String(raw.date).slice(0, 10) : (typeof getLocalDateStr === 'function' ? getLocalDateStr() : new Date().toISOString().slice(0, 10)),
+          accountId: String(raw.accountId || ''),
+          toAccountId: cleanType === 'transfer' ? (raw.toAccountId ? String(raw.toAccountId) : null) : null,
+          categoryId: cleanType === 'transfer' ? '' : String(raw.categoryId || ''),
+          subcategory: cleanType === 'transfer' ? '' : String(raw.subcategory || ''),
+          tags: Array.isArray(raw.tags) ? raw.tags : ['Widget'],
+          note: String(raw.note || '')
+        };
+
+        transactions.unshift(txObj);
+        existingIds.add(txId);
+        existingWidgetIds.add(wId);
+        addedCount++;
+      }
+
+      if (ackIds.length > 0) {
+        await bridge.ackPendingTransactions({ ids: ackIds });
+      }
+
+      if (addedCount > 0) {
+        if (typeof persistState === 'function') persistState(true);
+        if (!options.skipRender && typeof renderAll === 'function') renderAll();
+        if (!options.silent && typeof showAppToast === 'function') {
+          showAppToast(
+            `${addedCount} Transaksi Widget Masuk`,
+            'Transaksi dari tombol + Catat widget telah disinkronkan ke riwayat FinTrack.',
+            { tone: 'emerald', duration: 4000, dedupeKey: 'widget-drain' }
+          );
+        }
+      }
+      return addedCount;
+    } catch (err) {
+      console.warn('Gagal mengambil transaksi dari antrean widget:', err);
+      return 0;
+    }
+  }
+
+  // ==================== HARDWARE BACK BUTTON & LIFECYCLE ====================
+  function handleNativeHardwareBack() {
+    // 1. Dialog Konfirmasi / Alert Global
+    const appDialogEl = document.getElementById('app-dialog-modal');
+    if (appDialogEl && !appDialogEl.classList.contains('hidden')) {
+      const cancelBtn = document.getElementById('app-dialog-cancel');
+      const okBtn = document.getElementById('app-dialog-ok');
+      if (cancelBtn && !cancelBtn.classList.contains('hidden')) cancelBtn.click();
+      else if (okBtn) okBtn.click();
+      return;
+    }
+
+    // 2. App Lock Overlay
+    const appLockOverlayEl = document.getElementById('app-lock-overlay');
+    if (appLockOverlayEl && !appLockOverlayEl.classList.contains('hidden')) {
+      const resetModalEl = document.getElementById('applock-reset-modal');
+      if (resetModalEl && !resetModalEl.classList.contains('hidden') && typeof closeModal === 'function') {
+        closeModal('applock-reset-modal');
+      }
+      return;
+    }
+
+    // 3. In-app Numpad
+    const numpadEl = document.getElementById('global-inapp-numpad');
+    if (numpadEl && !numpadEl.classList.contains('hidden') && typeof closeInAppNumpad === 'function') {
+      closeInAppNumpad(true);
+      return;
+    }
+
+    // 4. Interactive Tour
+    const tourEl = document.getElementById('ft-page-tour-overlay');
+    if (tourEl && !tourEl.classList.contains('hidden') && typeof closePageTour === 'function') {
+      closePageTour();
+      return;
+    }
+
+    // 5. Highest Visible Modal
+    if (typeof allModalIds !== 'undefined' && Array.isArray(allModalIds)) {
+      const getZ = (el) => {
+        try {
+          const z = parseInt(window.getComputedStyle(el).zIndex, 10);
+          if (!isNaN(z)) return z;
+        } catch (_) {}
+        return 50;
+      };
+      const openModals = allModalIds
+        .map((id, idx) => {
+          const el = document.getElementById(id);
+          return (el && !el.classList.contains('hidden')) ? { id, idx, z: getZ(el) } : null;
+        })
+        .filter(Boolean)
+        .sort((a, b) => (a.z - b.z) || (a.idx - b.idx));
+      if (openModals.length > 0 && typeof closeModal === 'function') {
+        closeModal(openModals[openModals.length - 1].id);
+        return;
+      }
+    }
+
+    // 6. Mobile Drawer
+    const mobMenu = document.getElementById('mobile-menu');
+    if (mobMenu && !mobMenu.classList.contains('hidden') && typeof closeMobileMenu === 'function') {
+      closeMobileMenu();
+      return;
+    }
+
+    // 7. Exit Confirmation
+    const exitModalEl = document.getElementById('exit-confirm-modal');
+    if (exitModalEl && !exitModalEl.classList.contains('hidden') && typeof closeExitConfirmModal === 'function') {
+      closeExitConfirmModal();
+      return;
+    }
+
+    // 8. Kembali ke Dashboard sebelum konfirmasi keluar
+    if (typeof currentActiveTab !== 'undefined' && currentActiveTab !== 'dashboard' && typeof switchTab === 'function') {
+      switchTab('dashboard', true);
+      return;
+    }
+
+    if (typeof showExitConfirmModal === 'function') {
+      showExitConfirmModal();
+    }
+  }
+
+  // ==================== GITHUB RELEASE APK IN-PLACE UPDATE CHECKER ====================
+  function getAndroidRepoSlug() {
+    try {
+      return (localStorage.getItem(DEFAULT_GITHUB_REPO_KEY) || '').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function setAndroidRepoSlug(slug) {
+    const clean = String(slug || '')
+      .trim()
+      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/^\/+|\/+$/g, '');
+    try {
+      if (clean) localStorage.setItem(DEFAULT_GITHUB_REPO_KEY, clean);
+      else localStorage.removeItem(DEFAULT_GITHUB_REPO_KEY);
+    } catch (_) {}
+    renderAndroidNativeSettingsUI();
+    return clean;
+  }
+
+  async function checkAndroidApkUpdate(silent = true) {
+    if (!isAndroidNative()) return null;
+    const repo = getAndroidRepoSlug();
+    const statusEl = document.getElementById('android-apk-update-status');
+    const actionWrap = document.getElementById('android-apk-download-wrap');
+
+    if (!repo || !repo.includes('/')) {
+      if (statusEl && !silent) {
+        statusEl.textContent = 'Isi nama repositori GitHub (contoh: namauser/fintrack) untuk mengaktifkan cek pembaruan APK otomatis.';
+      }
+      if (!silent && typeof showAppAlert === 'function') {
+        showAppAlert('Masukkan repositori GitHub Anda (format: owner/nama-repo) terlebih dahulu di kolom Pengaturan Android.');
+      }
+      return null;
+    }
+
+    if (silent && Date.now() - lastApkCheckAt < 30 * 60 * 1000) {
+      return cachedLatestApkRelease;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (!silent && typeof showAppAlert === 'function') showAppAlert('Perangkat sedang offline.');
+      return null;
+    }
+
+    lastApkCheckAt = Date.now();
+    if (statusEl) statusEl.textContent = 'Memeriksa rilis APK terbaru di GitHub...';
+
+    try {
+      const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store'
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      const latestTag = String(data.tag_name || '').trim();
+      const apkAsset = Array.isArray(data.assets)
+        ? (data.assets.find(a => /\.apk$/i.test(a.name || '')) || null)
+        : null;
+      const downloadUrl = apkAsset?.browser_download_url || data.html_url || '';
+
+      const installedVer = typeof APP_VERSION !== 'undefined' ? APP_VERSION : 'v1.5.0';
+      const hasNewer = Boolean(
+        latestTag &&
+        typeof isNewerVersion === 'function' &&
+        isNewerVersion(latestTag, installedVer)
+      );
+
+      cachedLatestApkRelease = {
+        tag: latestTag,
+        hasNewer,
+        downloadUrl,
+        htmlUrl: data.html_url || '',
+        apkName: apkAsset?.name || `FinTrack-${latestTag}.apk`
+      };
+
+      if (hasNewer && downloadUrl) {
+        if (statusEl) {
+          statusEl.textContent = `Versi baru tersedia: ${latestTag} (Terpasang: ${installedVer})`;
+        }
+        if (actionWrap) {
+          actionWrap.classList.remove('hidden');
+          const linkBtn = document.getElementById('btn-android-apk-download');
+          if (linkBtn) linkBtn.setAttribute('href', downloadUrl);
+          const lbl = document.getElementById('android-apk-download-label');
+          if (lbl) lbl.textContent = `Unduh ${cachedLatestApkRelease.apkName}`;
+        }
+        if (typeof showAppToast === 'function') {
+          showAppToast(
+            `Pembaruan APK Tersedia (${latestTag})`,
+            `Versi baru ${cachedLatestApkRelease.apkName} siap dipasang langsung menimpa versi lama tanpa kehilangan data.`,
+            {
+              tone: 'emerald',
+              duration: 9000,
+              dedupeKey: `apk-upd-${latestTag}`,
+              actionLabel: 'Unduh APK',
+              onAction: () => {
+                window.location.href = downloadUrl;
+              }
+            }
+          );
+        }
+      } else {
+        if (statusEl) {
+          statusEl.textContent = `Aplikasi sudah paling baru (${installedVer}).`;
+        }
+        if (actionWrap) actionWrap.classList.add('hidden');
+        if (!silent && typeof showAppToast === 'function') {
+          showAppToast('Versi Sudah Terbaru', `Anda menggunakan FinTrack ${installedVer}.`, { tone: 'emerald', duration: 3500 });
+        }
+      }
+      return cachedLatestApkRelease;
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `Gagal memeriksa GitHub Releases (${err.message || 'Jaringan'}).`;
+      }
+      if (!silent && typeof showAppAlert === 'function') {
+        showAppAlert(`Tidak dapat memeriksa rilis di GitHub (${repo}): ${err.message || err}`);
+      }
+      return null;
+    }
+  }
+
+  async function renderAndroidNativeSettingsUI() {
+    const card = document.getElementById('setting-android-native-card');
+    if (!card) return;
+
+    const native = isAndroidNative();
+    const envBadge = document.getElementById('android-native-env-badge');
+    const notifBadge = document.getElementById('android-notif-perm-badge');
+    const btnNotif = document.getElementById('btn-android-notif-perm');
+    const repoInput = document.getElementById('android-github-repo-input');
+
+    if (repoInput && document.activeElement !== repoInput) {
+      repoInput.value = getAndroidRepoSlug();
+    }
+
+    if (envBadge) {
+      envBadge.textContent = native ? 'Android Native Aktif' : 'Mode Browser / Web PWA';
+      envBadge.className = native
+        ? 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap shrink-0'
+        : 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0';
+    }
+
+    if (native) {
+      const granted = await ensureNativeNotificationPermission(false);
+      if (notifBadge) {
+        notifBadge.textContent = granted ? 'Izin Notifikasi Aktif' : 'Izin Notifikasi Belum Aktif';
+        notifBadge.className = granted
+          ? 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 shrink-0'
+          : 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 shrink-0';
+      }
+      if (btnNotif) btnNotif.classList.toggle('hidden', granted);
+    } else {
+      if (notifBadge) {
+        notifBadge.textContent = 'Khusus APK Android';
+        notifBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-300 shrink-0';
+      }
+      if (btnNotif) btnNotif.classList.add('hidden');
+    }
+  }
+
+  async function requestAndroidNotificationPermissionUI() {
+    if (!isAndroidNative()) {
+      if (typeof showAppAlert === 'function') {
+        showAppAlert('Notifikasi native Android hanya aktif saat aplikasi dipasang melalui APK Android.');
+      }
+      return false;
+    }
+    const granted = await ensureNativeNotificationPermission(true);
+    if (granted) {
+      await ensureNotificationChannels();
+      await syncNativeScheduledNotifications();
+      if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
+      if (typeof showAppToast === 'function') {
+        showAppToast('Notifikasi Android Aktif', 'Pengingat tagihan H-1/H-0, rekonsiliasi mingguan, dan over-budget aktif secara real-time.', { tone: 'emerald', duration: 4000 });
+      }
+    } else if (typeof showAppAlert === 'function') {
+      showAppAlert('Izin notifikasi ditolak. Aktifkan izin notifikasi FinTrack melalui Pengaturan Sistem Android.');
+    }
+    renderAndroidNativeSettingsUI();
+    return granted;
+  }
+
+  async function init() {
+    if (!isAndroidNative()) return;
+
+    await syncStatusBarTheme();
+    await hideSplashIfReady();
+    await drainPendingWidgetTransactions({ skipRender: true, silent: true });
+
+    if (!nativeListenersInitialized) {
+      nativeListenersInitialized = true;
+
+      const App = getPlugin('App');
+      if (App && typeof App.addListener === 'function') {
+        App.addListener('backButton', () => {
+          handleNativeHardwareBack();
+        });
+        App.addListener('appStateChange', async (state) => {
+          if (state && state.isActive) {
+            await drainPendingWidgetTransactions({ skipRender: false, silent: false });
+            await syncWidgetSnapshotNow();
+            if (typeof handleAppReturnCloudSync === 'function') {
+              handleAppReturnCloudSync('capacitor_resume');
+            }
+            if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
+            if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
+            scheduleNotificationSync(400);
+            checkAndroidApkUpdate(true);
+          } else {
+            if (typeof flushPendingCloudPush === 'function') flushPendingCloudPush();
+            await syncWidgetSnapshotNow();
+            await syncNativeScheduledNotifications();
+          }
+        });
+      }
+
+      const Network = getPlugin('Network');
+      if (Network && typeof Network.addListener === 'function') {
+        Network.addListener('networkStatusChange', (status) => {
+          if (status && status.connected && typeof triggerInitialCloudAutoSync === 'function') {
+            triggerInitialCloudAutoSync();
+          }
+        });
+      }
+
+      const LN = getPlugin('LocalNotifications');
+      if (LN && typeof LN.addListener === 'function') {
+        LN.addListener('localNotificationActionPerformed', (evt) => {
+          const extra = evt?.notification?.extra || {};
+          if (extra.action === 'bill' && extra.billId && typeof payRecurringBillQuick === 'function') {
+            setTimeout(() => payRecurringBillQuick(extra.billId), 250);
+          } else if (extra.action === 'reconcile' && typeof switchTab === 'function') {
+            if (typeof clearWeeklyReconcileDeferred === 'function') clearWeeklyReconcileDeferred();
+            setTimeout(() => switchTab('settings'), 200);
+          } else if (extra.action === 'budget' && typeof switchTab === 'function') {
+            setTimeout(() => switchTab('budgets'), 200);
+          }
+        });
+      }
+    }
+
+    await ensureNotificationChannels();
+    // Minta izin notifikasi secara sopan pada Android 13+ saat aplikasi baru dipasang
+    if (localStorage.getItem('vf_android_notif_prompted') !== 'true') {
+      localStorage.setItem('vf_android_notif_prompted', 'true');
+      await ensureNativeNotificationPermission(true);
+    }
+
+    await syncWidgetSnapshotNow();
+    scheduleNotificationSync(600);
+    setTimeout(() => checkAndroidApkUpdate(true), 4500);
+  }
+
+  global.NativeBridge = {
+    isCapacitorNative,
+    isAndroidNative,
+    getPlugin,
+    init,
+    syncStatusBarTheme,
+    hideSplashIfReady,
+    nativeGoogleGetStatus,
+    nativeGoogleSignIn,
+    nativeGoogleGetAccessToken,
+    nativeGoogleSignOut,
+    ensureNativeNotificationPermission,
+    sendNativeImmediateNotification,
+    syncNativeScheduledNotifications,
+    scheduleNotificationSync,
+    saveAndShareExportFile,
+    writeNativeAutoBackup,
+    buildWidgetSnapshotPayload,
+    syncWidgetSnapshotNow,
+    scheduleWidgetSync,
+    drainPendingWidgetTransactions,
+    getAndroidRepoSlug,
+    setAndroidRepoSlug,
+    checkAndroidApkUpdate,
+    renderAndroidNativeSettingsUI,
+    requestAndroidNotificationPermissionUI
+  };
+
+  if (typeof global.saveAndroidRepoSetting !== 'function') {
+    global.saveAndroidRepoSetting = function () {
+      const inp = document.getElementById('android-github-repo-input');
+      if (!inp) return;
+      setAndroidRepoSlug(inp.value);
+    };
+  }
+})(typeof window !== 'undefined' ? window : globalThis);

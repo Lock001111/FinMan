@@ -1410,12 +1410,19 @@ function persistState(triggerAutoBackup = true) {
     }
   }
 
+  if (typeof NativeBridge !== 'undefined') {
+    NativeBridge.scheduleWidgetSync(400);
+  }
+
   if (triggerAutoBackup) {
     if (backupConfig.frequency === 'on_change') {
       createSnapshot('Otomatis (Perubahan Data)', false);
     }
     scheduleFsAutoBackup();
     scheduleCloudAutoPush();
+    if (typeof NativeBridge !== 'undefined') {
+      NativeBridge.scheduleNotificationSync(1200);
+    }
   }
 }
 

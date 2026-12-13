@@ -21,7 +21,7 @@ function getLiveManualAppVersion() {
   if (typeof APP_VERSION !== 'undefined' && APP_VERSION) return String(APP_VERSION);
   const el = typeof document !== 'undefined' ? document.getElementById('app-installed-version') : null;
   if (el && el.textContent) return el.textContent.trim();
-  return 'v1.4.1';
+  return 'v1.5.0';
 }
 
 /**
@@ -808,7 +808,7 @@ function buildManualBookPdfPackage(edition = 'full') {
     ? PDF_PAGE_MARGINS
     : { top: 24, left: 14, right: 14, bottom: 20 };
 
-  const cleanVersionSlug = String(meta.version || 'v1.4.1').replace(/[^a-zA-Z0-9._-]/g, '');
+  const cleanVersionSlug = String(meta.version || 'v1.5.0').replace(/[^a-zA-Z0-9._-]/g, '');
   const title = `Manual Book FinTrack — ${isCompact ? 'Versi Ringkas (Compact)' : 'Versi Lengkap (Detail)'}`;
   const subtitle = `Versi Aplikasi: ${meta.version}  •  Diperbarui Otomatis: ${meta.generatedAt}`;
 
@@ -1058,10 +1058,33 @@ function renderManualBookPreviewTableBody(state, tableWrap) {
   `;
 }
 
-function downloadManualBookPdf(edition = null) {
+async function downloadManualBookPdf(edition = null) {
   const targetEdition = (edition === 'full' || edition === 'compact') ? edition : activeManualBookEdition;
   const pkg = buildManualBookPdfPackage(targetEdition);
   if (!pkg || !pkg.doc) return;
+
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    try {
+      const buf = pkg.doc.output('arraybuffer');
+      const res = await NativeBridge.saveAndShareExportFile(pkg.filename, buf, {
+        title: pkg.title || 'Buku Panduan FinTrack',
+        dialogTitle: 'Simpan / Bagikan Manual Book PDF'
+      });
+      if (typeof showAppToast === 'function') {
+        showAppToast(
+          'Manual Book PDF Disimpan',
+          `${pkg.filename} (${pkg.docData.editionLabel}) tersimpan di ${res?.locationText || 'Documents/FinTrack'}.`,
+          { tone: 'emerald', duration: 4500 }
+        );
+      }
+      return;
+    } catch (err) {
+      console.error('Gagal menyimpan Manual Book PDF di Android:', err);
+      if (typeof showAppAlert === 'function') showAppAlert('Gagal menyimpan Manual Book PDF ke perangkat.');
+      return;
+    }
+  }
+
   pkg.doc.save(pkg.filename);
   if (typeof showAppToast === 'function') {
     showAppToast(

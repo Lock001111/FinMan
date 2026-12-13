@@ -1,7 +1,7 @@
 // ==================== PWA Install/Update Engine, Lifecycle Sync & Mobile In-App Numpad ====================
 
 // ==================== PWA INSTALLATION & UPDATE ENGINE ====================
-const APP_VERSION = 'v1.4.1';
+const APP_VERSION = 'v1.5.0';
 
 let deferredInstallPrompt = null;
 let pwaWaitingWorker = null;
@@ -134,7 +134,9 @@ function safeSwUpdate(reg) {
   }
 }
 
-if ('serviceWorker' in navigator) {
+const isRunningNativeAndroid = () => (typeof NativeBridge !== 'undefined' && typeof NativeBridge.isAndroidNative === 'function' && NativeBridge.isAndroidNative());
+
+if ('serviceWorker' in navigator && !isRunningNativeAndroid()) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((registration) => {
       fetchAppVersionFromSW();
@@ -306,6 +308,11 @@ async function fetchAppVersionFromSW(options = {}) {
   const installedVer = getEffectiveInstalledVersion();
   setText('app-installed-version', installedVer);
 
+  // Di APK Android Native tidak memakai sw.js web; pembaruan APK dicek via GitHub Releases
+  if (isRunningNativeAndroid()) {
+    return installedVer;
+  }
+
   if (activeSwVersionCheckPromise) {
     return activeSwVersionCheckPromise;
   }
@@ -384,6 +391,14 @@ async function confirmExitApp() {
   isExitingApplication = true;
   closeExitConfirmModal();
 
+  const capAppPlugin = (typeof window !== 'undefined' && window.Capacitor && window.Capacitor.Plugins)
+    ? window.Capacitor.Plugins.App
+    : null;
+  if (capAppPlugin && typeof capAppPlugin.exitApp === 'function') {
+    capAppPlugin.exitApp();
+    return;
+  }
+
   if (window.navigator && window.navigator.app && window.navigator.app.exitApp) {
     window.navigator.app.exitApp();
     return;
@@ -408,16 +423,18 @@ document.addEventListener('visibilitychange', () => {
       } else if (isGdriveSessionActive()) {
         autoPullFromCloud();
       }
-      const nowMs = Date.now();
-      if (nowMs - lastSwVersionCheckAt > 60 * 1000) {
-        lastSwVersionCheckAt = nowMs;
-        fetchAppVersionFromSW().then((ver) => {
-          if (ver && 'serviceWorker' in navigator) {
-            navigator.serviceWorker.getRegistration().then((reg) => {
-              return safeSwUpdate(reg);
-            }).catch(() => {});
-          }
-        }).catch(() => {});
+      if (!isRunningNativeAndroid()) {
+        const nowMs = Date.now();
+        if (nowMs - lastSwVersionCheckAt > 60 * 1000) {
+          lastSwVersionCheckAt = nowMs;
+          fetchAppVersionFromSW().then((ver) => {
+            if (ver && 'serviceWorker' in navigator) {
+              navigator.serviceWorker.getRegistration().then((reg) => {
+                return safeSwUpdate(reg);
+              }).catch(() => {});
+            }
+          }).catch(() => {});
+        }
       }
     }
     if (typeof checkDueRecurringNotifications === 'function') {

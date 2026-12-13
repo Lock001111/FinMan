@@ -464,6 +464,11 @@ function applyThemeSettings() {
     metaTheme.setAttribute('content', isDark ? '#0f172a' : '#059669');
   }
 
+  if (typeof NativeBridge !== 'undefined') {
+    NativeBridge.syncStatusBarTheme();
+    NativeBridge.scheduleWidgetSync(200);
+  }
+
   updateGlobalPrivacyUI();
 }
 

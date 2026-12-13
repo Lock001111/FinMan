@@ -1,0 +1,12 @@
+node_modules/
+www/
+dist/
+.env
+*.jks
+*.keystore
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+.DS_Store

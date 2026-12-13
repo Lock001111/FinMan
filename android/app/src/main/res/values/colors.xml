@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#059669</color>
+    <color name="colorPrimaryDark">#047857</color>
+    <color name="colorAccent">#10B981</color>
+    <color name="emerald_50">#ECFDF5</color>
+    <color name="emerald_100">#D1FAE5</color>
+    <color name="emerald_600">#059669</color>
+    <color name="emerald_700">#047857</color>
+    <color name="emerald_900">#064E3B</color>
+    <color name="rose_600">#E11D48</color>
+    <color name="blue_600">#2563EB</color>
+    <color name="amber_600">#D97706</color>
+    <color name="widget_surface_light">#FFFFFF</color>
+    <color name="widget_surface_card_light">#F8FAFC</color>
+    <color name="widget_text_primary_light">#0F172A</color>
+    <color name="widget_text_muted_light">#64748B</color>
+    <color name="widget_border_light">#CBD5E1</color>
+    <color name="widget_surface_dark">#0F172A</color>
+    <color name="widget_surface_card_dark">#1E293B</color>
+    <color name="widget_text_primary_dark">#F8FAFC</color>
+    <color name="widget_text_muted_dark">#94A3B8</color>
+    <color name="widget_border_dark">#334155</color>
+</resources>

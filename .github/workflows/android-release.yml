@@ -1,0 +1,158 @@
+name: Build & Release FinTrack Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'android/**'
+      - 'js/**'
+      - 'index.html'
+      - 'manifest.json'
+      - 'sw.js'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'scripts/**'
+  workflow_dispatch:
+    inputs:
+      bump_type:
+        description: 'Jenis kenaikan versi saat rilis manual'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-release:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install NPM Dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Auto-Version & Sync Version Files
+        id: ver
+        run: |
+          BUMP="${{ github.event.inputs.bump_type || 'auto' }}"
+          if [ "$BUMP" = "patch" ] || [ "$BUMP" = "minor" ] || [ "$BUMP" = "major" ]; then
+            node scripts/version-manager.mjs --bump "$BUMP"
+          else
+            node scripts/version-manager.mjs --auto-ci
+          fi
+        env:
+          GITHUB_OUTPUT: ${{ github.output }}
+
+      - name: Commit Auto-Bumped Version Files
+        if: steps.ver.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): auto-bump version to ${{ steps.ver.outputs.tag }} [skip ci]"
+            git push
+          fi
+
+      - name: Prepare Web Assets & Sync Capacitor Android
+        run: npm run cap:sync
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK & Gradle Cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode Release Keystore (Jika Secrets Dikonfigurasi)
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/fintrack-release.jks"
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Make Gradlew Executable
+        run: chmod +x android/gradlew
+
+      - name: Build Signed Release APK
+        if: steps.keystore.outputs.has_keystore == 'true'
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/fintrack-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Build Debug Fallback APK (Keystore Secret Belum Diisi)
+        if: steps.keystore.outputs.has_keystore != 'true'
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Collect & Version APK Artifact
+        id: apk
+        run: |
+          mkdir -p release-output
+          TAG="${{ steps.ver.outputs.tag }}"
+          VER="${{ steps.ver.outputs.version }}"
+          OUT_NAME="FinTrack-${TAG}.apk"
+          if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
+            SRC_APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            SIGN_MODE="Signed Release Keystore (Siap update menimpa APK lama tanpa uninstall)"
+          else
+            SRC_APK=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            SIGN_MODE="Debug Signature (Isi 4 GitHub Secrets keystore agar Release APK resmi)"
+          fi
+          cp "$SRC_APK" "release-output/${OUT_NAME}"
+          sha256sum "release-output/${OUT_NAME}" > "release-output/${OUT_NAME}.sha256"
+          echo "apk_path=release-output/${OUT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha_path=release-output/${OUT_NAME}.sha256" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${OUT_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sign_mode=${SIGN_MODE}" >> "$GITHUB_OUTPUT"
+
+      - name: Create Git Tag & Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: FinTrack Android ${{ steps.ver.outputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## FinTrack Android ${{ steps.ver.outputs.tag }} (versionCode: `${{ steps.ver.outputs.version_code }}`)
+
+            - **Unduh APK**: Klik berkas `${{ steps.apk.outputs.apk_name }}` pada bagian Assets di bawah.
+            - **Package ID**: `com.fintrack.finance`
+            - **Mode Tanda Tangan**: ${{ steps.apk.outputs.sign_mode }}
+            - **Pembaruan In-Place**: Selama ditandatangani dengan keystore yang sama, memasang APK versi baru akan langsung memperbarui aplikasi tanpa menghapus data transaksi lokal Anda.
+          files: |
+            ${{ steps.apk.outputs.apk_path }}
+            ${{ steps.apk.outputs.sha_path }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

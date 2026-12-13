@@ -1401,7 +1401,7 @@ function renderExportPreviewModal() {
           </div>
           <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
             <span class="text-[10px] text-slate-500 font-semibold block">Versi Sinkron</span>
-            <strong class="text-sm text-slate-900">${escapeHtml(md.meta?.version || 'v1.4.1')}</strong>
+            <strong class="text-sm text-slate-900">${escapeHtml(md.meta?.version || 'v1.5.0')}</strong>
           </div>
         </div>
       `;
@@ -1964,11 +1964,32 @@ function backToExportOptionsFromPreview() {
   lucide.createIcons();
 }
 
-function confirmDownloadPreparedExport() {
+async function confirmDownloadPreparedExport() {
   const state = pendingExportPreviewState;
   if (!state) return;
 
   try {
+    if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+      let binaryData = null;
+      if (state.format === 'excel' && state.workbook) {
+        binaryData = XLSX.write(state.workbook, { bookType: 'xlsx', type: 'array' });
+      } else if (state.format === 'pdf' && state.doc) {
+        binaryData = state.doc.output('arraybuffer');
+      }
+      if (binaryData) {
+        const res = await NativeBridge.saveAndShareExportFile(state.filename, binaryData, {
+          title: state.title || state.filename,
+          dialogTitle: 'Simpan / Bagikan Laporan FinTrack'
+        });
+        showAppToast('Ekspor Berhasil', `File "${state.filename}" disimpan di ${res?.locationText || 'Documents/FinTrack'}.`, {
+          tone: 'emerald',
+          duration: 5000
+        });
+        closeExportPreviewModal();
+        return;
+      }
+    }
+
     if (state.format === 'excel' && state.workbook) {
       XLSX.writeFile(state.workbook, state.filename);
     } else if (state.format === 'pdf' && state.doc) {

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/widget_bg_light"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="8dp">
+        <ImageView android:layout_width="22dp" android:layout_height="22dp" android:contentDescription="@string/app_name" android:src="@mipmap/ic_launcher_round" />
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Transaksi Bulan Ini" android:textColor="#0F172A" android:textSize="13sp" android:textStyle="bold" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Desember • 24 transaksi" android:textColor="#64748B" android:textSize="10sp" />
+        </LinearLayout>
+        <TextView android:layout_width="wrap_content" android:layout_height="28dp" android:background="@drawable/widget_btn_primary" android:gravity="center" android:paddingStart="10dp" android:paddingEnd="10dp" android:text="+ Catat" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="4dp" android:background="@drawable/widget_card_light" android:gravity="center_vertical" android:orientation="horizontal" android:padding="8dp">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Makan Siang" android:textColor="#0F172A" android:textSize="11sp" android:textStyle="bold" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="13 Des • Dompet Tunai" android:textColor="#64748B" android:textSize="9sp" />
+        </LinearLayout>
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="-Rp 35.000" android:textColor="#E11D48" android:textSize="11sp" android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="4dp" android:background="@drawable/widget_card_light" android:gravity="center_vertical" android:orientation="horizontal" android:padding="8dp">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Belanja Bulanan" android:textColor="#0F172A" android:textSize="11sp" android:textStyle="bold" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="12 Des • BCA Utama" android:textColor="#64748B" android:textSize="9sp" />
+        </LinearLayout>
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="-Rp 420.000" android:textColor="#E11D48" android:textSize="11sp" android:textStyle="bold" />
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/widget_card_light" android:gravity="center_vertical" android:orientation="horizontal" android:padding="8dp">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Gaji Bulanan" android:textColor="#0F172A" android:textSize="11sp" android:textStyle="bold" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="01 Des • BCA Utama" android:textColor="#64748B" android:textSize="9sp" />
+        </LinearLayout>
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="+Rp 12.500.000" android:textColor="#059669" android:textSize="11sp" android:textStyle="bold" />
+    </LinearLayout>
+</LinearLayout>

@@ -486,10 +486,17 @@ function toggleRecurringNotification(id, event) {
   persistState(true);
   renderRecurringBillsWidget();
 
-  // Minta izin notifikasi browser jika baru diaktifkan lalu langsung cek pengingat khusus tagihan ini
+  // Minta izin notifikasi jika baru diaktifkan lalu langsung cek pengingat & perbarui jadwal native Android
   if (item.notify) {
     const checkOpts = { forceBillId: item.id };
-    if ('Notification' in window && Notification.permission === 'default') {
+    if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+      NativeBridge.ensureNativeNotificationPermission(true).then(() => {
+        NativeBridge.scheduleNotificationSync(200);
+        checkDueRecurringNotifications(checkOpts);
+      }).catch(() => {
+        checkDueRecurringNotifications(checkOpts);
+      });
+    } else if ('Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission().then(() => {
         checkDueRecurringNotifications(checkOpts);
       }).catch(() => {
@@ -498,6 +505,8 @@ function toggleRecurringNotification(id, event) {
     } else {
       checkDueRecurringNotifications(checkOpts);
     }
+  } else if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    NativeBridge.scheduleNotificationSync(200);
   }
 }
 
@@ -1746,6 +1755,14 @@ async function sendSystemNotification(title, body, tag, options = {}) {
     return false;
   }
 
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    return await NativeBridge.sendNativeImmediateNotification(title, body, {
+      tag,
+      requestPermission: Boolean(options && options.requestPermission),
+      extra: options && options.extra ? options.extra : undefined
+    });
+  }
+
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
   try {
     if ('serviceWorker' in navigator) {
@@ -1849,11 +1866,18 @@ async function checkDueRecurringNotifications(options = {}) {
     };
 
     const existingLog = notifLog[itemId];
+    const hasNativeOrBrowserPerm = (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative())
+      ? await NativeBridge.ensureNativeNotificationPermission(false)
+      : (typeof Notification !== 'undefined' && Notification.permission === 'granted');
+
     if (!isForced && existingLog && existingLog.key === notifKey) {
       // Jika toast in-app hari ini sudah tercatat tetapi notifikasi sistem belum pernah terkirim (mis. izin baru aktif atau tertahan), kirim notifikasi sistem 1x
-      if (!existingLog.sysSent && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      if (!existingLog.sysSent && hasNativeOrBrowserPerm) {
         const copy = buildNotifCopy();
-        const sysDelivered = await sendSystemNotification(copy.title, copy.body, `fintrack-rec-${item.id}`, { renotify: false });
+        const sysDelivered = await sendSystemNotification(copy.title, copy.body, `fintrack-rec-${item.id}`, {
+          renotify: false,
+          extra: { action: 'bill', billId: String(item.id) }
+        });
         if (sysDelivered) {
           existingLog.sysSent = true;
           logChanged = true;
@@ -1872,7 +1896,7 @@ async function checkDueRecurringNotifications(options = {}) {
       copy.body,
       item,
       copy.tone,
-      { renotify: isForced }
+      { renotify: isForced, extra: { action: 'bill', billId: String(item.id) } }
     );
     if (sysDelivered) {
       notifLog[itemId].sysSent = true;
@@ -1892,6 +1916,9 @@ function clearWeeklyReconcileDeferred() {
   try {
     localStorage.removeItem(WEEKLY_RECONCILE_DEFERRED_KEY);
   } catch (_) {}
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    NativeBridge.scheduleNotificationSync(300);
+  }
 }
 
 function skipWeeklyReconcileToday(dateInput = new Date()) {
@@ -1902,6 +1929,9 @@ function skipWeeklyReconcileToday(dateInput = new Date()) {
     localStorage.setItem(WEEKLY_RECONCILE_NOTIF_KEY, targetStr);
     localStorage.setItem(WEEKLY_RECONCILE_DEFERRED_KEY, targetStr);
   } catch (_) {}
+  if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
+    NativeBridge.scheduleNotificationSync(300);
+  }
   if (typeof showAppToast === 'function') {
     showAppToast(
       'Rekonsiliasi Dilewati Hari Ini',

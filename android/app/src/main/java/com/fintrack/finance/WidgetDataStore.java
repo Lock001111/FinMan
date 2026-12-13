@@ -1,0 +1,383 @@
+package com.fintrack.finance;
+
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public final class WidgetDataStore {
+    public static final String PREFS_NAME = "fintrack_widget_store";
+    private static final String KEY_SNAPSHOT_JSON = "snapshot_json";
+    private static final String KEY_PENDING_TX_JSON = "pending_widget_transactions";
+    private static final String KEY_CFG_PREFIX = "widget_cfg_";
+
+    private WidgetDataStore() {}
+
+    public static SharedPreferences getPrefs(Context context) {
+        return context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static void saveSnapshot(Context context, String jsonString) {
+        if (jsonString == null || jsonString.trim().isEmpty()) return;
+        getPrefs(context).edit().putString(KEY_SNAPSHOT_JSON, jsonString).apply();
+        refreshAllWidgets(context);
+    }
+
+    public static JSONObject loadSnapshot(Context context) {
+        String raw = getPrefs(context).getString(KEY_SNAPSHOT_JSON, "");
+        if (raw == null || raw.trim().isEmpty()) {
+            return createEmptySnapshot();
+        }
+        try {
+            return new JSONObject(raw);
+        } catch (Exception e) {
+            return createEmptySnapshot();
+        }
+    }
+
+    private static JSONObject createEmptySnapshot() {
+        JSONObject root = new JSONObject();
+        try {
+            JSONObject metrics = new JSONObject();
+            metrics.put("cycleLabel", "Siklus Bulan Ini");
+            metrics.put("income", 0d);
+            metrics.put("expense", 0d);
+            metrics.put("net", 0d);
+            metrics.put("cashBalance", 0d);
+            metrics.put("todaySpend", 0d);
+            metrics.put("dailyAvg", 0d);
+            metrics.put("expenseRatioPct", 0d);
+            metrics.put("txCount", 0);
+            root.put("metrics", metrics);
+            root.put("accounts", new JSONArray());
+            root.put("categories", new JSONArray());
+            root.put("transactions", new JSONArray());
+            root.put("quickTemplates", new JSONArray());
+            root.put("topExpenseCategories", new JSONArray());
+            root.put("txPreferences", new JSONObject());
+            root.put("darkMode", false);
+            root.put("privacyMasked", false);
+        } catch (Exception ignored) {}
+        return root;
+    }
+
+    public static JSONObject getWidgetConfig(Context context, int appWidgetId, String defaultType) {
+        String raw = getPrefs(context).getString(KEY_CFG_PREFIX + appWidgetId, "");
+        if (raw != null && !raw.trim().isEmpty()) {
+            try {
+                return new JSONObject(raw);
+            } catch (Exception ignored) {}
+        }
+        return createDefaultConfig(defaultType);
+    }
+
+    public static JSONObject createDefaultConfig(String widgetType) {
+        JSONObject cfg = new JSONObject();
+        String type = widgetType != null ? widgetType : "summary";
+        try {
+            cfg.put("widgetType", type);
+            if ("transactions".equals(type)) {
+                cfg.put("showSummary", false);
+                cfg.put("showCashBalance", false);
+                cfg.put("showTodaySpend", false);
+                cfg.put("showTransactions", true);
+                cfg.put("showAnalysis", false);
+            } else if ("analysis".equals(type)) {
+                cfg.put("showSummary", false);
+                cfg.put("showCashBalance", false);
+                cfg.put("showTodaySpend", false);
+                cfg.put("showTransactions", false);
+                cfg.put("showAnalysis", true);
+            } else {
+                cfg.put("showSummary", true);
+                cfg.put("showCashBalance", true);
+                cfg.put("showTodaySpend", true);
+                cfg.put("showTransactions", false);
+                cfg.put("showAnalysis", false);
+            }
+            cfg.put("txFilter", "all");
+            cfg.put("maxItems", 5);
+            cfg.put("theme", "auto");
+            cfg.put("privacyMask", "follow");
+        } catch (Exception ignored) {}
+        return cfg;
+    }
+
+    public static void saveWidgetConfig(Context context, int appWidgetId, JSONObject config) {
+        if (config == null) return;
+        getPrefs(context).edit().putString(KEY_CFG_PREFIX + appWidgetId, config.toString()).apply();
+    }
+
+    public static void deleteWidgetConfigs(Context context, int[] appWidgetIds) {
+        if (appWidgetIds == null || appWidgetIds.length == 0) return;
+        SharedPreferences.Editor ed = getPrefs(context).edit();
+        for (int id : appWidgetIds) {
+            ed.remove(KEY_CFG_PREFIX + id);
+        }
+        ed.apply();
+    }
+
+    public static String getTodayLocalDateStr() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+
+    public static synchronized void enqueuePendingTransaction(
+            Context context,
+            JSONObject txObj,
+            String accountName,
+            String toAccountName,
+            String categoryName
+    ) {
+        if (txObj == null) return;
+        SharedPreferences prefs = getPrefs(context);
+        JSONArray queue;
+        try {
+            String rawQ = prefs.getString(KEY_PENDING_TX_JSON, "[]");
+            queue = new JSONArray(rawQ);
+        } catch (Exception e) {
+            queue = new JSONArray();
+        }
+        queue.put(txObj);
+
+        JSONObject snap = loadSnapshot(context);
+        try {
+            JSONObject metrics = snap.optJSONObject("metrics");
+            if (metrics == null) metrics = new JSONObject();
+
+            String type = txObj.optString("type", "expense");
+            double amount = txObj.optDouble("amount", 0d);
+            double adminFee = txObj.optDouble("adminFee", 0d);
+            String txDate = txObj.optString("date", getTodayLocalDateStr());
+            String accId = txObj.optString("accountId", "");
+            String toAccId = txObj.optString("toAccountId", "");
+            String catId = txObj.optString("categoryId", "");
+            String subcat = txObj.optString("subcategory", "");
+
+            double inc = metrics.optDouble("income", 0d);
+            double exp = metrics.optDouble("expense", 0d);
+            double cash = metrics.optDouble("cashBalance", 0d);
+            double todaySpend = metrics.optDouble("todaySpend", 0d);
+            int txCount = metrics.optInt("txCount", 0);
+
+            if ("income".equals(type)) {
+                inc += amount;
+                cash += amount;
+            } else if ("expense".equals(type)) {
+                exp += amount;
+                cash -= amount;
+                if (getTodayLocalDateStr().equals(txDate)) {
+                    todaySpend += amount;
+                }
+            } else if ("transfer".equals(type)) {
+                cash -= adminFee;
+                if (adminFee > 0) {
+                    exp += adminFee;
+                    if (getTodayLocalDateStr().equals(txDate)) {
+                        todaySpend += adminFee;
+                    }
+                }
+            }
+
+            metrics.put("income", inc);
+            metrics.put("expense", exp);
+            metrics.put("net", inc - exp);
+            metrics.put("cashBalance", cash);
+            metrics.put("todaySpend", todaySpend);
+            metrics.put("txCount", txCount + 1);
+            double ratio = inc > 0d ? Math.min(999d, (exp / inc) * 100d) : (exp > 0d ? 100d : 0d);
+            metrics.put("expenseRatioPct", ratio);
+            snap.put("metrics", metrics);
+
+            // Prepend to widget transactions array
+            JSONObject widgetTx = new JSONObject();
+            widgetTx.put("id", txObj.optString("id"));
+            widgetTx.put("type", type);
+            widgetTx.put("amount", amount);
+            widgetTx.put("adminFee", adminFee);
+            widgetTx.put("date", txDate);
+            widgetTx.put("accountId", accId);
+            widgetTx.put("accountName", accountName != null ? accountName : "");
+            widgetTx.put("toAccountId", toAccId);
+            widgetTx.put("toAccountName", toAccountName != null ? toAccountName : "");
+            widgetTx.put("categoryId", catId);
+            widgetTx.put("categoryName", categoryName != null ? categoryName : ("transfer".equals(type) ? "Transfer" : "Transaksi"));
+            widgetTx.put("subcategory", subcat);
+            widgetTx.put("note", txObj.optString("note", ""));
+
+            JSONArray oldTxs = snap.optJSONArray("transactions");
+            JSONArray nextTxs = new JSONArray();
+            nextTxs.put(widgetTx);
+            if (oldTxs != null) {
+                int cap = Math.min(oldTxs.length(), 39);
+                for (int i = 0; i < cap; i++) {
+                    nextTxs.put(oldTxs.get(i));
+                }
+            }
+            snap.put("transactions", nextTxs);
+
+            // Optimistically update topExpenseCategories for expense transactions
+            if ("expense".equals(type) && catId != null && !catId.isEmpty()) {
+                JSONArray topCats = snap.optJSONArray("topExpenseCategories");
+                List<JSONObject> catList = new ArrayList<>();
+                boolean updated = false;
+                if (topCats != null) {
+                    for (int i = 0; i < topCats.length(); i++) {
+                        JSONObject item = topCats.optJSONObject(i);
+                        if (item == null) continue;
+                        if (catId.equals(item.optString("categoryId")) || (categoryName != null && categoryName.equals(item.optString("name")))) {
+                            item.put("amount", item.optDouble("amount", 0d) + amount);
+                            updated = true;
+                        }
+                        catList.add(item);
+                    }
+                }
+                if (!updated) {
+                    JSONObject added = new JSONObject();
+                    added.put("categoryId", catId);
+                    added.put("name", categoryName != null && !categoryName.isEmpty() ? categoryName : "Lainnya");
+                    added.put("amount", amount);
+                    catList.add(added);
+                }
+                Collections.sort(catList, (a, b) -> Double.compare(b.optDouble("amount", 0d), a.optDouble("amount", 0d)));
+                JSONArray sortedCats = new JSONArray();
+                for (int i = 0; i < Math.min(catList.size(), 6); i++) {
+                    JSONObject item = catList.get(i);
+                    double pct = exp > 0d ? (item.optDouble("amount", 0d) / exp) * 100d : 0d;
+                    item.put("pct", Math.round(pct));
+                    sortedCats.put(item);
+                }
+                snap.put("topExpenseCategories", sortedCats);
+            }
+        } catch (Exception ignored) {}
+
+        prefs.edit()
+                .putString(KEY_PENDING_TX_JSON, queue.toString())
+                .putString(KEY_SNAPSHOT_JSON, snap.toString())
+                .apply();
+
+        refreshAllWidgets(context);
+    }
+
+    public static synchronized JSONArray getPendingTransactions(Context context) {
+        String raw = getPrefs(context).getString(KEY_PENDING_TX_JSON, "[]");
+        try {
+            return new JSONArray(raw);
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    public static synchronized void ackPendingTransactions(Context context, List<String> ackIds) {
+        if (ackIds == null || ackIds.isEmpty()) return;
+        Set<String> ackSet = new HashSet<>(ackIds);
+        JSONArray cur = getPendingTransactions(context);
+        JSONArray remaining = new JSONArray();
+        for (int i = 0; i < cur.length(); i++) {
+            JSONObject obj = cur.optJSONObject(i);
+            if (obj == null) continue;
+            String id = obj.optString("id", "");
+            String wid = obj.optString("widgetTxId", "");
+            if (!ackSet.contains(id) && !ackSet.contains(wid)) {
+                remaining.put(obj);
+            }
+        }
+        getPrefs(context).edit().putString(KEY_PENDING_TX_JSON, remaining.toString()).apply();
+    }
+
+    public static boolean resolveDarkTheme(Context context, JSONObject cfg, JSONObject snap) {
+        String pref = cfg != null ? cfg.optString("theme", "auto") : "auto";
+        if ("dark".equals(pref)) return true;
+        if ("light".equals(pref)) return false;
+        if (snap != null && snap.optBoolean("darkMode", false)) return true;
+        int uiMode = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return uiMode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    public static boolean resolvePrivacyMask(JSONObject cfg, JSONObject snap) {
+        String mode = cfg != null ? cfg.optString("privacyMask", "follow") : "follow";
+        if ("hide".equals(mode)) return true;
+        if ("show".equals(mode)) return false;
+        return snap != null && snap.optBoolean("privacyMasked", false);
+    }
+
+    public static String formatRupiah(double amount, boolean masked) {
+        if (masked) return "Rp ••••••";
+        long rounded = Math.round(amount);
+        DecimalFormatSymbols syms = new DecimalFormatSymbols(Locale.US);
+        syms.setGroupingSeparator('.');
+        DecimalFormat df = new DecimalFormat("#,##0", syms);
+        if (rounded < 0) {
+            return "-Rp " + df.format(Math.abs(rounded));
+        }
+        return "Rp " + df.format(rounded);
+    }
+
+    public static String formatSignedRupiah(String type, double amount, boolean masked) {
+        if (masked) return "Rp ••••••";
+        String base = formatRupiah(Math.abs(amount), false);
+        if ("income".equals(type)) return "+" + base;
+        if ("expense".equals(type)) return "-" + base;
+        return base;
+    }
+
+    public static String formatShortDate(String dateStr) {
+        if (dateStr == null || dateStr.length() < 10) return "";
+        String[] months = {"Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"};
+        try {
+            int m = Integer.parseInt(dateStr.substring(5, 7));
+            int d = Integer.parseInt(dateStr.substring(8, 10));
+            String mLabel = (m >= 1 && m <= 12) ? months[m - 1] : dateStr.substring(5, 7);
+            return String.format(Locale.US, "%02d %s", d, mLabel);
+        } catch (Exception e) {
+            return dateStr;
+        }
+    }
+
+    public static void refreshAllWidgets(Context context) {
+        Context appCtx = context.getApplicationContext();
+        AppWidgetManager mgr = AppWidgetManager.getInstance(appCtx);
+
+        ComponentName[] providers = new ComponentName[]{
+                new ComponentName(appCtx, FinTrackSummaryWidgetProvider.class),
+                new ComponentName(appCtx, FinTrackTransactionsWidgetProvider.class),
+                new ComponentName(appCtx, FinTrackAnalysisWidgetProvider.class)
+        };
+
+        for (ComponentName cn : providers) {
+            int[] ids = mgr.getAppWidgetIds(cn);
+            if (ids != null && ids.length > 0) {
+                if (FinTrackTransactionsWidgetProvider.class.getName().equals(cn.getClassName())) {
+                    mgr.notifyAppWidgetViewDataChanged(ids, R.id.widget_tx_list);
+                }
+                Intent intent = new Intent(appCtx, getProviderClass(cn.getClassName()));
+                intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
+                intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
+                appCtx.sendBroadcast(intent);
+            }
+        }
+    }
+
+    private static Class<?> getProviderClass(String className) {
+        if (FinTrackTransactionsWidgetProvider.class.getName().equals(className)) {
+            return FinTrackTransactionsWidgetProvider.class;
+        }
+        if (FinTrackAnalysisWidgetProvider.class.getName().equals(className)) {
+            return FinTrackAnalysisWidgetProvider.class;
+        }
+        return FinTrackSummaryWidgetProvider.class;
+    }
+}
