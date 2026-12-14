@@ -585,16 +585,18 @@
         subcategories: Array.isArray(c.subcategories) ? c.subcategories : []
       }));
 
-    const widgetTpls = tplList.slice(0, 10).map(tpl => ({
+    const widgetTpls = tplList.slice(0, 20).map(tpl => ({
       id: String(tpl.id || ''),
       name: String(tpl.name || ''),
       type: String(tpl.type || 'expense'),
       amount: parseFloat(tpl.amount) || 0,
+      adminFee: parseFloat(tpl.adminFee) || 0,
       accountId: String(tpl.accountId || ''),
       toAccountId: tpl.toAccountId ? String(tpl.toAccountId) : '',
       categoryId: String(tpl.categoryId || ''),
       subcategory: String(tpl.subcategory || ''),
-      note: String(tpl.note || '')
+      note: String(tpl.note || ''),
+      tags: Array.isArray(tpl.tags) ? tpl.tags : []
     }));
 
     const globalMask = typeof isGlobalPrivacyActive === 'function'
@@ -625,6 +627,34 @@
     };
   }
 
+  async function syncCloudConfigNow() {
+    if (!isAndroidNative()) return false;
+    const bridge = getPlugin('FinTrackWidgetBridge');
+    if (!bridge) return false;
+    try {
+      const sessionActive = typeof isGdriveSessionActive === 'function'
+        ? isGdriveSessionActive()
+        : Boolean(localStorage.getItem('vf_gdrive_session_last_active'));
+      const pin = typeof getGdrivePin === 'function'
+        ? getGdrivePin()
+        : (localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+      if (sessionActive && pin && typeof bridge.syncCloudConfig === 'function') {
+        const lastMod = parseInt(
+          localStorage.getItem('vf_last_cloud_file_modified_at') || localStorage.getItem('vf_last_sync_timestamp') || '0',
+          10
+        ) || 0;
+        await bridge.syncCloudConfig({ pin, lastModifiedAt: lastMod });
+        return true;
+      } else if (typeof bridge.clearCloudConfig === 'function') {
+        await bridge.clearCloudConfig();
+        return true;
+      }
+    } catch (err) {
+      console.warn('Gagal menyinkronkan konfigurasi cloud widget:', err);
+    }
+    return false;
+  }
+
   async function syncWidgetSnapshotNow() {
     if (!isAndroidNative()) return false;
     const bridge = getPlugin('FinTrackWidgetBridge');
@@ -632,6 +662,7 @@
     try {
       const payload = buildWidgetSnapshotPayload();
       await bridge.syncSnapshot({ snapshot: JSON.stringify(payload) });
+      await syncCloudConfigNow();
       return true;
     } catch (err) {
       console.warn('Gagal menyinkronkan widget snapshot:', err);
@@ -990,12 +1021,54 @@
     return granted;
   }
 
+  let pendingLaunchTab = '';
+
+  function normalizeLaunchTabName(rawTab) {
+    const t = String(rawTab || '').trim().toLowerCase();
+    const allowed = new Set(['dashboard', 'transactions', 'analysis', 'trends', 'budgets', 'settings']);
+    return allowed.has(t) ? t : '';
+  }
+
+  function handleDeepLinkTab(tabName) {
+    const cleanTab = normalizeLaunchTabName(tabName);
+    if (!cleanTab) return false;
+    if (typeof switchTab === 'function' && document.getElementById(`view-${cleanTab}`)) {
+      pendingLaunchTab = '';
+      setTimeout(() => {
+        if (typeof switchTab === 'function') switchTab(cleanTab, false);
+      }, 40);
+      return true;
+    }
+    pendingLaunchTab = cleanTab;
+    return false;
+  }
+
+  function applyPendingLaunchTab() {
+    if (!pendingLaunchTab) return false;
+    const t = pendingLaunchTab;
+    pendingLaunchTab = '';
+    return handleDeepLinkTab(t);
+  }
+
   async function init() {
-    if (!isAndroidNative()) return;
+    try {
+      document.documentElement.classList.add('ft-native-android');
+      if (document.body) document.body.classList.add('ft-native-android');
+    } catch (_) {}
 
     await syncStatusBarTheme();
     await hideSplashIfReady();
     await drainPendingWidgetTransactions({ skipRender: true, silent: true });
+
+    try {
+      const bridge = getPlugin('FinTrackWidgetBridge');
+      if (bridge && typeof bridge.getLaunchTab === 'function') {
+        const launchRes = await bridge.getLaunchTab();
+        if (launchRes && launchRes.tab) {
+          handleDeepLinkTab(launchRes.tab);
+        }
+      }
+    } catch (_) {}
 
     if (!nativeListenersInitialized) {
       nativeListenersInitialized = true;
@@ -1007,10 +1080,19 @@
         });
         App.addListener('appStateChange', async (state) => {
           if (state && state.isActive) {
+            try {
+              const bridge = getPlugin('FinTrackWidgetBridge');
+              if (bridge && typeof bridge.getLaunchTab === 'function') {
+                const launchRes = await bridge.getLaunchTab();
+                if (launchRes && launchRes.tab) {
+                  handleDeepLinkTab(launchRes.tab);
+                }
+              }
+            } catch (_) {}
             await drainPendingWidgetTransactions({ skipRender: false, silent: false });
             await syncWidgetSnapshotNow();
             if (typeof handleAppReturnCloudSync === 'function') {
-              handleAppReturnCloudSync('capacitor_resume');
+              await handleAppReturnCloudSync('capacitor_resume');
             }
             if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
             if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
@@ -1079,9 +1161,12 @@
     saveAndShareExportFile,
     writeNativeAutoBackup,
     buildWidgetSnapshotPayload,
+    syncCloudConfigNow,
     syncWidgetSnapshotNow,
     scheduleWidgetSync,
     drainPendingWidgetTransactions,
+    handleDeepLinkTab,
+    applyPendingLaunchTab,
     getAndroidRepoSlug,
     setAndroidRepoSlug,
     checkAndroidApkUpdate,

@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>FinTrack</title>
   
   <!-- Favicon Tab Browser (Ikon Dompet Modern) -->
@@ -37,6 +37,15 @@
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 
   <style>
+    /* Safe Area Insets for Android Status Bar & Gestures */
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+    }
+    html.ft-native-android header,
+    body.ft-native-android header {
+      padding-top: env(safe-area-inset-top, 0px) !important;
+    }
     :root,
     html[data-accent="emerald"] {
       --ft-acc-50: #ecfdf5;
@@ -3365,7 +3374,7 @@
     </button>
     <div class="flex items-center gap-1.5 bg-slate-100/80 px-2.5 py-1 rounded-full border border-slate-200">
       <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-      <span id="app-installed-version">v1.5.0</span>
+      <span id="app-installed-version">v1.5.1</span>
     </div>
   </footer>
 
@@ -5807,27 +5816,27 @@
   </div>
 
   <!-- ==================== APPLICATION LOGIC ==================== -->
-  <script src="./js/core-helpers.js?v=1.5.0"></script>
-  <script src="./js/state-storage.js?v=1.5.0"></script>
-  <script src="./js/dashboard.js?v=1.5.0"></script>
-  <script src="./js/transactions.js?v=1.5.0"></script>
-  <script src="./js/analysis.js?v=1.5.0"></script>
-  <script src="./js/import-export.js?v=1.5.0"></script>
-  <script src="./js/budgets.js?v=1.5.0"></script>
-  <script src="./js/trends.js?v=1.5.0"></script>
-  <script src="./js/settings-accounts.js?v=1.5.0"></script>
-  <script src="./js/reminders.js?v=1.5.0"></script>
-  <script src="./js/custom-params.js?v=1.5.0"></script>
-  <script src="./js/goals-assets.js?v=1.5.0"></script>
-  <script src="./js/backup-restore.js?v=1.5.0"></script>
-  <script src="./js/navigation-ui.js?v=1.5.0"></script>
-  <script src="./js/cloud-sync.js?v=1.5.0"></script>
-  <script src="./js/applock-fs.js?v=1.5.0"></script>
-  <script src="./js/pwa-numpad.js?v=1.5.0"></script>
-  <script src="./js/manual-diagrams.js?v=1.5.0"></script>
-  <script src="./js/manual-tour.js?v=1.5.0"></script>
-  <script src="./js/manual-book.js?v=1.5.0"></script>
-  <script src="./js/native-bridge.js?v=1.5.0"></script>
-  <script src="./js/app-init.js?v=1.5.0"></script>
+  <script src="./js/core-helpers.js?v=1.5.1"></script>
+  <script src="./js/state-storage.js?v=1.5.1"></script>
+  <script src="./js/dashboard.js?v=1.5.1"></script>
+  <script src="./js/transactions.js?v=1.5.1"></script>
+  <script src="./js/analysis.js?v=1.5.1"></script>
+  <script src="./js/import-export.js?v=1.5.1"></script>
+  <script src="./js/budgets.js?v=1.5.1"></script>
+  <script src="./js/trends.js?v=1.5.1"></script>
+  <script src="./js/settings-accounts.js?v=1.5.1"></script>
+  <script src="./js/reminders.js?v=1.5.1"></script>
+  <script src="./js/custom-params.js?v=1.5.1"></script>
+  <script src="./js/goals-assets.js?v=1.5.1"></script>
+  <script src="./js/backup-restore.js?v=1.5.1"></script>
+  <script src="./js/navigation-ui.js?v=1.5.1"></script>
+  <script src="./js/cloud-sync.js?v=1.5.1"></script>
+  <script src="./js/applock-fs.js?v=1.5.1"></script>
+  <script src="./js/pwa-numpad.js?v=1.5.1"></script>
+  <script src="./js/manual-diagrams.js?v=1.5.1"></script>
+  <script src="./js/manual-tour.js?v=1.5.1"></script>
+  <script src="./js/manual-book.js?v=1.5.1"></script>
+  <script src="./js/native-bridge.js?v=1.5.1"></script>
+  <script src="./js/app-init.js?v=1.5.1"></script>
 </body>
 </html>

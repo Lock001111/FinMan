@@ -11,17 +11,45 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class FinTrackSummaryWidgetProvider extends AppWidgetProvider {
+    public static final String ACTION_SYNC_CLOUD_NOW = "com.fintrack.finance.ACTION_SYNC_CLOUD_NOW";
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent);
+        if (intent != null && ACTION_SYNC_CLOUD_NOW.equals(intent.getAction())) {
+            CloudWidgetSyncHelper.syncFromCloudAsync(context, true, true);
+        }
+    }
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
         for (int appWidgetId : appWidgetIds) {
             updateAppWidget(context, appWidgetManager, appWidgetId);
         }
+        CloudSyncWorker.ensurePeriodicScheduled(context);
+        CloudWidgetSyncHelper.syncFromCloudAsync(context, false, false);
     }
 
     @Override
     public void onDeleted(Context context, int[] appWidgetIds) {
         WidgetDataStore.deleteWidgetConfigs(context, appWidgetIds);
+    }
+
+    public static PendingIntent createTabIntent(Context context, int appWidgetId, int offset, String tab) {
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        intent.setAction("com.fintrack.finance.NAV_" + tab + "_" + appWidgetId + "_" + offset);
+        intent.putExtra("tab", tab);
+        return PendingIntent.getActivity(context, appWidgetId * 100 + offset, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    public static PendingIntent createCloudSyncIntent(Context context, int appWidgetId, int offset) {
+        Intent syncIntent = new Intent(context, FinTrackSummaryWidgetProvider.class);
+        syncIntent.setAction(ACTION_SYNC_CLOUD_NOW);
+        syncIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        return PendingIntent.getBroadcast(context, appWidgetId * 100 + offset, syncIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     public static void updateAppWidget(Context context, AppWidgetManager mgr, int appWidgetId) {
@@ -40,6 +68,8 @@ public class FinTrackSummaryWidgetProvider extends AppWidgetProvider {
         views.setInt(R.id.widget_root, "setBackgroundResource", bgRes);
         views.setTextColor(R.id.widget_title, textPrimary);
         views.setTextColor(R.id.widget_subtitle, textMuted);
+        views.setTextColor(R.id.widget_btn_sync, textPrimary);
+        views.setTextColor(R.id.widget_btn_config, textPrimary);
 
         int[] cardIds = {R.id.card_income, R.id.card_expense, R.id.card_net, R.id.card_cash, R.id.card_today, R.id.sec_recent_wrap, R.id.sec_mini_analysis_wrap};
         for (int cid : cardIds) {
@@ -127,29 +157,38 @@ public class FinTrackSummaryWidgetProvider extends AppWidgetProvider {
             views.setViewVisibility(R.id.sec_mini_analysis_wrap, View.GONE);
         }
 
-        // Open MainActivity when tapping header/cards
-        Intent openAppIntent = new Intent(context, MainActivity.class);
-        openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent openAppPi = PendingIntent.getActivity(context, appWidgetId * 10 + 1, openAppIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        views.setOnClickPendingIntent(R.id.widget_header, openAppPi);
-        views.setOnClickPendingIntent(R.id.sec_summary_wrap, openAppPi);
+        // Open matching menu tab on specific content click (do NOT bind widget_header!)
+        PendingIntent dashPi = createTabIntent(context, appWidgetId, 1, "dashboard");
+        PendingIntent txPi = createTabIntent(context, appWidgetId, 2, "transactions");
+        PendingIntent anPi = createTabIntent(context, appWidgetId, 3, "analysis");
 
-        // Configure button
+        views.setOnClickPendingIntent(R.id.widget_logo, dashPi);
+        views.setOnClickPendingIntent(R.id.widget_header_info, dashPi);
+        views.setOnClickPendingIntent(R.id.sec_summary_wrap, dashPi);
+        views.setOnClickPendingIntent(R.id.card_cash, dashPi);
+        views.setOnClickPendingIntent(R.id.card_today, txPi);
+        views.setOnClickPendingIntent(R.id.sec_recent_wrap, txPi);
+        views.setOnClickPendingIntent(R.id.sec_mini_analysis_wrap, anPi);
+
+        // Background Cloud Sync button (↻)
+        views.setOnClickPendingIntent(R.id.widget_btn_sync, createCloudSyncIntent(context, appWidgetId, 4));
+
+        // Configure button (isolated task, never launches MainActivity)
         Intent cfgIntent = new Intent(context, WidgetConfigureActivity.class);
         cfgIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
         cfgIntent.putExtra(WidgetConfigureActivity.EXTRA_WIDGET_TYPE, "summary");
         cfgIntent.setAction("com.fintrack.finance.CONFIG_WIDGET_" + appWidgetId);
-        PendingIntent cfgPi = PendingIntent.getActivity(context, appWidgetId * 10 + 2, cfgIntent,
+        cfgIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_HISTORY);
+        PendingIntent cfgPi = PendingIntent.getActivity(context, appWidgetId * 100 + 5, cfgIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         views.setOnClickPendingIntent(R.id.widget_btn_config, cfgPi);
 
-        // + Catat Quick-Add floating overlay (never launches MainActivity!)
+        // + Catat Quick-Add floating overlay (never launches MainActivity)
         Intent qaIntent = new Intent(context, QuickAddTransactionActivity.class);
         qaIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
         qaIntent.setAction("com.fintrack.finance.QUICK_ADD_" + appWidgetId);
         qaIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NO_HISTORY);
-        PendingIntent qaPi = PendingIntent.getActivity(context, appWidgetId * 10 + 3, qaIntent,
+        PendingIntent qaPi = PendingIntent.getActivity(context, appWidgetId * 100 + 6, qaIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         views.setOnClickPendingIntent(R.id.widget_btn_quick_add, qaPi);
 

@@ -46,6 +46,10 @@
             android:name=".WidgetConfigureActivity"
             android:label="Pengaturan Widget FinTrack"
             android:theme="@style/AppTheme.NoActionBar"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
@@ -59,6 +63,7 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.fintrack.finance.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.fintrack.finance.ACTION_SYNC_CLOUD_NOW" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -72,6 +77,7 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.fintrack.finance.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.fintrack.finance.ACTION_SYNC_CLOUD_NOW" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -85,10 +91,20 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.fintrack.finance.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.fintrack.finance.ACTION_SYNC_CLOUD_NOW" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_analysis_info" />
+        </receiver>
+
+        <receiver
+            android:name=".WidgetBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
         </receiver>
 
         <service

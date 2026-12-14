@@ -4,6 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#F8FAFC"
+    android:fitsSystemWindows="true"
     android:fillViewport="true">
 
     <LinearLayout
@@ -73,6 +74,7 @@
                 android:id="@+id/cfg_chk_summary"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:buttonTint="@color/btn_tint_selector"
                 android:text="Ringkasan Arus Kas (Pemasukan, Pengeluaran, Bersih)"
                 android:textColor="#0F172A"
                 android:textSize="13sp" />
@@ -81,6 +83,7 @@
                 android:id="@+id/cfg_chk_cash"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:buttonTint="@color/btn_tint_selector"
                 android:text="Total Saldo Kas &amp; Rekening Likuid"
                 android:textColor="#0F172A"
                 android:textSize="13sp" />
@@ -89,6 +92,7 @@
                 android:id="@+id/cfg_chk_today"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:buttonTint="@color/btn_tint_selector"
                 android:text="Pengeluaran Hari Ini"
                 android:textColor="#0F172A"
                 android:textSize="13sp" />
@@ -97,6 +101,7 @@
                 android:id="@+id/cfg_chk_transactions"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:buttonTint="@color/btn_tint_selector"
                 android:text="Daftar Transaksi Bulan Berjalan"
                 android:textColor="#0F172A"
                 android:textSize="13sp" />
@@ -105,6 +110,7 @@
                 android:id="@+id/cfg_chk_analysis"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:buttonTint="@color/btn_tint_selector"
                 android:text="Analisa Pengeluaran &amp; Top Kategori"
                 android:textColor="#0F172A"
                 android:textSize="13sp" />
@@ -148,6 +154,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:buttonTint="@color/btn_tint_selector"
                     android:text="Semua"
                     android:textColor="#0F172A"
                     android:textSize="12sp" />
@@ -157,6 +164,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:buttonTint="@color/btn_tint_selector"
                     android:text="Keluar"
                     android:textColor="#0F172A"
                     android:textSize="12sp" />
@@ -166,6 +174,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:buttonTint="@color/btn_tint_selector"
                     android:text="Masuk"
                     android:textColor="#0F172A"
                     android:textSize="12sp" />
@@ -224,6 +233,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:buttonTint="@color/btn_tint_selector"
                     android:text="Otomatis"
                     android:textColor="#0F172A"
                     android:textSize="12sp" />
@@ -233,6 +243,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:buttonTint="@color/btn_tint_selector"
                     android:text="Terang"
                     android:textColor="#0F172A"
                     android:textSize="12sp" />
@@ -242,6 +253,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:buttonTint="@color/btn_tint_selector"
                     android:text="Gelap"
                     android:textColor="#0F172A"
                     android:textSize="12sp" />
@@ -266,6 +278,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:buttonTint="@color/btn_tint_selector"
                     android:text="Ikut App"
                     android:textColor="#0F172A"
                     android:textSize="12sp" />
@@ -275,6 +288,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:buttonTint="@color/btn_tint_selector"
                     android:text="Tampilkan"
                     android:textColor="#0F172A"
                     android:textSize="12sp" />
@@ -284,6 +298,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
+                    android:buttonTint="@color/btn_tint_selector"
                     android:text="Sembunyikan"
                     android:textColor="#0F172A"
                     android:textSize="12sp" />

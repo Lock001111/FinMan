@@ -40,6 +40,9 @@ window.addEventListener('DOMContentLoaded', async () => {
   checkAppLockOnStartup();
   renderAll();
   if (typeof syncNavTabActiveClasses === 'function') syncNavTabActiveClasses(currentActiveTab || 'dashboard');
+  if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.applyPendingLaunchTab === 'function') {
+    NativeBridge.applyPendingLaunchTab();
+  }
   fetchAppVersionFromSW();
   checkPostUpdateNotice();
   initSwipeNavigation();
@@ -58,6 +61,21 @@ window.addEventListener('DOMContentLoaded', async () => {
       checkWeeklyReconcileNotification();
     }
   }, 30 * 60 * 1000);
+
+  // Sinkronisasi Cloud senyap setiap 20 detik saat aplikasi aktif (agar transaksi dari PC langsung masuk ke Android & widget)
+  setInterval(() => {
+    if (document.visibilityState === 'visible'
+      && (typeof navigator === 'undefined' || navigator.onLine !== false)
+      && typeof isGdriveSessionActive === 'function' && isGdriveSessionActive()
+      && typeof getGdrivePin === 'function' && getGdrivePin()
+      && (typeof isSyncConflictLocked === 'undefined' || !isSyncConflictLocked)
+      && (typeof hasPendingCloudChanges !== 'function' || !hasPendingCloudChanges())
+      && ((typeof isAndroidNativeCloudAuth === 'function' && isAndroidNativeCloudAuth())
+        || (typeof isGdriveTokenValid === 'function' && isGdriveTokenValid(60000)))
+      && typeof autoPullFromCloud === 'function') {
+      autoPullFromCloud(false, 0, { silent: true });
+    }
+  }, 20 * 1000);
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {

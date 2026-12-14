@@ -24,11 +24,64 @@ public final class WidgetDataStore {
     private static final String KEY_SNAPSHOT_JSON = "snapshot_json";
     private static final String KEY_PENDING_TX_JSON = "pending_widget_transactions";
     private static final String KEY_CFG_PREFIX = "widget_cfg_";
+    private static final String KEY_CLOUD_PIN = "cloud_e2ee_pin";
+    private static final String KEY_WIDGET_LAST_CLOUD_MOD = "widget_last_cloud_modified_at";
+    private static final String KEY_LAUNCH_TAB = "pending_launch_tab";
 
     private WidgetDataStore() {}
 
     public static SharedPreferences getPrefs(Context context) {
         return context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static void saveCloudConfig(Context context, String pin, long lastModifiedAt) {
+        SharedPreferences.Editor ed = getPrefs(context).edit();
+        if (pin != null && !pin.trim().isEmpty()) {
+            ed.putString(KEY_CLOUD_PIN, pin.trim());
+        } else {
+            ed.remove(KEY_CLOUD_PIN);
+        }
+        if (lastModifiedAt > 0) {
+            long prev = getPrefs(context).getLong(KEY_WIDGET_LAST_CLOUD_MOD, 0L);
+            if (lastModifiedAt > prev) {
+                ed.putLong(KEY_WIDGET_LAST_CLOUD_MOD, lastModifiedAt);
+            }
+        }
+        ed.apply();
+    }
+
+    public static void clearCloudConfig(Context context) {
+        getPrefs(context).edit()
+                .remove(KEY_CLOUD_PIN)
+                .remove(KEY_WIDGET_LAST_CLOUD_MOD)
+                .apply();
+    }
+
+    public static String getCloudPin(Context context) {
+        return getPrefs(context).getString(KEY_CLOUD_PIN, "");
+    }
+
+    public static long getWidgetLastCloudModifiedAt(Context context) {
+        return getPrefs(context).getLong(KEY_WIDGET_LAST_CLOUD_MOD, 0L);
+    }
+
+    public static void setWidgetLastCloudModifiedAt(Context context, long ts) {
+        getPrefs(context).edit().putLong(KEY_WIDGET_LAST_CLOUD_MOD, ts).apply();
+    }
+
+    public static void setLaunchTab(Context context, String tab) {
+        if (tab == null || tab.trim().isEmpty()) return;
+        getPrefs(context).edit().putString(KEY_LAUNCH_TAB, tab.trim()).apply();
+    }
+
+    public static String consumeLaunchTab(Context context) {
+        SharedPreferences p = getPrefs(context);
+        String val = p.getString(KEY_LAUNCH_TAB, "");
+        if (val != null && !val.isEmpty()) {
+            p.edit().remove(KEY_LAUNCH_TAB).apply();
+            return val;
+        }
+        return "";
     }
 
     public static void saveSnapshot(Context context, String jsonString) {
@@ -154,6 +207,24 @@ public final class WidgetDataStore {
         queue.put(txObj);
 
         JSONObject snap = loadSnapshot(context);
+        applyTransactionToSnapshot(snap, txObj, accountName, toAccountName, categoryName);
+
+        prefs.edit()
+                .putString(KEY_PENDING_TX_JSON, queue.toString())
+                .putString(KEY_SNAPSHOT_JSON, snap.toString())
+                .apply();
+
+        refreshAllWidgets(context);
+    }
+
+    public static void applyTransactionToSnapshot(
+            JSONObject snap,
+            JSONObject txObj,
+            String accountName,
+            String toAccountName,
+            String categoryName
+    ) {
+        if (snap == null || txObj == null) return;
         try {
             JSONObject metrics = snap.optJSONObject("metrics");
             if (metrics == null) metrics = new JSONObject();
@@ -263,13 +334,6 @@ public final class WidgetDataStore {
                 snap.put("topExpenseCategories", sortedCats);
             }
         } catch (Exception ignored) {}
-
-        prefs.edit()
-                .putString(KEY_PENDING_TX_JSON, queue.toString())
-                .putString(KEY_SNAPSHOT_JSON, snap.toString())
-                .apply();
-
-        refreshAllWidgets(context);
     }
 
     public static synchronized JSONArray getPendingTransactions(Context context) {

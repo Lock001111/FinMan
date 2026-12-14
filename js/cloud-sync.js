@@ -566,6 +566,9 @@ function applyCloudPayloadState(payload, cloudModifiedTime) {
   if (typeof renderAppLockSettingsUI === 'function') renderAppLockSettingsUI();
   if (typeof applyThemeSettings === 'function') applyThemeSettings();
   renderAll();
+  if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.syncWidgetSnapshotNow === 'function') {
+    NativeBridge.syncWidgetSnapshotNow();
+  }
 }
 
 async function deriveAesKey(password, salt) {
@@ -1126,6 +1129,9 @@ function saveGdrivePrefs() {
   } else {
     try { sessionStorage.removeItem('vf_gdrive_pin'); } catch (_) {}
   }
+  if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.syncCloudConfigNow === 'function') {
+    NativeBridge.syncCloudConfigNow();
+  }
   if (clientId !== prevClientId) {
     gdriveTokenClient = null;
     gdriveTokenClientConfigKey = '';
@@ -1406,6 +1412,9 @@ function applyReceivedGdriveAccessToken(token, expiresInSec = 3300, nativeEmail 
     setSyncBadge(hasPendingCloudChanges() ? 'waiting' : 'synced');
   }
   saveGdrivePrefs();
+  if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.syncCloudConfigNow === 'function') {
+    NativeBridge.syncCloudConfigNow();
+  }
 
   fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress,permissionId)', {
     headers: { Authorization: `Bearer ${gdriveAccessToken}` }
@@ -1474,7 +1483,7 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
       try {
         const res = await NativeBridge.nativeGoogleGetAccessToken({
           interactive: Boolean(interactiveOnFail || fromUserGesture || allowBackgroundPopup),
-          forceRefresh: Boolean(forceRefresh),
+          forceRefresh: Boolean(forceRefresh || (savedToken && !isGdriveTokenValid(60000))),
           oldToken: savedToken || ''
         });
         if (res && res.accessToken) {
@@ -1782,6 +1791,9 @@ async function disconnectGdrive(showAlert = true) {
   }
   updateGdriveStatusUI(false);
   setSyncBadge('offline');
+  if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.syncCloudConfigNow === 'function') {
+    NativeBridge.syncCloudConfigNow();
+  }
   if (showAlert) showAppAlert("Koneksi Google Drive diputuskan.");
 }
 
@@ -1932,7 +1944,8 @@ async function findGdriveBackupFile(tokenOverride = null) {
   return null;
 }
 
-async function autoPullFromCloud(isInitial = false, retryCount = 0) {
+async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}) {
+  const isSilent = Boolean(options && options.silent);
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     setSyncBadge('offline');
     return false;
@@ -1973,7 +1986,9 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0) {
         return false;
       }
 
-      setSyncBadge('syncing', 'Memeriksa Cloud...');
+      if (!isSilent) {
+        setSyncBadge('syncing', 'Memeriksa Cloud...');
+      }
       lastAutoPullCheckAt = Date.now();
 
       let cloudFile = null;
@@ -1986,7 +2001,7 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0) {
           localStorage.removeItem('vf_gdrive_token_expires');
           isAutoPullInFlight = false;
           activeAutoPullPromise = null;
-          return autoPullFromCloud(isInitial, 1);
+          return autoPullFromCloud(isInitial, 1, options);
         }
         throw findErr;
       }
@@ -2007,6 +2022,9 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0) {
 
       // Periksa Cloud jika timestamp Cloud lebih baru/berubah, belum pernah sync, atau habis restore offline
       if (cloudModifiedTime > lastSyncTime || cloudModifiedTime !== lastCloudFileMod || lastSyncTime === 0 || isRestoredOffline) {
+        if (isSilent) {
+          setSyncBadge('syncing', 'Menyinkronkan...');
+        }
         const res = await fetch(`https://www.googleapis.com/drive/v3/files/${cloudFile.id}?alt=media`, {
           headers: { Authorization: `Bearer ${token}` }
         });

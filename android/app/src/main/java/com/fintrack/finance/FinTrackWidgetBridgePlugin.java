@@ -63,4 +63,47 @@ public class FinTrackWidgetBridgePlugin extends Plugin {
         ret.put("success", true);
         call.resolve(ret);
     }
+
+    @PluginMethod
+    public void getLaunchTab(PluginCall call) {
+        String tab = WidgetDataStore.consumeLaunchTab(getContext());
+        JSObject ret = new JSObject();
+        ret.put("tab", tab != null ? tab : "");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void syncCloudConfig(PluginCall call) {
+        String pin = call.getString("pin", "");
+        long lastModifiedAt = 0L;
+        try {
+            Double d = call.getDouble("lastModifiedAt", 0d);
+            if (d != null && d > 0d) lastModifiedAt = d.longValue();
+        } catch (Exception ignored) {}
+
+        WidgetDataStore.saveCloudConfig(getContext(), pin, lastModifiedAt);
+        if (pin != null && !pin.trim().isEmpty()) {
+            CloudSyncWorker.ensurePeriodicScheduled(getContext());
+        }
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void clearCloudConfig(PluginCall call) {
+        WidgetDataStore.clearCloudConfig(getContext());
+        JSObject ret = new JSObject();
+        ret.put("success", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void syncWidgetsFromCloudNow(PluginCall call) {
+        boolean force = Boolean.TRUE.equals(call.getBoolean("force", true));
+        CloudWidgetSyncHelper.syncFromCloudAsync(getContext(), force, false);
+        JSObject ret = new JSObject();
+        ret.put("started", true);
+        call.resolve(ret);
+    }
 }

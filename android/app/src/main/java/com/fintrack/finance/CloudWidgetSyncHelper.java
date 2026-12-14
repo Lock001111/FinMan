@@ -1,0 +1,703 @@
+package com.fintrack.finance;
+
+import android.accounts.Account;
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Base64;
+import android.widget.Toast;
+import com.google.android.gms.auth.GoogleAuthUtil;
+import com.google.android.gms.auth.api.signin.GoogleSignIn;
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
+import com.google.android.gms.common.api.Scope;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.spec.KeySpec;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TimeZone;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import javax.crypto.Cipher;
+import javax.crypto.Mac;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.PBEKeySpec;
+import javax.crypto.spec.SecretKeySpec;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public final class CloudWidgetSyncHelper {
+    private static final String DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+    private static final Scope SCOPE_DRIVE_APPFOLDER = new Scope(DRIVE_APPDATA_SCOPE);
+    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
+    private static volatile boolean isSyncRunning = false;
+
+    public static final int RESULT_UPDATED = 1;
+    public static final int RESULT_UP_TO_DATE = 0;
+    public static final int RESULT_SKIPPED = -1;
+    public static final int RESULT_ERROR = -2;
+
+    private CloudWidgetSyncHelper() {}
+
+    public static void syncFromCloudAsync(Context context, boolean force, boolean showFeedbackToast) {
+        final Context appCtx = context.getApplicationContext();
+        EXECUTOR.execute(() -> {
+            int res = syncFromCloudBlocking(appCtx, force);
+            if (showFeedbackToast) {
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    if (res == RESULT_UPDATED) {
+                        Toast.makeText(appCtx, "Widget diperbarui dari Google Drive", Toast.LENGTH_SHORT).show();
+                    } else if (res == RESULT_UP_TO_DATE) {
+                        Toast.makeText(appCtx, "Data widget sudah paling baru", Toast.LENGTH_SHORT).show();
+                    } else if (res == RESULT_SKIPPED) {
+                        Toast.makeText(appCtx, "Buka FinTrack & hubungkan Google Drive + PIN dulu", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(appCtx, "Gagal menyinkronkan Cloud. Cek koneksi.", Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+        });
+    }
+
+    public static synchronized int syncFromCloudBlocking(Context context, boolean force) {
+        if (isSyncRunning) return RESULT_UP_TO_DATE;
+        isSyncRunning = true;
+        try {
+            Context appCtx = context.getApplicationContext();
+            String pin = WidgetDataStore.getCloudPin(appCtx);
+            if (pin == null || pin.trim().isEmpty()) {
+                return RESULT_SKIPPED;
+            }
+            if (!isNetworkConnected(appCtx)) {
+                return RESULT_SKIPPED;
+            }
+
+            GoogleSignInAccount gsAccount = GoogleSignIn.getLastSignedInAccount(appCtx);
+            if (gsAccount == null || gsAccount.getAccount() == null
+                    || !GoogleSignIn.hasPermissions(gsAccount, SCOPE_DRIVE_APPFOLDER)) {
+                return RESULT_SKIPPED;
+            }
+
+            Account androidAcct = gsAccount.getAccount();
+            String scopeStr = "oauth2:" + DRIVE_APPDATA_SCOPE;
+            String token = GoogleAuthUtil.getToken(appCtx, androidAcct, scopeStr);
+            if (token == null || token.trim().isEmpty()) {
+                return RESULT_ERROR;
+            }
+
+            JSONObject fileMeta = findBackupFile(token);
+            if (fileMeta != null && fileMeta.optInt("_httpStatus", 200) == 401) {
+                try {
+                    GoogleAuthUtil.clearToken(appCtx, token);
+                } catch (Exception ignored) {}
+                token = GoogleAuthUtil.getToken(appCtx, androidAcct, scopeStr);
+                if (token == null || token.trim().isEmpty()) return RESULT_ERROR;
+                fileMeta = findBackupFile(token);
+            }
+
+            if (fileMeta == null || !fileMeta.has("id")) {
+                return RESULT_UP_TO_DATE;
+            }
+
+            String fileId = fileMeta.optString("id", "");
+            long cloudModMs = parseIsoTimeMillis(fileMeta.optString("modifiedTime", ""));
+            long lastWidgetModMs = WidgetDataStore.getWidgetLastCloudModifiedAt(appCtx);
+
+            if (!force && cloudModMs > 0 && lastWidgetModMs > 0 && cloudModMs <= lastWidgetModMs) {
+                return RESULT_UP_TO_DATE;
+            }
+
+            String encryptedJson = downloadFileContent(token, fileId);
+            if (encryptedJson == null || encryptedJson.trim().isEmpty()) {
+                return RESULT_ERROR;
+            }
+
+            String decryptedStr = decryptE2EE(encryptedJson, pin.trim());
+            JSONObject payload = new JSONObject(decryptedStr);
+            JSONObject data = payload.optJSONObject("data");
+            if (data == null) {
+                return RESULT_ERROR;
+            }
+
+            JSONObject prevSnap = WidgetDataStore.loadSnapshot(appCtx);
+            JSONObject nextSnap = buildWidgetSnapshotFromCloudData(appCtx, data, prevSnap);
+
+            // Re-apply un-acked pending quick-add transactions that haven't been drained by MainActivity yet
+            JSONArray pendingTxs = WidgetDataStore.getPendingTransactions(appCtx);
+            if (pendingTxs != null && pendingTxs.length() > 0) {
+                Set<String> cloudTxIds = new HashSet<>();
+                JSONArray cloudAllTxs = data.optJSONArray("transactions");
+                if (cloudAllTxs != null) {
+                    for (int i = 0; i < cloudAllTxs.length(); i++) {
+                        JSONObject t = cloudAllTxs.optJSONObject(i);
+                        if (t == null) continue;
+                        String tid = t.optString("id", "");
+                        String wid = t.optString("widgetTxId", "");
+                        if (!tid.isEmpty()) cloudTxIds.add(tid);
+                        if (!wid.isEmpty()) cloudTxIds.add(wid);
+                    }
+                }
+
+                Map<String, String> accNames = new HashMap<>();
+                JSONArray accs = data.optJSONArray("accounts");
+                if (accs != null) {
+                    for (int i = 0; i < accs.length(); i++) {
+                        JSONObject a = accs.optJSONObject(i);
+                        if (a != null) accNames.put(a.optString("id", ""), a.optString("name", ""));
+                    }
+                }
+                Map<String, String> catNames = new HashMap<>();
+                JSONArray cats = data.optJSONArray("categories");
+                if (cats != null) {
+                    for (int i = 0; i < cats.length(); i++) {
+                        JSONObject c = cats.optJSONObject(i);
+                        if (c != null) catNames.put(c.optString("id", ""), c.optString("name", ""));
+                    }
+                }
+
+                for (int i = 0; i < pendingTxs.length(); i++) {
+                    JSONObject ptx = pendingTxs.optJSONObject(i);
+                    if (ptx == null) continue;
+                    String pid = ptx.optString("id", "");
+                    String pwid = ptx.optString("widgetTxId", pid);
+                    if (cloudTxIds.contains(pid) || cloudTxIds.contains(pwid)) continue;
+                    String aName = accNames.getOrDefault(ptx.optString("accountId", ""), "");
+                    String toName = accNames.getOrDefault(ptx.optString("toAccountId", ""), "");
+                    String cName = catNames.getOrDefault(ptx.optString("categoryId", ""), "");
+                    WidgetDataStore.applyTransactionToSnapshot(nextSnap, ptx, aName, toName, cName);
+                }
+            }
+
+            if (cloudModMs > 0) {
+                WidgetDataStore.setWidgetLastCloudModifiedAt(appCtx, cloudModMs);
+            }
+            WidgetDataStore.saveSnapshot(appCtx, nextSnap.toString());
+            return RESULT_UPDATED;
+        } catch (Exception e) {
+            return RESULT_ERROR;
+        } finally {
+            isSyncRunning = false;
+        }
+    }
+
+    private static boolean isNetworkConnected(Context context) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network nw = cm.getActiveNetwork();
+                if (nw == null) return false;
+                NetworkCapabilities actNw = cm.getNetworkCapabilities(nw);
+                return actNw != null && (
+                        actNw.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                                || actNw.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                                || actNw.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                                || actNw.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                );
+            } else {
+                NetworkInfo info = cm.getActiveNetworkInfo();
+                return info != null && info.isConnected();
+            }
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static JSONObject findBackupFile(String token) throws Exception {
+        String q = "name = 'katalog_keuangan_secure.backup' and 'appDataFolder' in parents and trashed = false";
+        String urlStr = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q="
+                + URLEncoder.encode(q, "UTF-8")
+                + "&fields=files(id,name,modifiedTime)";
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(12000);
+        conn.setReadTimeout(12000);
+        conn.setRequestProperty("Authorization", "Bearer " + token);
+        int code = conn.getResponseCode();
+        if (code == 401) {
+            conn.disconnect();
+            JSONObject unauth = new JSONObject();
+            unauth.put("_httpStatus", 401);
+            return unauth;
+        }
+        if (code < 200 || code >= 300) {
+            conn.disconnect();
+            return null;
+        }
+        String body = readStreamFully(conn.getInputStream());
+        conn.disconnect();
+        JSONObject json = new JSONObject(body);
+        JSONArray files = json.optJSONArray("files");
+        if (files != null && files.length() > 0) {
+            return files.optJSONObject(0);
+        }
+        return null;
+    }
+
+    private static String downloadFileContent(String token, String fileId) throws Exception {
+        String urlStr = "https://www.googleapis.com/drive/v3/files/" + URLEncoder.encode(fileId, "UTF-8") + "?alt=media";
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(15000);
+        conn.setRequestProperty("Authorization", "Bearer " + token);
+        int code = conn.getResponseCode();
+        if (code < 200 || code >= 300) {
+            conn.disconnect();
+            return null;
+        }
+        String body = readStreamFully(conn.getInputStream());
+        conn.disconnect();
+        return body;
+    }
+
+    private static String readStreamFully(InputStream in) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) != -1) {
+            bos.write(buf, 0, n);
+        }
+        return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static long parseIsoTimeMillis(String iso) {
+        if (iso == null || iso.trim().isEmpty()) return 0L;
+        String clean = iso.trim();
+        String[] patterns = {
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss.SSSX",
+                "yyyy-MM-dd'T'HH:mm:ssX"
+        };
+        for (String pat : patterns) {
+            try {
+                SimpleDateFormat sdf = new SimpleDateFormat(pat, Locale.US);
+                sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+                Date d = sdf.parse(clean);
+                if (d != null) return d.getTime();
+            } catch (Exception ignored) {}
+        }
+        return 0L;
+    }
+
+    private static String decryptE2EE(String encryptedJsonStr, String password) throws Exception {
+        JSONObject pkg = new JSONObject(encryptedJsonStr);
+        if (!pkg.optBoolean("encrypted", false)) {
+            throw new IllegalArgumentException("Invalid backup envelope");
+        }
+        byte[] salt = Base64.decode(pkg.getString("salt"), Base64.DEFAULT);
+        byte[] iv = Base64.decode(pkg.getString("iv"), Base64.DEFAULT);
+        byte[] ciphertext = Base64.decode(pkg.getString("data"), Base64.DEFAULT);
+
+        byte[] keyBytes = deriveAes256Key(password, salt, 100000);
+        SecretKeySpec keySpec = new SecretKeySpec(keyBytes, "AES");
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        GCMParameterSpec gcmSpec = new GCMParameterSpec(128, iv);
+        cipher.init(Cipher.DECRYPT_MODE, keySpec, gcmSpec);
+        byte[] plain = cipher.doFinal(ciphertext);
+        return new String(plain, StandardCharsets.UTF_8);
+    }
+
+    private static byte[] deriveAes256Key(String password, byte[] salt, int iterations) throws Exception {
+        try {
+            SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            KeySpec spec = new PBEKeySpec(password.toCharArray(), salt, iterations, 256);
+            return factory.generateSecret(spec).getEncoded();
+        } catch (Exception e) {
+            // Pure-Java fallback for older Android API 23-25
+            return pbkdf2HmacSha256(password.getBytes(StandardCharsets.UTF_8), salt, iterations, 32);
+        }
+    }
+
+    private static byte[] pbkdf2HmacSha256(byte[] password, byte[] salt, int iterations, int keyLen) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(password, "HmacSHA256"));
+        byte[] dk = new byte[keyLen];
+        byte[] u = new byte[32];
+        byte[] t = new byte[32];
+        byte[] saltPlusIndex = new byte[salt.length + 4];
+        System.arraycopy(salt, 0, saltPlusIndex, 0, salt.length);
+        int blocks = (keyLen + 31) / 32;
+        int offset = 0;
+        for (int block = 1; block <= blocks; block++) {
+            saltPlusIndex[salt.length] = (byte) (block >>> 24);
+            saltPlusIndex[salt.length + 1] = (byte) (block >>> 16);
+            saltPlusIndex[salt.length + 2] = (byte) (block >>> 8);
+            saltPlusIndex[salt.length + 3] = (byte) block;
+            mac.reset();
+            u = mac.doFinal(saltPlusIndex);
+            System.arraycopy(u, 0, t, 0, 32);
+            for (int iter = 2; iter <= iterations; iter++) {
+                mac.reset();
+                u = mac.doFinal(u);
+                for (int j = 0; j < 32; j++) {
+                    t[j] ^= u[j];
+                }
+            }
+            int toCopy = Math.min(32, keyLen - offset);
+            System.arraycopy(t, 0, dk, offset, toCopy);
+            offset += toCopy;
+        }
+        return dk;
+    }
+
+    // ==================== REPORTING CYCLE & SNAPSHOT BUILDER ====================
+    private static final String[] MONTH_NAMES_ID = {
+            "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+            "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+    };
+    private static final String[] MONTH_SHORT_ID = {
+            "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+            "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
+    };
+
+    private static class PeriodRange {
+        String monthKey;
+        String startDate;
+        String endDate;
+        String cycleLabel;
+    }
+
+    private static PeriodRange resolveCurrentReportingRange(JSONObject uiPrefs, String todayStr) {
+        String mode = (uiPrefs != null && "eom".equals(uiPrefs.optString("customPaydayMode", "date"))) ? "eom" : "date";
+        int pDate = uiPrefs != null ? uiPrefs.optInt("customPaydayDate", 1) : 1;
+        if (pDate < 1 || pDate > 31) pDate = 1;
+        int eomOff = uiPrefs != null ? uiPrefs.optInt("customPaydayEomOffset", 1) : 1;
+        if (eomOff < 0 || eomOff > 15) eomOff = 1;
+        boolean isCustom = "eom".equals(mode) || pDate > 1;
+
+        int ty = Integer.parseInt(todayStr.substring(0, 4));
+        int tm = Integer.parseInt(todayStr.substring(5, 7));
+
+        if (!isCustom) {
+            return buildRangeForMonth(ty, tm, false, mode, pDate, eomOff);
+        }
+
+        PeriodRange cur = buildRangeForMonth(ty, tm, true, mode, pDate, eomOff);
+        if (todayStr.compareTo(cur.startDate) >= 0 && todayStr.compareTo(cur.endDate) <= 0) return cur;
+
+        Calendar calNext = Calendar.getInstance();
+        calNext.set(ty, tm - 1, 1);
+        calNext.add(Calendar.MONTH, 1);
+        PeriodRange next = buildRangeForMonth(calNext.get(Calendar.YEAR), calNext.get(Calendar.MONTH) + 1, true, mode, pDate, eomOff);
+        if (todayStr.compareTo(next.startDate) >= 0 && todayStr.compareTo(next.endDate) <= 0) return next;
+
+        Calendar calPrev = Calendar.getInstance();
+        calPrev.set(ty, tm - 1, 1);
+        calPrev.add(Calendar.MONTH, -1);
+        PeriodRange prev = buildRangeForMonth(calPrev.get(Calendar.YEAR), calPrev.get(Calendar.MONTH) + 1, true, mode, pDate, eomOff);
+        if (todayStr.compareTo(prev.startDate) >= 0 && todayStr.compareTo(prev.endDate) <= 0) return prev;
+
+        return cur;
+    }
+
+    private static PeriodRange buildRangeForMonth(int y, int m, boolean isCustom, String mode, int pDate, int eomOff) {
+        PeriodRange r = new PeriodRange();
+        r.monthKey = String.format(Locale.US, "%04d-%02d", y, m);
+        String title = MONTH_NAMES_ID[Math.max(0, Math.min(11, m - 1))] + " " + y;
+
+        Calendar curCal = Calendar.getInstance();
+        curCal.set(y, m - 1, 1);
+        int lastDayCur = curCal.getActualMaximum(Calendar.DAY_OF_MONTH);
+
+        if (!isCustom) {
+            r.startDate = r.monthKey + "-01";
+            r.endDate = r.monthKey + "-" + String.format(Locale.US, "%02d", lastDayCur);
+            String shortRange = "1–" + lastDayCur + " " + MONTH_SHORT_ID[m - 1] + " " + y;
+            r.cycleLabel = title + " (" + shortRange + ")";
+            return r;
+        }
+
+        Calendar prevCal = (Calendar) curCal.clone();
+        prevCal.add(Calendar.MONTH, -1);
+        int prevY = prevCal.get(Calendar.YEAR);
+        int prevM = prevCal.get(Calendar.MONTH) + 1;
+        int lastDayPrev = prevCal.getActualMaximum(Calendar.DAY_OF_MONTH);
+
+        int startDay;
+        int endDay;
+        if ("eom".equals(mode)) {
+            startDay = Math.max(1, lastDayPrev - eomOff);
+            int nextStartDay = Math.max(1, lastDayCur - eomOff);
+            endDay = Math.max(1, nextStartDay - 1);
+        } else {
+            startDay = Math.min(pDate, lastDayPrev);
+            endDay = Math.max(1, Math.min(pDate, lastDayCur) - 1);
+        }
+
+        r.startDate = String.format(Locale.US, "%04d-%02d-%02d", prevY, prevM, startDay);
+        r.endDate = String.format(Locale.US, "%04d-%02d-%02d", y, m, endDay);
+        String prevYearSuffix = (prevY != y) ? (" " + prevY) : "";
+        String shortRange = startDay + " " + MONTH_SHORT_ID[prevM - 1] + prevYearSuffix + " – " + endDay + " " + MONTH_SHORT_ID[m - 1] + " " + y;
+        r.cycleLabel = title + " (" + shortRange + ")";
+        return r;
+    }
+
+    private static JSONObject buildWidgetSnapshotFromCloudData(Context ctx, JSONObject data, JSONObject prevSnap) throws Exception {
+        String todayStr = WidgetDataStore.getTodayLocalDateStr();
+        JSONObject uiPrefs = data.optJSONObject("uiPrefs");
+        PeriodRange range = resolveCurrentReportingRange(uiPrefs, todayStr);
+
+        JSONArray accArr = data.optJSONArray("accounts");
+        JSONArray catArr = data.optJSONArray("categories");
+        JSONArray txArr = data.optJSONArray("transactions");
+        JSONArray tplArr = data.optJSONArray("txTemplates");
+
+        Map<String, JSONObject> accountMap = new HashMap<>();
+        Map<String, Double> accountBalances = new HashMap<>();
+        if (accArr != null) {
+            for (int i = 0; i < accArr.length(); i++) {
+                JSONObject a = accArr.optJSONObject(i);
+                if (a == null) continue;
+                String id = a.optString("id", "");
+                if (id.isEmpty()) continue;
+                accountMap.put(id, a);
+                accountBalances.put(id, a.optDouble("initialBalance", 0d));
+            }
+        }
+
+        Map<String, JSONObject> catMap = new HashMap<>();
+        if (catArr != null) {
+            for (int i = 0; i < catArr.length(); i++) {
+                JSONObject c = catArr.optJSONObject(i);
+                if (c != null && !c.optString("id", "").isEmpty()) {
+                    catMap.put(c.optString("id"), c);
+                }
+            }
+        }
+
+        double income = 0d;
+        double expense = 0d;
+        double todaySpend = 0d;
+        Map<String, Double> catSpendMap = new HashMap<>();
+        List<JSONObject> monthTxs = new ArrayList<>();
+
+        if (txArr != null) {
+            for (int i = 0; i < txArr.length(); i++) {
+                JSONObject tx = txArr.optJSONObject(i);
+                if (tx == null) continue;
+                String type = tx.optString("type", "expense");
+                double amt = tx.optDouble("amount", 0d);
+                double fee = tx.optDouble("adminFee", 0d);
+                String rawDate = tx.optString("date", "");
+                String dStr = rawDate.length() >= 10 ? rawDate.substring(0, 10) : rawDate;
+                String accId = tx.optString("accountId", "");
+                String toAccId = tx.optString("toAccountId", "");
+
+                if ("income".equals(type) && accountBalances.containsKey(accId)) {
+                    accountBalances.put(accId, accountBalances.get(accId) + amt);
+                } else if ("expense".equals(type) && accountBalances.containsKey(accId)) {
+                    accountBalances.put(accId, accountBalances.get(accId) - amt);
+                } else if ("transfer".equals(type)) {
+                    if (accountBalances.containsKey(accId)) {
+                        accountBalances.put(accId, accountBalances.get(accId) - (amt + fee));
+                    }
+                    if (!toAccId.isEmpty() && accountBalances.containsKey(toAccId)) {
+                        accountBalances.put(toAccId, accountBalances.get(toAccId) + amt);
+                    }
+                }
+
+                boolean inPeriod = dStr.compareTo(range.startDate) >= 0 && dStr.compareTo(range.endDate) <= 0;
+                if (inPeriod) {
+                    if ("income".equals(type)) income += amt;
+                    else if ("expense".equals(type)) expense += amt;
+                    else if ("transfer".equals(type) && fee > 0d) expense += fee;
+
+                    if (todayStr.equals(dStr)) {
+                        if ("expense".equals(type)) todaySpend += amt;
+                        else if ("transfer".equals(type) && fee > 0d) todaySpend += fee;
+                    }
+
+                    if ("expense".equals(type)) {
+                        JSONArray splits = tx.optJSONArray("splits");
+                        if (splits != null && splits.length() > 0) {
+                            for (int s = 0; s < splits.length(); s++) {
+                                JSONObject sp = splits.optJSONObject(s);
+                                if (sp == null) continue;
+                                String sCatId = sp.optString("categoryId", tx.optString("categoryId", ""));
+                                double sAmt = sp.optDouble("amount", 0d);
+                                if (!sCatId.isEmpty()) {
+                                    catSpendMap.put(sCatId, catSpendMap.getOrDefault(sCatId, 0d) + sAmt);
+                                }
+                            }
+                        } else {
+                            String catId = tx.optString("categoryId", "");
+                            if (!catId.isEmpty()) {
+                                catSpendMap.put(catId, catSpendMap.getOrDefault(catId, 0d) + amt);
+                            }
+                        }
+                    }
+
+                    JSONObject acc = accountMap.get(accId);
+                    JSONObject toAcc = !toAccId.isEmpty() ? accountMap.get(toAccId) : null;
+                    String catId = tx.optString("categoryId", "");
+                    JSONObject cat = catMap.get(catId);
+
+                    JSONObject mtx = new JSONObject();
+                    mtx.put("id", tx.optString("id", ""));
+                    mtx.put("date", dStr);
+                    mtx.put("type", type);
+                    mtx.put("amount", amt);
+                    mtx.put("adminFee", fee);
+                    mtx.put("accountId", accId);
+                    mtx.put("accountName", acc != null ? acc.optString("name", "") : "");
+                    mtx.put("toAccountId", toAccId);
+                    mtx.put("toAccountName", toAcc != null ? toAcc.optString("name", "") : "");
+                    mtx.put("categoryId", catId);
+                    mtx.put("categoryName", cat != null ? cat.optString("name", "Kategori") : ("transfer".equals(type) ? "Transfer" : "Kategori"));
+                    mtx.put("subcategory", tx.optString("subcategory", ""));
+                    mtx.put("note", tx.optString("note", ""));
+                    monthTxs.add(mtx);
+                }
+            }
+        }
+
+        Collections.sort(monthTxs, (a, b) -> {
+            String da = a.optString("date", "");
+            String db = b.optString("date", "");
+            if (!da.equals(db)) return db.compareTo(da);
+            return b.optString("id", "").compareTo(a.optString("id", ""));
+        });
+
+        double cashBalance = 0d;
+        for (Double v : accountBalances.values()) {
+            cashBalance += v;
+        }
+        double net = income - expense;
+
+        long elapsedDays = 1;
+        try {
+            SimpleDateFormat df = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            Date sDt = df.parse(range.startDate);
+            Date eDt = df.parse(range.endDate);
+            Date nDt = df.parse(todayStr);
+            if (sDt != null && eDt != null && nDt != null) {
+                Date refEnd = nDt.before(eDt) ? nDt : eDt;
+                elapsedDays = Math.max(1L, ((refEnd.getTime() - sDt.getTime()) / 86400000L) + 1L);
+            }
+        } catch (Exception ignored) {}
+
+        double dailyAvg = expense > 0d ? Math.round(expense / (double) elapsedDays) : 0d;
+        double ratioPct = income > 0d ? Math.min(999d, Math.round((expense / income) * 100d)) : (expense > 0d ? 100d : 0d);
+
+        JSONObject metrics = new JSONObject();
+        metrics.put("cycleLabel", range.cycleLabel);
+        metrics.put("income", income);
+        metrics.put("expense", expense);
+        metrics.put("net", net);
+        metrics.put("cashBalance", cashBalance);
+        metrics.put("todaySpend", todaySpend);
+        metrics.put("dailyAvg", dailyAvg);
+        metrics.put("expenseRatioPct", ratioPct);
+        metrics.put("txCount", monthTxs.size());
+
+        List<JSONObject> topCatList = new ArrayList<>();
+        for (Map.Entry<String, Double> en : catSpendMap.entrySet()) {
+            JSONObject cat = catMap.get(en.getKey());
+            JSONObject item = new JSONObject();
+            item.put("categoryId", en.getKey());
+            item.put("name", cat != null ? cat.optString("name", "Lainnya") : "Lainnya");
+            item.put("amount", en.getValue());
+            item.put("pct", expense > 0d ? Math.round((en.getValue() / expense) * 100d) : 0L);
+            topCatList.add(item);
+        }
+        Collections.sort(topCatList, (a, b) -> Double.compare(b.optDouble("amount", 0d), a.optDouble("amount", 0d)));
+        JSONArray topCatsArr = new JSONArray();
+        for (int i = 0; i < Math.min(6, topCatList.size()); i++) {
+            topCatsArr.put(topCatList.get(i));
+        }
+
+        JSONArray activeAccounts = new JSONArray();
+        if (accArr != null) {
+            for (int i = 0; i < accArr.length(); i++) {
+                JSONObject a = accArr.optJSONObject(i);
+                if (a == null || a.optBoolean("isArchived", false)) continue;
+                JSONObject out = new JSONObject();
+                String id = a.optString("id", "");
+                out.put("id", id);
+                out.put("name", a.optString("name", ""));
+                out.put("type", a.optString("type", "Tunai"));
+                out.put("balance", accountBalances.getOrDefault(id, 0d));
+                out.put("isArchived", false);
+                activeAccounts.put(out);
+            }
+        }
+
+        List<JSONObject> sortedCats = new ArrayList<>();
+        if (catArr != null) {
+            for (int i = 0; i < catArr.length(); i++) {
+                JSONObject c = catArr.optJSONObject(i);
+                if (c != null) sortedCats.add(c);
+            }
+            Collections.sort(sortedCats, (a, b) -> a.optString("name", "").compareToIgnoreCase(b.optString("name", "")));
+        }
+        JSONArray widgetCats = new JSONArray();
+        for (JSONObject c : sortedCats) {
+            JSONObject out = new JSONObject();
+            out.put("id", c.optString("id", ""));
+            out.put("name", c.optString("name", ""));
+            out.put("type", c.optString("type", "expense"));
+            out.put("subcategories", c.optJSONArray("subcategories") != null ? c.optJSONArray("subcategories") : new JSONArray());
+            widgetCats.put(out);
+        }
+
+        JSONArray widgetTpls = new JSONArray();
+        if (tplArr != null) {
+            for (int i = 0; i < Math.min(10, tplArr.length()); i++) {
+                JSONObject t = tplArr.optJSONObject(i);
+                if (t == null) continue;
+                JSONObject out = new JSONObject();
+                out.put("id", t.optString("id", ""));
+                out.put("name", t.optString("name", ""));
+                out.put("type", t.optString("type", "expense"));
+                out.put("amount", t.optDouble("amount", 0d));
+                out.put("adminFee", t.optDouble("adminFee", 0d));
+                out.put("accountId", t.optString("accountId", ""));
+                out.put("toAccountId", t.optString("toAccountId", ""));
+                out.put("categoryId", t.optString("categoryId", ""));
+                out.put("subcategory", t.optString("subcategory", ""));
+                out.put("note", t.optString("note", ""));
+                out.put("tags", t.optJSONArray("tags") != null ? t.optJSONArray("tags") : new JSONArray());
+                widgetTpls.put(out);
+            }
+        }
+
+        JSONArray cappedTxs = new JSONArray();
+        for (int i = 0; i < Math.min(40, monthTxs.size()); i++) {
+            cappedTxs.put(monthTxs.get(i));
+        }
+
+        JSONObject root = new JSONObject();
+        root.put("metrics", metrics);
+        root.put("accounts", activeAccounts);
+        root.put("categories", widgetCats);
+        root.put("transactions", cappedTxs);
+        root.put("quickTemplates", widgetTpls);
+        root.put("topExpenseCategories", topCatsArr);
+        root.put("txPreferences", data.optJSONObject("txPreferences") != null ? data.optJSONObject("txPreferences") : new JSONObject());
+        root.put("darkMode", prevSnap != null && prevSnap.optBoolean("darkMode", false));
+        root.put("privacyMasked", data.optBoolean("isNetWorthHidden", false) || (prevSnap != null && prevSnap.optBoolean("privacyMasked", false)));
+        root.put("updatedAt", System.currentTimeMillis());
+        return root;
+    }
+}

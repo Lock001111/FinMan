@@ -51,18 +51,12 @@ runConvert([
   masterRound
 ]);
 
-// Adaptive foreground: scale icon-512 to 64% inside 512x512 and keep bright white wallet strokes transparent background
+// Adaptive foreground: white wallet on transparent background with crisp 32-bit TrueColorAlpha
 runConvert([
   srcIcon,
-  '-colorspace', 'Gray',
-  '-threshold', '60%',
-  path.join(tmpDir, 'wallet_alpha.png')
-]);
-runConvert([
-  '-size', '512x512', 'xc:white',
-  path.join(tmpDir, 'wallet_alpha.png'),
-  '-compose', 'CopyOpacity', '-composite',
-  '-resize', '330x330',
+  '-fuzz', '25%',
+  '-transparent', '#059669',
+  '-resize', '310x310',
   '-gravity', 'center',
   '-background', 'none',
   '-extent', '512x512',

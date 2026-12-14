@@ -1,0 +1,1609 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>FinTrack Catat Cepat</title>
+  <style>
+    :root {
+      --bg-overlay: rgba(15, 23, 42, 0.58);
+      --bg-card: #ffffff;
+      --bg-subtle: #f8fafc;
+      --bg-input: #ffffff;
+      --bg-pill: #f1f5f9;
+      --bg-hover: #ecfdf5;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #94a3b8;
+      --emerald-50: #ecfdf5;
+      --emerald-100: #d1fae5;
+      --emerald-200: #a7f3d0;
+      --emerald-600: #059669;
+      --emerald-700: #047857;
+      --emerald-800: #065f46;
+      --rose-50: #fff1f2;
+      --rose-200: #fecdd3;
+      --rose-600: #e11d48;
+      --rose-700: #be123c;
+      --blue-50: #eff6ff;
+      --blue-600: #2563eb;
+      --indigo-50: #eef2ff;
+      --indigo-100: #e0e7ff;
+      --indigo-600: #4f46e5;
+      --indigo-700: #4338ca;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html.dark {
+      --bg-overlay: rgba(2, 6, 23, 0.72);
+      --bg-card: #0f172a;
+      --bg-subtle: #1e293b;
+      --bg-input: #1e293b;
+      --bg-pill: #1e293b;
+      --bg-hover: rgba(16, 185, 129, 0.14);
+      --border: #334155;
+      --border-strong: #475569;
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #64748b;
+      --emerald-50: rgba(16, 185, 129, 0.16);
+      --emerald-100: rgba(16, 185, 129, 0.25);
+      --emerald-200: rgba(16, 185, 129, 0.35);
+      --rose-50: rgba(244, 63, 94, 0.16);
+      --rose-200: rgba(244, 63, 94, 0.35);
+      --blue-50: rgba(59, 130, 246, 0.16);
+      --indigo-50: rgba(99, 102, 241, 0.16);
+      --indigo-100: rgba(99, 102, 241, 0.26);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+    input, textarea { user-select: auto; font-family: inherit; }
+    button { font-family: inherit; cursor: pointer; }
+    .hidden { display: none !important; }
+
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      background: var(--bg-overlay);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: calc(12px + env(safe-area-inset-top, 0px)) 14px calc(14px + env(safe-area-inset-bottom, 0px)) 14px;
+      z-index: 50;
+    }
+
+    .modal-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      width: 100%;
+      max-width: 390px;
+      max-height: 92vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-shadow: 0 24px 48px rgba(2, 6, 23, 0.38);
+      animation: popIn 0.15s ease-out;
+    }
+
+    @keyframes popIn {
+      from { opacity: 0; transform: scale(0.96) translateY(6px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+
+    .modal-header {
+      padding: 12px 14px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .brand-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-badge {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--emerald-600);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 6px rgba(5, 150, 105, 0.3);
+    }
+    .brand-title { font-size: 14px; font-weight: 800; color: var(--text-primary); line-height: 1.2; margin: 0; }
+    .brand-sub { font-size: 10.5px; color: var(--text-muted); margin: 1px 0 0 0; }
+
+    .btn-icon-close {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .btn-icon-close:active { background: var(--bg-pill); color: var(--text-primary); }
+
+    .modal-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .error-banner {
+      background: var(--rose-50);
+      border: 1px solid var(--rose-200);
+      color: var(--rose-700);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .tpl-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+    .tpl-title { font-size: 10px; font-weight: 800; color: var(--emerald-600); text-transform: uppercase; letter-spacing: 0.05em; }
+    .tpl-hint { font-size: 10px; color: var(--text-muted); }
+
+    .tpl-strip {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 2px 0;
+      scrollbar-width: none;
+    }
+    .tpl-strip::-webkit-scrollbar { display: none; }
+    .tpl-chip {
+      padding: 6px 10px;
+      border-radius: 9px;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: var(--emerald-50);
+      color: var(--emerald-700);
+      border: 1px solid var(--emerald-200);
+      white-space: nowrap;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.12s ease;
+    }
+    html.dark .tpl-chip { color: #6ee7b7; }
+    .tpl-chip.active {
+      background: var(--emerald-600);
+      color: #ffffff;
+      border-color: var(--emerald-600);
+    }
+
+    .type-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      background: var(--bg-pill);
+      padding: 4px;
+      border-radius: 12px;
+    }
+    .type-btn {
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 7px 4px;
+      border-radius: 9px;
+      transition: all 0.12s ease;
+    }
+    .type-btn.active-expense { background: var(--bg-card); color: var(--rose-600); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1); }
+    .type-btn.active-income { background: var(--bg-card); color: var(--emerald-600); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1); }
+    .type-btn.active-transfer { background: var(--bg-card); color: var(--blue-600); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1); }
+
+    .field-group { display: flex; flex-direction: column; gap: 4px; }
+    .field-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .field-label-sub { font-size: 10px; font-weight: 600; color: var(--text-muted); }
+
+    .amount-box {
+      position: relative;
+      display: flex;
+      align-items: center;
+      background: var(--bg-input);
+      border: 1.5px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 0 12px;
+      height: 46px;
+      transition: border-color 0.12s ease, box-shadow 0.12s ease;
+    }
+    .amount-box.numpad-focused {
+      border-color: var(--emerald-600);
+      box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.2);
+    }
+    .amount-prefix {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--text-muted);
+      margin-right: 8px;
+      flex-shrink: 0;
+    }
+    .amount-input {
+      width: 100%;
+      border: 0;
+      outline: none;
+      background: transparent;
+      color: var(--text-primary);
+      font-size: 20px;
+      font-weight: 800;
+      text-align: right;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      caret-color: var(--emerald-600);
+    }
+    .amount-input.compact {
+      font-size: 15px;
+    }
+    .amount-box.compact {
+      height: 40px;
+    }
+
+    .combo-wrap { position: relative; }
+    .combo-input {
+      width: 100%;
+      height: 40px;
+      border: 1px solid var(--border-strong);
+      border-radius: 11px;
+      padding: 0 34px 0 11px;
+      background: var(--bg-input);
+      color: var(--text-primary);
+      font-size: 12.5px;
+      font-weight: 600;
+      outline: none;
+      transition: border-color 0.12s ease, box-shadow 0.12s ease;
+    }
+    .combo-input:focus {
+      border-color: var(--emerald-600);
+      box-shadow: 0 0 0 2.5px rgba(5, 150, 105, 0.18);
+    }
+    .combo-chevron-btn {
+      position: absolute;
+      right: 4px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 28px;
+      height: 28px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .combo-dropdown {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      right: 0;
+      max-height: 168px;
+      overflow-y: auto;
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      box-shadow: 0 12px 28px rgba(2, 6, 23, 0.22);
+      z-index: 40;
+      padding: 4px;
+    }
+    .combo-item {
+      width: 100%;
+      text-align: left;
+      border: 0;
+      background: transparent;
+      color: var(--text-primary);
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .combo-item:hover, .combo-item.highlighted { background: var(--emerald-100); color: var(--emerald-800); }
+    html.dark .combo-item:hover, html.dark .combo-item.highlighted { color: #ecfdf5; }
+    .combo-item.selected { background: var(--emerald-50); font-weight: 800; color: var(--emerald-700); }
+    html.dark .combo-item.selected { color: #6ee7b7; }
+    .combo-sub { font-size: 10.5px; color: var(--text-muted); font-weight: 500; flex-shrink: 0; }
+    .combo-empty { padding: 10px; font-size: 11px; color: var(--text-muted); text-align: center; font-style: italic; }
+
+    .text-input {
+      width: 100%;
+      height: 40px;
+      border: 1px solid var(--border-strong);
+      border-radius: 11px;
+      padding: 0 11px;
+      background: var(--bg-input);
+      color: var(--text-primary);
+      font-size: 12.5px;
+      outline: none;
+    }
+    .text-input:focus {
+      border-color: var(--emerald-600);
+      box-shadow: 0 0 0 2.5px rgba(5, 150, 105, 0.18);
+    }
+
+    .subcat-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      padding-top: 3px;
+    }
+    .subcat-chip {
+      padding: 3px 8px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-card);
+      color: var(--text-secondary);
+    }
+    .subcat-chip.active {
+      background: var(--emerald-600);
+      color: #ffffff;
+      border-color: var(--emerald-600);
+    }
+
+    .tags-badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      align-items: center;
+    }
+    .tag-pill {
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--bg-pill);
+      border: 1px solid var(--border);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+
+    .modal-footer {
+      padding: 11px 14px;
+      background: var(--bg-subtle);
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .btn-cancel {
+      flex: 1;
+      height: 42px;
+      border-radius: 11px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .btn-save {
+      flex: 2;
+      height: 42px;
+      border-radius: 11px;
+      border: 0;
+      background: var(--emerald-600);
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      box-shadow: 0 4px 12px rgba(5, 150, 105, 0.28);
+    }
+    .btn-save:active { background: var(--emerald-700); transform: scale(0.99); }
+
+    /* Webapp Parity Floating Bottom-Sheet Numpad */
+    .numpad-sheet {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 90;
+      background: var(--bg-card);
+      border-top: 1px solid var(--border-strong);
+      box-shadow: 0 -10px 30px rgba(2, 6, 23, 0.35);
+      padding: 10px 12px calc(16px + env(safe-area-inset-bottom, 0px)) 12px;
+      animation: slideUp 0.14s ease-out;
+    }
+    @keyframes slideUp {
+      from { transform: translateY(100%); }
+      to { transform: translateY(0); }
+    }
+    .numpad-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .numpad-close-btn {
+      padding: 5px 9px;
+      border-radius: 8px;
+      border: 0;
+      background: var(--bg-pill);
+      color: var(--text-primary);
+      font-size: 11.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .numpad-target-lbl { font-size: 12px; font-weight: 800; color: var(--text-primary); }
+    .numpad-brand { font-size: 10px; font-weight: 600; color: var(--text-muted); }
+
+    .numpad-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 7px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    .np-key {
+      height: 50px;
+      border: 0;
+      border-radius: 11px;
+      background: var(--bg-pill);
+      color: var(--text-primary);
+      font-size: 20px;
+      font-weight: 800;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      touch-action: manipulation;
+      transition: background 0.08s ease;
+    }
+    .np-key:active { background: var(--emerald-100); color: var(--emerald-700); }
+    .np-key.clear { background: var(--rose-50); color: var(--rose-700); }
+    .np-key.clear span:first-child { font-size: 16px; font-weight: 900; line-height: 1; }
+    .np-key.clear span:last-child { font-size: 9px; font-family: sans-serif; font-weight: 700; margin-top: 2px; line-height: 1; }
+    .np-key.back { background: var(--border); color: var(--text-primary); }
+    .np-key.zero-hold { background: var(--indigo-50); color: var(--indigo-700); }
+    html.dark .np-key.zero-hold { color: #a5b4fc; }
+    .np-key.zero-hold span:first-child { font-size: 15px; font-weight: 800; line-height: 1.05; }
+    .np-key.zero-hold span:last-child { font-size: 8.5px; font-family: sans-serif; font-weight: 600; opacity: 0.85; line-height: 1; }
+    .np-key.done {
+      grid-column: span 4;
+      height: 48px;
+      background: var(--emerald-600);
+      color: #ffffff;
+      font-family: sans-serif;
+      font-size: 14px;
+      font-weight: 800;
+      flex-direction: row;
+      gap: 6px;
+      box-shadow: 0 4px 12px rgba(5, 150, 105, 0.3);
+    }
+    .np-key.done:active { background: var(--emerald-700); }
+  </style>
+</head>
+<body>
+  <div id="backdrop-overlay" class="backdrop">
+    <div id="modal-container" class="modal-card">
+      <!-- Header -->
+      <div class="modal-header">
+        <div class="brand-wrap">
+          <div class="brand-badge" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/>
+              <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>
+            </svg>
+          </div>
+          <div>
+            <h3 class="brand-title">Catat Transaksi Cepat</h3>
+            <p class="brand-sub">Tersimpan instan ke widget &amp; FinTrack</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeQuickAdd()" class="btn-icon-close" aria-label="Tutup">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Scrollable Body -->
+      <div id="modal-body-scroll" class="modal-body">
+        <!-- Inline Error Banner (Zero window.alert) -->
+        <div id="qa-error-banner" class="error-banner hidden" role="alert">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">
+            <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+          </svg>
+          <span id="qa-error-text"></span>
+        </div>
+
+        <!-- Template Cepat Strip -->
+        <div id="template-section" class="hidden">
+          <div class="tpl-head">
+            <span class="tpl-title">Template Cepat</span>
+            <span class="tpl-hint">Ketuk untuk isi seluruh kolom</span>
+          </div>
+          <div id="template-chips" class="tpl-strip"></div>
+        </div>
+
+        <!-- Tipe Transaksi -->
+        <div class="type-grid">
+          <button type="button" id="btn-type-expense" onclick="selectType('expense')" class="type-btn active-expense">Pengeluaran</button>
+          <button type="button" id="btn-type-income" onclick="selectType('income')" class="type-btn">Pemasukan</button>
+          <button type="button" id="btn-type-transfer" onclick="selectType('transfer')" class="type-btn">Transfer</button>
+        </div>
+
+        <!-- Nominal (Rp) + Trigger In-App Numpad -->
+        <div class="field-group">
+          <label class="field-label" for="amount-input">
+            <span>Nominal (Rp)</span>
+            <span class="field-label-sub">Ketuk untuk FinTrack Numpad</span>
+          </label>
+          <div id="amount-box" class="amount-box" onclick="openNumpadFor('amount-input', 'Nominal Transaksi')">
+            <span class="amount-prefix">Rp</span>
+            <input type="text" id="amount-input" class="amount-input" value="" placeholder="0" inputmode="none" readonly />
+          </div>
+        </div>
+
+        <!-- Rekening Asal (Infield Search) -->
+        <div class="field-group">
+          <label id="lbl-source-account" class="field-label" for="acc-search-input">Rekening / Sumber Dana</label>
+          <div class="combo-wrap" id="wrap-acc">
+            <input type="text" id="acc-search-input" class="combo-input" placeholder="Cari atau pilih rekening..." autocomplete="off"
+              onfocus="openCombo('acc')" oninput="onComboInput('acc')" onkeydown="onComboKeydown('acc', event)" />
+            <button type="button" class="combo-chevron-btn" onclick="toggleComboBtn('acc')" aria-label="Pilih rekening">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="acc-dropdown-list" class="combo-dropdown hidden"></div>
+          </div>
+        </div>
+
+        <!-- Rekening Tujuan & Biaya Admin (Transfer Only) -->
+        <div id="transfer-target-wrap" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+          <div class="field-group">
+            <label class="field-label" for="to-acc-search-input">Rekening Tujuan Transfer</label>
+            <div class="combo-wrap" id="wrap-toAcc">
+              <input type="text" id="to-acc-search-input" class="combo-input" placeholder="Cari atau pilih rekening tujuan..." autocomplete="off"
+                onfocus="openCombo('toAcc')" oninput="onComboInput('toAcc')" onkeydown="onComboKeydown('toAcc', event)" />
+              <button type="button" class="combo-chevron-btn" onclick="toggleComboBtn('toAcc')" aria-label="Pilih rekening tujuan">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div id="to-acc-dropdown-list" class="combo-dropdown hidden"></div>
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="admin-fee-input">
+              <span>Biaya Admin Transfer (Opsional)</span>
+              <span class="field-label-sub">Rp 0 jika gratis</span>
+            </label>
+            <div id="admin-fee-box" class="amount-box compact" onclick="openNumpadFor('admin-fee-input', 'Biaya Admin Transfer')">
+              <span class="amount-prefix">Rp</span>
+              <input type="text" id="admin-fee-input" class="amount-input compact" value="0" placeholder="0" inputmode="none" readonly />
+            </div>
+          </div>
+        </div>
+
+        <!-- Kategori & Subkategori (Infield Search + Enter Auto-Advance) -->
+        <div id="cat-subcat-wrap" style="display:flex; flex-direction:column; gap:10px;">
+          <div class="field-group">
+            <label class="field-label" for="cat-search-input">Kategori</label>
+            <div class="combo-wrap" id="wrap-cat">
+              <input type="text" id="cat-search-input" class="combo-input" placeholder="Cari kategori (ketik untuk filter)..." autocomplete="off"
+                onfocus="openCombo('cat')" oninput="onComboInput('cat')" onkeydown="onComboKeydown('cat', event)" />
+              <button type="button" class="combo-chevron-btn" onclick="toggleComboBtn('cat')" aria-label="Pilih kategori">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div id="cat-dropdown-list" class="combo-dropdown hidden"></div>
+            </div>
+          </div>
+
+          <div id="subcat-field-wrap" class="field-group hidden">
+            <label class="field-label" for="subcat-search-input">
+              <span>Subkategori</span>
+              <span class="field-label-sub">Opsional</span>
+            </label>
+            <div class="combo-wrap" id="wrap-subcat">
+              <input type="text" id="subcat-search-input" class="combo-input" placeholder="Cari atau ketuk chip subkategori..." autocomplete="off"
+                onfocus="openCombo('subcat')" oninput="onComboInput('subcat')" onkeydown="onComboKeydown('subcat', event)" />
+              <button type="button" class="combo-chevron-btn" onclick="toggleComboBtn('subcat')" aria-label="Pilih subkategori">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div id="subcat-dropdown-list" class="combo-dropdown hidden"></div>
+            </div>
+            <div id="subcat-chips" class="subcat-chips"></div>
+          </div>
+        </div>
+
+        <!-- Catatan -->
+        <div class="field-group">
+          <label class="field-label" for="tx-note-input">
+            <span>Catatan (Opsional)</span>
+            <span class="field-label-sub">Enter untuk langsung simpan</span>
+          </label>
+          <input type="text" id="tx-note-input" class="text-input" placeholder="Misal: Kopi pagi / Grab" autocomplete="off"
+            onkeydown="handleNoteKeydown(event)" onbeforeinput="handleNoteBeforeInput(event)" />
+        </div>
+
+        <!-- Tag Preview (if active template has extra tags) -->
+        <div id="tpl-tags-preview" class="tags-badge-row hidden"></div>
+      </div>
+
+      <!-- Footer -->
+      <div class="modal-footer">
+        <button type="button" onclick="closeQuickAdd()" class="btn-cancel">Batal</button>
+        <button type="button" id="btn-save-tx" onclick="submitQuickTransaction()" class="btn-save">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          <span>Simpan Transaksi</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Webapp Parity In-App Numpad Bottom Sheet -->
+  <div id="qa-inapp-numpad" class="numpad-sheet hidden">
+    <div class="numpad-topbar">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <button type="button" onclick="closeNumpad(true)" class="numpad-close-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          <span>Tutup</span>
+        </button>
+        <span id="numpad-target-label" class="numpad-target-lbl">Nominal Transaksi</span>
+      </div>
+      <span class="numpad-brand">FinTrack Numpad</span>
+    </div>
+
+    <div class="numpad-grid">
+      <button type="button" class="np-key" onclick="npDigit('1')">1</button>
+      <button type="button" class="np-key" onclick="npDigit('2')">2</button>
+      <button type="button" class="np-key" onclick="npDigit('3')">3</button>
+      <button type="button" class="np-key clear" onclick="npClear()"><span>C</span><span>Hapus</span></button>
+
+      <button type="button" class="np-key" onclick="npDigit('4')">4</button>
+      <button type="button" class="np-key" onclick="npDigit('5')">5</button>
+      <button type="button" class="np-key" onclick="npDigit('6')">6</button>
+      <button type="button" class="np-key back" onclick="npBackspace()" aria-label="Hapus Satu Karakter">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></svg>
+      </button>
+
+      <button type="button" class="np-key" onclick="npDigit('7')">7</button>
+      <button type="button" class="np-key" onclick="npDigit('8')">8</button>
+      <button type="button" class="np-key" onclick="npDigit('9')">9</button>
+      <button type="button" class="np-key" onclick="npMoveCursor('left')" aria-label="Geser Kursor ke Kiri">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+      </button>
+
+      <button type="button" class="np-key zero-hold"
+        onpointerdown="npZeroDown('00', event)"
+        onpointerup="npZeroUp()"
+        onpointercancel="npZeroCancel()"
+        onpointerleave="npZeroCancel()"
+        oncontextmenu="event.preventDefault()"
+        onclick="npZeroClick('00')">
+        <span>00</span>
+        <span>tahan &rarr;</span>
+      </button>
+      <button type="button" class="np-key" onclick="npDigit('0')">0</button>
+      <button type="button" class="np-key zero-hold"
+        onpointerdown="npZeroDown('000', event)"
+        onpointerup="npZeroUp()"
+        onpointercancel="npZeroCancel()"
+        onpointerleave="npZeroCancel()"
+        oncontextmenu="event.preventDefault()"
+        onclick="npZeroClick('000')">
+        <span>000</span>
+        <span>tahan &rarr;</span>
+      </button>
+      <button type="button" class="np-key" onclick="npMoveCursor('right')" aria-label="Geser Kursor ke Kanan">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+      </button>
+
+      <button type="button" class="np-key done" onclick="closeNumpad(true)">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+        <span>Selesai</span>
+      </button>
+    </div>
+  </div>
+
+  <script>
+    let snapshot = { accounts: [], categories: [], quickTemplates: [], txPreferences: {} };
+    let currentType = 'expense';
+    let selectedAccountId = '';
+    let selectedToAccountId = '';
+    let selectedCategoryId = '';
+    let selectedSubcategory = '';
+    let activeTemplateTags = [];
+    let activeTemplateIdx = -1;
+    let qaAutoAdvanceActive = true;
+
+    let activeNumpadTarget = null;
+    let npHoldTimer = null;
+    let npLongPressed = false;
+    let npSuppressClickUntil = 0;
+
+    const comboState = {
+      acc: { searchActive: false, activeIdx: -1 },
+      toAcc: { searchActive: false, activeIdx: -1 },
+      cat: { searchActive: false, activeIdx: -1 },
+      subcat: { searchActive: false, activeIdx: -1 }
+    };
+
+    function parseSnapshotSafe() {
+      try {
+        if (window.AndroidQuickAdd && typeof window.AndroidQuickAdd.getSnapshot === 'function') {
+          const raw = window.AndroidQuickAdd.getSnapshot();
+          snapshot = JSON.parse(raw || '{}');
+        }
+      } catch (e) {
+        snapshot = { accounts: [], categories: [], quickTemplates: [], txPreferences: {} };
+      }
+      if (snapshot && snapshot.darkMode) {
+        document.documentElement.classList.add('dark');
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function formatDots(val) {
+      const clean = String(val || '').replace(/\D/g, '');
+      if (!clean) return '';
+      return clean.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    }
+
+    function parseDots(val) {
+      const clean = String(val || '').replace(/\./g, '').replace(/\D/g, '');
+      return clean ? parseFloat(clean) : 0;
+    }
+
+    function formatRupiahShort(val) {
+      const n = Math.round(Number(val) || 0);
+      const sign = n < 0 ? '-' : '';
+      return sign + 'Rp ' + formatDots(Math.abs(n) || '0');
+    }
+
+    function showErrorBanner(msg) {
+      const b = document.getElementById('qa-error-banner');
+      const t = document.getElementById('qa-error-text');
+      if (!b || !t) return;
+      t.textContent = String(msg || '');
+      b.classList.remove('hidden');
+      const body = document.getElementById('modal-body-scroll');
+      if (body) body.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function clearErrorBanner() {
+      const b = document.getElementById('qa-error-banner');
+      if (b) b.classList.add('hidden');
+    }
+
+    // ==================== IN-APP NUMPAD ENGINE (WEBAPP PARITY) ====================
+    function openNumpadFor(inputId, label) {
+      clearErrorBanner();
+      const inp = document.getElementById(inputId);
+      const sheet = document.getElementById('qa-inapp-numpad');
+      if (!inp || !sheet) return;
+
+      document.querySelectorAll('.amount-box').forEach(el => el.classList.remove('numpad-focused'));
+      const box = inp.closest('.amount-box');
+      if (box) box.classList.add('numpad-focused');
+
+      activeNumpadTarget = inp;
+      const lbl = document.getElementById('numpad-target-label');
+      if (lbl) lbl.textContent = label || 'Nominal Uang';
+
+      if (inp.value === '0') inp.value = '';
+      sheet.classList.remove('hidden');
+
+      const len = inp.value.length;
+      try { inp.setSelectionRange(len, len); } catch (_) {}
+      try { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+    }
+
+    function closeNumpad(moveNextFocus = false) {
+      npZeroCancel();
+      const sheet = document.getElementById('qa-inapp-numpad');
+      if (sheet) sheet.classList.add('hidden');
+      document.querySelectorAll('.amount-box').forEach(el => el.classList.remove('numpad-focused'));
+
+      const finished = activeNumpadTarget;
+      if (finished && finished.id === 'admin-fee-input' && (!finished.value || !finished.value.trim())) {
+        finished.value = '0';
+      }
+      activeNumpadTarget = null;
+
+      if (moveNextFocus && finished && finished.id === 'amount-input' && qaAutoAdvanceActive) {
+        if (currentType === 'transfer') {
+          if (!selectedToAccountId) {
+            focusAndOpenCombo('toAcc');
+          } else {
+            focusNoteInput();
+          }
+        } else {
+          focusAndOpenCombo('cat');
+        }
+      }
+    }
+
+    function npMoveCursor(dir) {
+      if (!activeNumpadTarget) return;
+      const val = activeNumpadTarget.value;
+      let pos = activeNumpadTarget.selectionStart ?? val.length;
+      if (dir === 'left') {
+        pos = Math.max(0, pos - 1);
+        if (pos > 0 && val[pos - 1] === '.') pos = Math.max(0, pos - 1);
+      } else {
+        pos = Math.min(val.length, pos + 1);
+        if (pos < val.length && val[pos] === '.') pos = Math.min(val.length, pos + 1);
+      }
+      try { activeNumpadTarget.setSelectionRange(pos, pos); } catch (_) {}
+    }
+
+    function npDigit(digitStr) {
+      if (!activeNumpadTarget) return;
+      clearErrorBanner();
+      const val = activeNumpadTarget.value;
+      const start = activeNumpadTarget.selectionStart ?? val.length;
+      const end = activeNumpadTarget.selectionEnd ?? val.length;
+      const before = val.slice(0, start).replace(/\D/g, '');
+      const after = val.slice(end).replace(/\D/g, '');
+
+      if (!before && !after && (digitStr === '0' || digitStr === '00' || digitStr === '000')) {
+        if (activeNumpadTarget.id === 'admin-fee-input') {
+          activeNumpadTarget.value = '0';
+        }
+        return;
+      }
+
+      const nextRaw = before + digitStr + after;
+      if (nextRaw.length > 13) return;
+      const formatted = formatDots(nextRaw);
+      activeNumpadTarget.value = formatted;
+
+      const targetIdx = before.length + digitStr.length;
+      let newPos = formatted.length;
+      let cnt = 0;
+      for (let i = 0; i < formatted.length; i++) {
+        if (/\d/.test(formatted[i])) cnt++;
+        if (cnt === targetIdx) { newPos = i + 1; break; }
+      }
+      try { activeNumpadTarget.setSelectionRange(newPos, newPos); } catch (_) {}
+    }
+
+    function npBackspace() {
+      if (!activeNumpadTarget) return;
+      const val = activeNumpadTarget.value;
+      let start = activeNumpadTarget.selectionStart ?? val.length;
+      let end = activeNumpadTarget.selectionEnd ?? val.length;
+      if (start === 0 && end === 0) return;
+
+      let before, after, targetIdx;
+      if (start !== end) {
+        before = val.slice(0, start).replace(/\D/g, '');
+        after = val.slice(end).replace(/\D/g, '');
+        targetIdx = before.length;
+      } else {
+        if (val[start - 1] === '.') start--;
+        before = val.slice(0, Math.max(0, start - 1)).replace(/\D/g, '');
+        after = val.slice(end).replace(/\D/g, '');
+        targetIdx = before.length;
+      }
+
+      const nextRaw = before + after;
+      const formatted = nextRaw ? formatDots(nextRaw) : '';
+      activeNumpadTarget.value = formatted;
+
+      let newPos = 0;
+      let cnt = 0;
+      for (let i = 0; i < formatted.length; i++) {
+        if (/\d/.test(formatted[i])) cnt++;
+        if (cnt === targetIdx) { newPos = i + 1; break; }
+      }
+      try { activeNumpadTarget.setSelectionRange(newPos, newPos); } catch (_) {}
+    }
+
+    function npClear() {
+      if (!activeNumpadTarget) return;
+      activeNumpadTarget.value = '';
+      try { activeNumpadTarget.setSelectionRange(0, 0); } catch (_) {}
+    }
+
+    function npZeroDown(digitStr, evt) {
+      npZeroCancel();
+      if (evt && evt.button && evt.button !== 0) return;
+      npLongPressed = false;
+      npHoldTimer = setTimeout(() => {
+        npHoldTimer = null;
+        npLongPressed = true;
+        npSuppressClickUntil = Date.now() + 450;
+        npDigit(digitStr);
+        try { if (navigator && typeof navigator.vibrate === 'function') navigator.vibrate(25); } catch (_) {}
+        closeNumpad(true);
+      }, 350);
+    }
+
+    function npZeroUp() {
+      if (npHoldTimer) {
+        clearTimeout(npHoldTimer);
+        npHoldTimer = null;
+      }
+    }
+
+    function npZeroCancel() {
+      if (npHoldTimer) {
+        clearTimeout(npHoldTimer);
+        npHoldTimer = null;
+      }
+    }
+
+    function npZeroClick(digitStr) {
+      if (npLongPressed || Date.now() < npSuppressClickUntil) {
+        npLongPressed = false;
+        return;
+      }
+      npDigit(digitStr);
+    }
+
+    // ==================== COMBOBOX INFIELD SEARCH (ACC / TO-ACC / CAT / SUBCAT) ====================
+    function getActiveAccounts() {
+      return (snapshot.accounts || []).filter(a => a && !a.isArchived);
+    }
+
+    function getCategoriesForCurrentType() {
+      return (snapshot.categories || []).filter(c => c && (c.type || 'expense') === currentType);
+    }
+
+    function getComboElements(field) {
+      const map = {
+        acc: { wrap: 'wrap-acc', inp: 'acc-search-input', dd: 'acc-dropdown-list' },
+        toAcc: { wrap: 'wrap-toAcc', inp: 'to-acc-search-input', dd: 'to-acc-dropdown-list' },
+        cat: { wrap: 'wrap-cat', inp: 'cat-search-input', dd: 'cat-dropdown-list' },
+        subcat: { wrap: 'wrap-subcat', inp: 'subcat-search-input', dd: 'subcat-dropdown-list' }
+      };
+      const ids = map[field];
+      return {
+        wrap: document.getElementById(ids.wrap),
+        inp: document.getElementById(ids.inp),
+        dd: document.getElementById(ids.dd)
+      };
+    }
+
+    function getComboItems(field, query = '') {
+      const q = String(query || '').trim().toLowerCase();
+      if (field === 'acc' || field === 'toAcc') {
+        const items = getActiveAccounts().map(a => ({
+          value: String(a.id),
+          label: String(a.name || ''),
+          sub: formatRupiahShort(a.balance || 0)
+        }));
+        if (!q) return items;
+        return items.filter(it => it.label.toLowerCase().includes(q));
+      }
+      if (field === 'cat') {
+        const items = getCategoriesForCurrentType().map(c => {
+          const subs = Array.isArray(c.subcategories) ? c.subcategories.filter(Boolean) : [];
+          return {
+            value: String(c.id),
+            label: String(c.name || ''),
+            subs,
+            sub: subs.length > 0 ? `${subs.length} sub` : ''
+          };
+        });
+        if (!q) return items;
+        return items.filter(it =>
+          it.label.toLowerCase().includes(q) ||
+          it.subs.some(s => String(s).toLowerCase().includes(q))
+        );
+      }
+      if (field === 'subcat') {
+        const cat = (snapshot.categories || []).find(c => String(c.id) === selectedCategoryId);
+        const subs = Array.isArray(cat?.subcategories) ? cat.subcategories.filter(Boolean) : [];
+        const items = [{ value: '', label: 'Tanpa Subkategori', sub: '' }]
+          .concat(subs.map(s => ({ value: String(s), label: String(s), sub: '' })));
+        if (!q) return items;
+        return items.filter(it =>
+          it.label.toLowerCase().includes(q) || (it.value === '' && 'tanpa'.includes(q))
+        );
+      }
+      return [];
+    }
+
+    function syncComboDisplay(field) {
+      const { inp } = getComboElements(field);
+      if (!inp) return;
+      if (field === 'acc') {
+        const a = getActiveAccounts().find(x => String(x.id) === selectedAccountId);
+        inp.value = a ? a.name : '';
+      } else if (field === 'toAcc') {
+        const a = getActiveAccounts().find(x => String(x.id) === selectedToAccountId);
+        inp.value = a ? a.name : '';
+      } else if (field === 'cat') {
+        const c = (snapshot.categories || []).find(x => String(x.id) === selectedCategoryId);
+        inp.value = c ? c.name : '';
+      } else if (field === 'subcat') {
+        inp.value = selectedSubcategory || '';
+      }
+    }
+
+    function closeAllCombos(exceptField = '') {
+      ['acc', 'toAcc', 'cat', 'subcat'].forEach(f => {
+        if (f === exceptField) return;
+        const { dd } = getComboElements(f);
+        if (dd && !dd.classList.contains('hidden')) {
+          dd.classList.add('hidden');
+          comboState[f].searchActive = false;
+          comboState[f].activeIdx = -1;
+          syncComboDisplay(f);
+        }
+      });
+    }
+
+    function openCombo(field) {
+      closeNumpad(false);
+      closeAllCombos(field);
+      comboState[field].searchActive = false;
+      comboState[field].activeIdx = -1;
+      const { dd, inp } = getComboElements(field);
+      if (dd) dd.classList.remove('hidden');
+      renderComboList(field);
+      if (inp && typeof inp.select === 'function') {
+        try { inp.select(); } catch (_) {}
+      }
+    }
+
+    function toggleComboBtn(field) {
+      const { dd, inp } = getComboElements(field);
+      if (!dd) return;
+      if (dd.classList.contains('hidden')) {
+        if (inp) inp.focus();
+        openCombo(field);
+      } else {
+        dd.classList.add('hidden');
+        comboState[field].searchActive = false;
+        comboState[field].activeIdx = -1;
+        syncComboDisplay(field);
+      }
+    }
+
+    function focusAndOpenCombo(field) {
+      const { inp } = getComboElements(field);
+      if (!inp) return;
+      setTimeout(() => {
+        inp.focus();
+        openCombo(field);
+        try { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+      }, 45);
+    }
+
+    function focusNoteInput() {
+      setTimeout(() => {
+        const noteEl = document.getElementById('tx-note-input');
+        if (noteEl) {
+          noteEl.focus();
+          try { noteEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+        }
+      }, 45);
+    }
+
+    function onComboInput(field) {
+      comboState[field].searchActive = true;
+      comboState[field].activeIdx = 0;
+      const { dd } = getComboElements(field);
+      if (dd) dd.classList.remove('hidden');
+      renderComboList(field);
+    }
+
+    function renderComboList(field) {
+      const { dd, inp } = getComboElements(field);
+      if (!dd) return;
+      const query = comboState[field].searchActive ? (inp?.value || '') : '';
+      const items = getComboItems(field, query);
+      const currentVal = field === 'acc' ? selectedAccountId
+        : (field === 'toAcc' ? selectedToAccountId
+        : (field === 'cat' ? selectedCategoryId : selectedSubcategory));
+
+      if (items.length === 0) {
+        dd.innerHTML = `<div class="combo-empty">Tidak ada pilihan cocok</div>`;
+        comboState[field].activeIdx = -1;
+        return;
+      }
+
+      if (comboState[field].activeIdx >= items.length) {
+        comboState[field].activeIdx = items.length - 1;
+      }
+
+      dd.innerHTML = items.map((it, idx) => {
+        const isSel = it.value === currentVal;
+        const isHi = idx === comboState[field].activeIdx;
+        const encVal = encodeURIComponent(it.value);
+        return `
+          <button type="button" data-cidx="${idx}"
+            onpointerdown="event.preventDefault()"
+            onclick="selectComboOption('${field}', decodeURIComponent('${encVal}'), true)"
+            class="combo-item ${isHi ? 'highlighted' : (isSel ? 'selected' : '')}">
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(it.label)}</span>
+            ${it.sub ? `<span class="combo-sub">${escapeHtml(it.sub)}</span>` : ''}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectComboOption(field, val, fromUser = false) {
+      clearErrorBanner();
+      const { dd } = getComboElements(field);
+      if (dd) dd.classList.add('hidden');
+      comboState[field].searchActive = false;
+      comboState[field].activeIdx = -1;
+
+      if (field === 'acc') {
+        selectedAccountId = String(val || '');
+        syncComboDisplay('acc');
+        if (fromUser && qaAutoAdvanceActive) {
+          if (currentType === 'transfer') {
+            if (!selectedToAccountId) focusAndOpenCombo('toAcc');
+            else focusNoteInput();
+          } else if (!selectedCategoryId) {
+            focusAndOpenCombo('cat');
+          }
+        }
+      } else if (field === 'toAcc') {
+        selectedToAccountId = String(val || '');
+        syncComboDisplay('toAcc');
+        if (fromUser && qaAutoAdvanceActive) {
+          focusNoteInput();
+        }
+      } else if (field === 'cat') {
+        setCategorySelection(val, '');
+        if (fromUser && qaAutoAdvanceActive) {
+          const cat = (snapshot.categories || []).find(c => String(c.id) === selectedCategoryId);
+          const hasSubs = Boolean(cat && Array.isArray(cat.subcategories) && cat.subcategories.length > 0);
+          if (hasSubs) {
+            focusAndOpenCombo('subcat');
+          } else {
+            focusNoteInput();
+          }
+        }
+      } else if (field === 'subcat') {
+        selectedSubcategory = String(val || '');
+        syncComboDisplay('subcat');
+        renderSubcategoryChips();
+        if (fromUser && qaAutoAdvanceActive) {
+          focusNoteInput();
+        }
+      }
+    }
+
+    function onComboKeydown(field, event) {
+      const isEnter = event && (event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter' || event.keyCode === 13);
+      const { dd, inp } = getComboElements(field);
+      const isOpen = dd && !dd.classList.contains('hidden');
+
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (!isOpen) { openCombo(field); return; }
+        const items = getComboItems(field, comboState[field].searchActive ? (inp?.value || '') : '');
+        if (items.length === 0) return;
+        if (event.key === 'ArrowDown') {
+          comboState[field].activeIdx = (comboState[field].activeIdx + 1) % items.length;
+        } else {
+          comboState[field].activeIdx = comboState[field].activeIdx <= 0 ? items.length - 1 : comboState[field].activeIdx - 1;
+        }
+        renderComboList(field);
+        const btn = dd.querySelector(`button[data-cidx="${comboState[field].activeIdx}"]`);
+        if (btn && typeof btn.scrollIntoView === 'function') btn.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+
+      if (isEnter) {
+        event.preventDefault();
+        const raw = (inp?.value || '').trim();
+        if (field === 'subcat' && raw === '') {
+          selectComboOption('subcat', '', true);
+          return;
+        }
+        const useQuery = comboState[field].searchActive || raw !== '';
+        const items = getComboItems(field, useQuery ? raw : '');
+        if (items.length > 0) {
+          const exact = items.find(it => it.label.trim().toLowerCase() === raw.toLowerCase());
+          const idx = (comboState[field].activeIdx >= 0 && comboState[field].activeIdx < items.length)
+            ? comboState[field].activeIdx : 0;
+          const pick = exact || items[idx];
+          selectComboOption(field, pick.value, true);
+        } else {
+          if (dd) dd.classList.add('hidden');
+          comboState[field].searchActive = false;
+          syncComboDisplay(field);
+        }
+        return;
+      }
+
+      if (event.key === 'Escape' && isOpen) {
+        event.preventDefault();
+        dd.classList.add('hidden');
+        comboState[field].searchActive = false;
+        syncComboDisplay(field);
+      }
+    }
+
+    // ==================== CATEGORY, SUBCATEGORY & TYPE ====================
+    function setAccountSelection(accId) {
+      const accs = getActiveAccounts();
+      const targetId = String(accId || '');
+      const found = accs.find(a => String(a.id) === targetId);
+      selectedAccountId = found ? String(found.id) : (accs[0] ? String(accs[0].id) : '');
+      syncComboDisplay('acc');
+    }
+
+    function setToAccountSelection(toAccId) {
+      const accs = getActiveAccounts();
+      const targetId = String(toAccId || '');
+      const found = accs.find(a => String(a.id) === targetId);
+      selectedToAccountId = found ? String(found.id) : '';
+      syncComboDisplay('toAcc');
+    }
+
+    function setCategorySelection(catId, programmaticSubcat = '') {
+      const targetId = String(catId || '');
+      const cats = getCategoriesForCurrentType();
+      const cat = cats.find(c => String(c.id) === targetId) || (snapshot.categories || []).find(c => String(c.id) === targetId);
+      selectedCategoryId = cat ? String(cat.id) : '';
+      syncComboDisplay('cat');
+
+      let resolvedSub = String(programmaticSubcat || '').trim();
+      if (cat && resolvedSub && Array.isArray(cat.subcategories)) {
+        const ciMatch = cat.subcategories.find(s => String(s || '').trim().toLowerCase() === resolvedSub.toLowerCase());
+        if (ciMatch) resolvedSub = String(ciMatch);
+      }
+      selectedSubcategory = resolvedSub;
+      syncComboDisplay('subcat');
+      renderSubcategoryChips();
+    }
+
+    function renderSubcategoryChips() {
+      const wrap = document.getElementById('subcat-field-wrap');
+      const chipsEl = document.getElementById('subcat-chips');
+      if (!wrap || !chipsEl) return;
+
+      const cat = (snapshot.categories || []).find(c => String(c.id) === selectedCategoryId);
+      const subs = Array.isArray(cat?.subcategories) ? cat.subcategories.filter(Boolean).map(String) : [];
+
+      if (!cat || (subs.length === 0 && !selectedSubcategory)) {
+        wrap.classList.add('hidden');
+        chipsEl.innerHTML = '';
+        return;
+      }
+
+      wrap.classList.remove('hidden');
+      const list = [...subs];
+      if (selectedSubcategory && !list.some(s => s.toLowerCase() === selectedSubcategory.toLowerCase())) {
+        list.unshift(selectedSubcategory);
+      }
+
+      chipsEl.innerHTML = list.map(sub => {
+        const isSel = selectedSubcategory.toLowerCase() === sub.toLowerCase();
+        const enc = encodeURIComponent(sub);
+        return `
+          <button type="button" onclick="selectSubcatChip(decodeURIComponent('${enc}'))" class="subcat-chip ${isSel ? 'active' : ''}">
+            ${escapeHtml(sub)}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectSubcatChip(sub) {
+      selectedSubcategory = (selectedSubcategory.toLowerCase() === sub.toLowerCase()) ? '' : sub;
+      syncComboDisplay('subcat');
+      renderSubcategoryChips();
+      if (selectedSubcategory && qaAutoAdvanceActive) {
+        focusNoteInput();
+      }
+    }
+
+    function selectType(type, keepValues = false) {
+      clearErrorBanner();
+      currentType = ['expense', 'income', 'transfer'].includes(type) ? type : 'expense';
+      const bExp = document.getElementById('btn-type-expense');
+      const bInc = document.getElementById('btn-type-income');
+      const bTrf = document.getElementById('btn-type-transfer');
+      bExp.className = 'type-btn' + (currentType === 'expense' ? ' active-expense' : '');
+      bInc.className = 'type-btn' + (currentType === 'income' ? ' active-income' : '');
+      bTrf.className = 'type-btn' + (currentType === 'transfer' ? ' active-transfer' : '');
+
+      const isTrf = currentType === 'transfer';
+      document.getElementById('transfer-target-wrap')?.classList.toggle('hidden', !isTrf);
+      document.getElementById('cat-subcat-wrap')?.classList.toggle('hidden', isTrf);
+      const lblAcc = document.getElementById('lbl-source-account');
+      if (lblAcc) lblAcc.textContent = isTrf ? 'Rekening Asal (Dari)' : 'Rekening / Sumber Dana';
+
+      if (!keepValues) {
+        activeTemplateIdx = -1;
+        activeTemplateTags = [];
+        renderTemplateChips();
+        renderTagsPreview();
+        applyDefaultPreferencesForType(currentType);
+      }
+    }
+
+    function applyDefaultPreferencesForType(type) {
+      const prefs = snapshot.txPreferences || {};
+      const accs = getActiveAccounts();
+      if (type === 'transfer') {
+        const fromId = prefs.defaultTransferFromAccountId || (accs[0] ? accs[0].id : '');
+        const toId = prefs.defaultTransferToAccountId || (accs[1] ? accs[1].id : '');
+        setAccountSelection(fromId);
+        setToAccountSelection(toId);
+        const feeInp = document.getElementById('admin-fee-input');
+        if (feeInp) feeInp.value = '0';
+      } else if (type === 'income') {
+        const fromId = prefs.defaultIncomeAccountId || prefs.defaultAccountId || (accs[0] ? accs[0].id : '');
+        setAccountSelection(fromId);
+        setCategorySelection(prefs.defaultIncomeCategoryId || '', '');
+      } else {
+        const fromId = prefs.defaultAccountId || (accs[0] ? accs[0].id : '');
+        setAccountSelection(fromId);
+        setCategorySelection(prefs.defaultCategoryId || '', '');
+      }
+    }
+
+    // ==================== QUICK TEMPLATES (FULL FIELDS) ====================
+    function setupTemplateChips() {
+      const section = document.getElementById('template-section');
+      const tpls = Array.isArray(snapshot.quickTemplates) ? snapshot.quickTemplates : [];
+      if (!section || tpls.length === 0) {
+        if (section) section.classList.add('hidden');
+        return;
+      }
+      section.classList.remove('hidden');
+      renderTemplateChips();
+    }
+
+    function renderTemplateChips() {
+      const container = document.getElementById('template-chips');
+      const tpls = Array.isArray(snapshot.quickTemplates) ? snapshot.quickTemplates : [];
+      if (!container) return;
+      container.innerHTML = tpls.map((tpl, idx) => `
+        <button type="button" onclick="applyTemplateByIdx(${idx})" class="tpl-chip ${activeTemplateIdx === idx ? 'active' : ''}">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span>${escapeHtml(tpl.name || 'Template')}</span>
+        </button>
+      `).join('');
+    }
+
+    function renderTagsPreview() {
+      const wrap = document.getElementById('tpl-tags-preview');
+      if (!wrap) return;
+      const tags = Array.isArray(activeTemplateTags) ? activeTemplateTags.filter(Boolean) : [];
+      if (tags.length === 0) {
+        wrap.classList.add('hidden');
+        wrap.innerHTML = '';
+        return;
+      }
+      wrap.classList.remove('hidden');
+      wrap.innerHTML = `<span class="field-label-sub">Tag template:</span>` +
+        tags.map(t => `<span class="tag-pill">#${escapeHtml(t)}</span>`).join('');
+    }
+
+    function applyTemplateByIdx(idx) {
+      clearErrorBanner();
+      closeNumpad(false);
+      closeAllCombos();
+
+      const tpls = Array.isArray(snapshot.quickTemplates) ? snapshot.quickTemplates : [];
+      const tpl = tpls[idx];
+      if (!tpl) return;
+
+      qaAutoAdvanceActive = false;
+      activeTemplateIdx = idx;
+      renderTemplateChips();
+
+      const type = ['expense', 'income', 'transfer'].includes(tpl.type) ? tpl.type : 'expense';
+      selectType(type, true);
+
+      const amt = parseFloat(tpl.amount) || 0;
+      const amtInp = document.getElementById('amount-input');
+      if (amtInp) {
+        amtInp.value = amt > 0 ? formatDots(Math.round(amt)) : '';
+      }
+
+      if (tpl.accountId) {
+        setAccountSelection(tpl.accountId);
+      } else {
+        setAccountSelection(getActiveAccounts()[0]?.id || '');
+      }
+
+      if (type === 'transfer') {
+        setToAccountSelection(tpl.toAccountId || '');
+        const fee = Math.round(parseFloat(tpl.adminFee) || 0);
+        const feeInp = document.getElementById('admin-fee-input');
+        if (feeInp) feeInp.value = fee > 0 ? formatDots(fee) : '0';
+        selectedCategoryId = '';
+        selectedSubcategory = '';
+      } else {
+        setCategorySelection(tpl.categoryId || '', tpl.subcategory || '');
+      }
+
+      activeTemplateTags = Array.isArray(tpl.tags) ? tpl.tags.map(t => String(t || '').trim()).filter(Boolean) : [];
+      renderTagsPreview();
+
+      const noteInp = document.getElementById('tx-note-input');
+      if (noteInp) {
+        noteInp.value = String(tpl.note || tpl.name || '');
+      }
+    }
+
+    // ==================== SUBMIT & CLOSE ====================
+    function handleNoteKeydown(e) {
+      const isEnter = e && (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.keyCode === 13);
+      if (isEnter) {
+        e.preventDefault();
+        submitQuickTransaction();
+      }
+    }
+
+    function handleNoteBeforeInput(e) {
+      if (e && e.inputType === 'insertLineBreak') {
+        e.preventDefault();
+        submitQuickTransaction();
+      }
+    }
+
+    function submitQuickTransaction() {
+      clearErrorBanner();
+      closeNumpad(false);
+      closeAllCombos();
+
+      const amt = parseDots(document.getElementById('amount-input')?.value);
+      if (amt <= 0) {
+        showErrorBanner('Masukkan nominal transaksi lebih dari Rp 0.');
+        openNumpadFor('amount-input', 'Nominal Transaksi');
+        return;
+      }
+      if (!selectedAccountId) {
+        showErrorBanner('Pilih rekening terlebih dahulu.');
+        focusAndOpenCombo('acc');
+        return;
+      }
+      if (currentType === 'transfer') {
+        if (!selectedToAccountId) {
+          showErrorBanner('Pilih rekening tujuan transfer.');
+          focusAndOpenCombo('toAcc');
+          return;
+        }
+        if (selectedToAccountId === selectedAccountId) {
+          showErrorBanner('Rekening tujuan harus berbeda dari rekening asal.');
+          focusAndOpenCombo('toAcc');
+          return;
+        }
+      } else if (!selectedCategoryId && getCategoriesForCurrentType().length > 0) {
+        showErrorBanner('Pilih kategori transaksi terlebih dahulu.');
+        focusAndOpenCombo('cat');
+        return;
+      }
+
+      const accs = getActiveAccounts();
+      const cats = snapshot.categories || [];
+      const accObj = accs.find(a => String(a.id) === selectedAccountId);
+      const toAccObj = currentType === 'transfer' ? accs.find(a => String(a.id) === selectedToAccountId) : null;
+      const catObj = currentType !== 'transfer' ? cats.find(c => String(c.id) === selectedCategoryId) : null;
+      const adminFee = currentType === 'transfer' ? parseDots(document.getElementById('admin-fee-input')?.value) : 0;
+      const note = (document.getElementById('tx-note-input')?.value || '').trim();
+
+      const mergedTags = ['Widget'];
+      activeTemplateTags.forEach(t => {
+        if (t && !mergedTags.some(x => x.toLowerCase() === t.toLowerCase())) {
+          mergedTags.push(t);
+        }
+      });
+
+      const now = new Date();
+      const dateStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+      const uniqueId = Date.now();
+
+      const txPayload = {
+        id: 'tx-wgt-' + uniqueId,
+        widgetTxId: 'wtx-' + uniqueId,
+        type: currentType,
+        amount: amt,
+        adminFee: adminFee,
+        date: dateStr,
+        accountId: selectedAccountId,
+        accountName: accObj ? accObj.name : '',
+        toAccountId: currentType === 'transfer' ? selectedToAccountId : null,
+        toAccountName: toAccObj ? toAccObj.name : '',
+        categoryId: currentType === 'transfer' ? '' : selectedCategoryId,
+        categoryName: currentType === 'transfer' ? 'Transfer' : (catObj ? catObj.name : 'Kategori'),
+        subcategory: currentType === 'transfer' ? '' : selectedSubcategory,
+        tags: mergedTags,
+        note: note
+      };
+
+      if (window.AndroidQuickAdd && typeof window.AndroidQuickAdd.saveTransaction === 'function') {
+        window.AndroidQuickAdd.saveTransaction(JSON.stringify(txPayload));
+      } else {
+        closeQuickAdd();
+      }
+    }
+
+    function closeQuickAdd() {
+      closeNumpad(false);
+      if (window.AndroidQuickAdd && typeof window.AndroidQuickAdd.close === 'function') {
+        window.AndroidQuickAdd.close();
+      } else {
+        window.close();
+      }
+    }
+
+    // Outside click & hardware/keyboard support
+    document.addEventListener('pointerdown', (e) => {
+      const sheet = document.getElementById('qa-inapp-numpad');
+      const amtBox = document.getElementById('amount-box');
+      const feeBox = document.getElementById('admin-fee-box');
+      if (sheet && !sheet.classList.contains('hidden')) {
+        const insideNumpad = sheet.contains(e.target) || (amtBox && amtBox.contains(e.target)) || (feeBox && feeBox.contains(e.target));
+        if (!insideNumpad) {
+          closeNumpad(false);
+        }
+      }
+
+      ['acc', 'toAcc', 'cat', 'subcat'].forEach(f => {
+        const { wrap, dd } = getComboElements(f);
+        if (wrap && dd && !dd.classList.contains('hidden') && !wrap.contains(e.target)) {
+          dd.classList.add('hidden');
+          comboState[f].searchActive = false;
+          comboState[f].activeIdx = -1;
+          syncComboDisplay(f);
+        }
+      });
+
+      const backdrop = document.getElementById('backdrop-overlay');
+      if (backdrop && e.target === backdrop) {
+        closeQuickAdd();
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      parseSnapshotSafe();
+      setupTemplateChips();
+      selectType('expense', false);
+      // Buka numpad langsung agar user bisa langsung mengetik nominal seperti di webapp
+      setTimeout(() => {
+        openNumpadFor('amount-input', 'Nominal Transaksi');
+      }, 90);
+    });
+  </script>
+</body>
+</html>
