@@ -1424,6 +1424,9 @@ function applyReceivedGdriveAccessToken(token, expiresInSec = 3300, nativeEmail 
       if (info.user.emailAddress) {
         localStorage.setItem('vf_gdrive_owner_email', String(info.user.emailAddress).toLowerCase());
         updateGdriveStatusUI(true);
+        if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.syncCloudConfigNow === 'function') {
+          NativeBridge.syncCloudConfigNow();
+        }
       }
     }
   }).catch(() => {});
@@ -1677,6 +1680,9 @@ function loadGdrivePrefs() {
 
   if (!localStorage.getItem(SYNC_QUEUE_BASELINE_KEY) && !hasPendingCloudChanges() && isGdriveSessionActive()) {
     saveSyncQueueBaseline();
+  }
+  if (isGdriveSessionActive() && typeof NativeBridge !== 'undefined' && typeof NativeBridge.syncCloudConfigNow === 'function') {
+    NativeBridge.syncCloudConfigNow();
   }
 }
 

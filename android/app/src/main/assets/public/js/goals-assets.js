@@ -11,16 +11,21 @@ function toggleSettingGoalsCollapse() {
 }
 
 function applyGoalsCollapseUI() {
+  if (typeof syncSettingCardCollapseState === 'function') {
+    syncSettingCardCollapseState('setting-goals-body', 'icon-chevron-goals-setting', 'header-goals-setting', isSettingGoalsCollapsed);
+    return;
+  }
   const body = document.getElementById('setting-goals-body');
   const icon = document.getElementById('icon-chevron-goals-setting');
+  const header = document.getElementById('header-goals-setting') || body?.previousElementSibling;
   if (!body) return;
-  if (isSettingGoalsCollapsed) {
-    body.classList.add('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
-  } else {
-    body.classList.remove('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
+  body.classList.toggle('hidden', isSettingGoalsCollapsed);
+  if (header) {
+    header.classList.toggle('rounded-b-2xl', isSettingGoalsCollapsed);
+    header.classList.toggle('border-b', !isSettingGoalsCollapsed);
   }
+  if (icon) icon.setAttribute('data-lucide', isSettingGoalsCollapsed ? 'chevron-down' : 'chevron-up');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function toggleSettingInvestmentsCollapse() {
@@ -30,16 +35,21 @@ function toggleSettingInvestmentsCollapse() {
 }
 
 function applyInvestmentsCollapseUI() {
+  if (typeof syncSettingCardCollapseState === 'function') {
+    syncSettingCardCollapseState('setting-inv-body', 'icon-chevron-inv-setting', 'header-inv-setting', isSettingInvestmentsCollapsed);
+    return;
+  }
   const body = document.getElementById('setting-inv-body');
   const icon = document.getElementById('icon-chevron-inv-setting');
+  const header = document.getElementById('header-inv-setting') || body?.previousElementSibling;
   if (!body) return;
-  if (isSettingInvestmentsCollapsed) {
-    body.classList.add('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
-  } else {
-    body.classList.remove('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
+  body.classList.toggle('hidden', isSettingInvestmentsCollapsed);
+  if (header) {
+    header.classList.toggle('rounded-b-2xl', isSettingInvestmentsCollapsed);
+    header.classList.toggle('border-b', !isSettingInvestmentsCollapsed);
   }
+  if (icon) icon.setAttribute('data-lucide', isSettingInvestmentsCollapsed ? 'chevron-down' : 'chevron-up');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function toggleSettingTemplatesCollapse() {
@@ -49,16 +59,21 @@ function toggleSettingTemplatesCollapse() {
 }
 
 function applyTemplatesCollapseUI() {
+  if (typeof syncSettingCardCollapseState === 'function') {
+    syncSettingCardCollapseState('setting-tpl-body', 'icon-chevron-tpl-setting', 'header-tpl-setting', isSettingTemplatesCollapsed);
+    return;
+  }
   const body = document.getElementById('setting-tpl-body');
   const icon = document.getElementById('icon-chevron-tpl-setting');
+  const header = document.getElementById('header-tpl-setting') || body?.previousElementSibling;
   if (!body) return;
-  if (isSettingTemplatesCollapsed) {
-    body.classList.add('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
-  } else {
-    body.classList.remove('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
+  body.classList.toggle('hidden', isSettingTemplatesCollapsed);
+  if (header) {
+    header.classList.toggle('rounded-b-2xl', isSettingTemplatesCollapsed);
+    header.classList.toggle('border-b', !isSettingTemplatesCollapsed);
   }
+  if (icon) icon.setAttribute('data-lucide', isSettingTemplatesCollapsed ? 'chevron-down' : 'chevron-up');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 // ==================== 1. TARGET TABUNGAN (SAVINGS GOALS / SINKING FUNDS) ====================

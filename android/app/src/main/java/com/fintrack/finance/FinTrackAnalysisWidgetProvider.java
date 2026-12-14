@@ -45,12 +45,15 @@ public class FinTrackAnalysisWidgetProvider extends AppWidgetProvider {
 
         int bgRes = isDark ? R.drawable.widget_bg_dark : R.drawable.widget_bg_light;
         int cardRes = isDark ? R.drawable.widget_card_dark : R.drawable.widget_card_light;
+        int btnOutlineRes = isDark ? R.drawable.widget_btn_outline_dark : R.drawable.widget_btn_outline;
         int textPrimary = context.getResources().getColor(isDark ? R.color.widget_text_primary_dark : R.color.widget_text_primary_light);
         int textMuted = context.getResources().getColor(isDark ? R.color.widget_text_muted_dark : R.color.widget_text_muted_light);
 
         views.setInt(R.id.widget_root, "setBackgroundResource", bgRes);
         views.setTextColor(R.id.widget_title, textPrimary);
         views.setTextColor(R.id.widget_subtitle, textMuted);
+        views.setInt(R.id.widget_btn_sync, "setBackgroundResource", btnOutlineRes);
+        views.setInt(R.id.widget_btn_config, "setBackgroundResource", btnOutlineRes);
         views.setTextColor(R.id.widget_btn_sync, textPrimary);
         views.setTextColor(R.id.widget_btn_config, textPrimary);
 

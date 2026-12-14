@@ -9,6 +9,7 @@ on:
       - 'android/**'
       - 'js/**'
       - 'index.html'
+      - 'quick-add.html'
       - 'manifest.json'
       - 'sw.js'
       - 'capacitor.config.json'

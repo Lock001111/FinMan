@@ -55,11 +55,20 @@ public class WidgetConfigureActivity extends AppCompatActivity {
 
         View rootView = findViewById(R.id.config_scroll_root);
         if (rootView != null) {
+            final int extraHorizontal = Math.round(8f * getResources().getDisplayMetrics().density);
+            final int extraTop = Math.round(4f * getResources().getDisplayMetrics().density);
+            final int extraBottom = Math.round(8f * getResources().getDisplayMetrics().density);
             ViewCompat.setOnApplyWindowInsetsListener(rootView, (v, insets) -> {
-                Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return insets;
+                Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                v.setPadding(
+                        bars.left + extraHorizontal,
+                        bars.top + extraTop,
+                        bars.right + extraHorizontal,
+                        bars.bottom + extraBottom
+                );
+                return WindowInsetsCompat.CONSUMED;
             });
+            ViewCompat.requestApplyInsets(rootView);
         }
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {

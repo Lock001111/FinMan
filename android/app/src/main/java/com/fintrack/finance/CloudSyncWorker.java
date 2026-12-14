@@ -27,7 +27,12 @@ public class CloudSyncWorker extends Worker {
     @Override
     public Result doWork() {
         boolean force = getInputData().getBoolean(KEY_FORCE, false);
-        CloudWidgetSyncHelper.syncFromCloudBlocking(getApplicationContext(), force);
+        Context appCtx = getApplicationContext();
+        int res = CloudWidgetSyncHelper.syncFromCloudBlocking(appCtx, force);
+        if ((res == CloudWidgetSyncHelper.RESULT_ERROR || res == CloudWidgetSyncHelper.RESULT_NO_NETWORK)
+                && WidgetDataStore.getPendingTransactions(appCtx).length() > 0) {
+            return Result.retry();
+        }
         return Result.success();
     }
 

@@ -753,6 +753,7 @@
     let npHoldTimer = null;
     let npLongPressed = false;
     let npSuppressClickUntil = 0;
+    let npPendingFocusTarget = null;
 
     const comboState = {
       acc: { searchActive: false, activeIdx: -1 },
@@ -834,7 +835,14 @@
       try { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
     }
 
-    function closeNumpad(moveNextFocus = false) {
+    function resolveNextFieldAfterAmount() {
+      if (currentType === 'transfer') {
+        return !selectedToAccountId ? 'toAcc' : 'note';
+      }
+      return 'cat';
+    }
+
+    function closeNumpad(moveNextFocus = false, immediateFocus = false) {
       npZeroCancel();
       const sheet = document.getElementById('qa-inapp-numpad');
       if (sheet) sheet.classList.add('hidden');
@@ -847,16 +855,15 @@
       activeNumpadTarget = null;
 
       if (moveNextFocus && finished && finished.id === 'amount-input' && qaAutoAdvanceActive) {
-        if (currentType === 'transfer') {
-          if (!selectedToAccountId) {
-            focusAndOpenCombo('toAcc');
-          } else {
-            focusNoteInput();
-          }
+        const nextTarget = resolveNextFieldAfterAmount();
+        if (nextTarget === 'note') {
+          focusNoteInput(immediateFocus);
         } else {
-          focusAndOpenCombo('cat');
+          focusAndOpenCombo(nextTarget, immediateFocus);
         }
+        return nextTarget;
       }
+      return null;
     }
 
     function npMoveCursor(dir) {
@@ -942,8 +949,44 @@
       try { activeNumpadTarget.setSelectionRange(0, 0); } catch (_) {}
     }
 
+    function requestNativeSoftKeyboard() {
+      try {
+        if (window.AndroidQuickAdd && typeof window.AndroidQuickAdd.showSoftInput === 'function') {
+          window.AndroidQuickAdd.showSoftInput();
+        }
+      } catch (_) {}
+    }
+
+    function reassertLongPressTargetFocus(target) {
+      if (!target) return;
+      if (target === 'note') {
+        focusNoteInput(true);
+      } else {
+        focusAndOpenCombo(target, true);
+      }
+    }
+
+    function bindLongPressReleaseFocus(target) {
+      if (!target) return;
+      npPendingFocusTarget = target;
+      const onRelease = () => {
+        document.removeEventListener('pointerup', onRelease, true);
+        document.removeEventListener('touchend', onRelease, true);
+        const tgt = npPendingFocusTarget;
+        npPendingFocusTarget = null;
+        if (!tgt) return;
+        reassertLongPressTargetFocus(tgt);
+        setTimeout(() => {
+          reassertLongPressTargetFocus(tgt);
+        }, 40);
+      };
+      document.addEventListener('pointerup', onRelease, true);
+      document.addEventListener('touchend', onRelease, true);
+    }
+
     function npZeroDown(digitStr, evt) {
       npZeroCancel();
+      npPendingFocusTarget = null;
       if (evt && evt.button && evt.button !== 0) return;
       npLongPressed = false;
       npHoldTimer = setTimeout(() => {
@@ -952,7 +995,8 @@
         npSuppressClickUntil = Date.now() + 450;
         npDigit(digitStr);
         try { if (navigator && typeof navigator.vibrate === 'function') navigator.vibrate(25); } catch (_) {}
-        closeNumpad(true);
+        const target = closeNumpad(true, true);
+        bindLongPressReleaseFocus(target);
       }, 350);
     }
 
@@ -960,6 +1004,14 @@
       if (npHoldTimer) {
         clearTimeout(npHoldTimer);
         npHoldTimer = null;
+      }
+      if (npPendingFocusTarget) {
+        const tgt = npPendingFocusTarget;
+        npPendingFocusTarget = null;
+        reassertLongPressTargetFocus(tgt);
+        setTimeout(() => {
+          reassertLongPressTargetFocus(tgt);
+        }, 40);
       }
     }
 
@@ -1099,24 +1151,36 @@
       }
     }
 
-    function focusAndOpenCombo(field) {
+    function focusAndOpenCombo(field, immediate = false) {
       const { inp } = getComboElements(field);
       if (!inp) return;
-      setTimeout(() => {
+      const runFocus = () => {
         inp.focus();
         openCombo(field);
         try { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
-      }, 45);
+        requestNativeSoftKeyboard();
+      };
+      if (immediate) {
+        runFocus();
+      } else {
+        setTimeout(runFocus, 45);
+      }
     }
 
-    function focusNoteInput() {
-      setTimeout(() => {
+    function focusNoteInput(immediate = false) {
+      const runFocus = () => {
         const noteEl = document.getElementById('tx-note-input');
         if (noteEl) {
           noteEl.focus();
           try { noteEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+          requestNativeSoftKeyboard();
         }
-      }, 45);
+      };
+      if (immediate) {
+        runFocus();
+      } else {
+        setTimeout(runFocus, 45);
+      }
     }
 
     function onComboInput(field) {

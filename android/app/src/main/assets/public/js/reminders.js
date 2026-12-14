@@ -10,6 +10,10 @@ function toggleRecurringCollapse() {
 }
 
 function applyRecurringCollapseUI() {
+  if (typeof syncSettingCardCollapseState === 'function') {
+    syncSettingCardCollapseState('setting-recurring-body', 'icon-chevron-rec-setting', 'header-recurring-setting', isRecurringCollapsed);
+    return;
+  }
   const body = document.getElementById('setting-recurring-body');
   const icon = document.getElementById('icon-chevron-rec-setting');
   if (!body) return;
@@ -21,7 +25,7 @@ function applyRecurringCollapseUI() {
     body.classList.remove('hidden');
     if (icon) icon.setAttribute('data-lucide', 'chevron-up');
   }
-  lucide.createIcons();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function clearRecurringSearch() {
@@ -2075,6 +2079,10 @@ function toggleSettingCategoryCollapse() {
 }
 
 function applySettingCategoryCollapseUI() {
+  if (typeof syncSettingCardCollapseState === 'function') {
+    syncSettingCardCollapseState('setting-category-body', 'icon-chevron-cat-setting', 'header-category-setting', isSettingCategoryCollapsed);
+    return;
+  }
   const body = document.getElementById('setting-category-body');
   const icon = document.getElementById('icon-chevron-cat-setting');
   if (!body) return;
@@ -2086,7 +2094,7 @@ function applySettingCategoryCollapseUI() {
     body.classList.remove('hidden');
     if (icon) icon.setAttribute('data-lucide', 'chevron-up');
   }
-  lucide.createIcons();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 // ==================== RINGKASAN & PELACAK LANGGANAN (SUBSCRIPTION TRACKER) ====================

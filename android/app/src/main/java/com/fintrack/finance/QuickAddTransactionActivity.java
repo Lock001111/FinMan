@@ -1,9 +1,11 @@
 package com.fintrack.finance;
 
 import android.annotation.SuppressLint;
+import android.content.Context;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -107,11 +109,26 @@ public class QuickAddTransactionActivity extends AppCompatActivity {
                             toAccName,
                             catName
                     );
+                    CloudSyncWorker.triggerImmediateSync(getApplicationContext(), true);
                     Toast.makeText(getApplicationContext(), "Transaksi dicatat ke FinTrack", Toast.LENGTH_SHORT).show();
                     closeHeadless();
                 } catch (Exception e) {
                     Toast.makeText(getApplicationContext(), "Gagal mencatat transaksi: " + e.getMessage(), Toast.LENGTH_SHORT).show();
                 }
+            });
+        }
+
+        @JavascriptInterface
+        public void showSoftInput() {
+            runOnUiThread(() -> {
+                if (webView == null) return;
+                try {
+                    webView.requestFocus();
+                    InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
+                    }
+                } catch (Exception ignored) {}
             });
         }
 

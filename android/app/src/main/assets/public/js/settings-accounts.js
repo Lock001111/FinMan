@@ -675,16 +675,19 @@ function renderSettings() {
   }
 
   // Terapkan status buka/tutup (collapse) yang tersimpan
-	  applySettingAccountCollapseUI();
+  applySettingAccountCollapseUI();
   applySettingCategoryCollapseUI();
-	  applyRecurringCollapseUI();
-	  applyCustomParamCollapseUI();
-	  applySettingTxPrefCollapseUI();
-	  applySettingPaydayCollapseUI();
-	  applySettingAppLockCollapseUI();
-	  applySettingBackupCollapseUI();
-	  applySettingManualCollapseUI();
-	  applySettingAndroidCollapseUI();
+  applyRecurringCollapseUI();
+  applyCustomParamCollapseUI();
+  if (typeof applyGoalsCollapseUI === 'function') applyGoalsCollapseUI();
+  if (typeof applyInvestmentsCollapseUI === 'function') applyInvestmentsCollapseUI();
+  if (typeof applyTemplatesCollapseUI === 'function') applyTemplatesCollapseUI();
+  applySettingTxPrefCollapseUI();
+  applySettingPaydayCollapseUI();
+  applySettingAppLockCollapseUI();
+  applySettingBackupCollapseUI();
+  applySettingManualCollapseUI();
+  applySettingAndroidCollapseUI();
 	  
   // Render daftar pengingat tagihan, target tabungan, aset investasi & template cepat di pengaturan
   renderRecurringBillsWidget();
@@ -733,6 +736,10 @@ function renderCustomPaydaySettingsUI() {
 
   if (resetBtn) {
     resetBtn.classList.toggle('hidden', !spec.isCustom);
+  }
+  const paydayWrap = document.getElementById('payday-actions-wrap');
+  if (paydayWrap) {
+    paydayWrap.classList.toggle('hidden', !spec.isCustom);
   }
 
   if (previewEl && typeof getCurrentReportingMonthStr === 'function' && typeof getReportingPeriodRange === 'function') {
@@ -812,40 +819,13 @@ let isSettingTxPrefCollapsed = JSON.parse(localStorage.getItem('vf_setting_txpre
 let isSettingPaydayCollapsed = JSON.parse(localStorage.getItem('vf_setting_payday_collapsed') || 'false');
 let isSettingBackupCollapsed = JSON.parse(localStorage.getItem('vf_setting_backup_collapsed') || 'false');
 
-function toggleSettingAccountCollapse() {
-  isSettingAccountCollapsed = !isSettingAccountCollapsed;
-  localStorage.setItem('vf_setting_acc_collapsed', JSON.stringify(isSettingAccountCollapsed));
-  applySettingAccountCollapseUI();
-}
-
-function applySettingAccountCollapseUI() {
-  const body = document.getElementById('setting-account-body');
-  const icon = document.getElementById('icon-chevron-acc-setting');
+function syncSettingCardCollapseState(bodyId, iconId, headerId, isCollapsed) {
+  const body = document.getElementById(bodyId);
+  const icon = document.getElementById(iconId);
   if (!body) return;
+  const header = (headerId ? document.getElementById(headerId) : null) || body.previousElementSibling;
 
-  if (isSettingAccountCollapsed) {
-    body.classList.add('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
-  } else {
-    body.classList.remove('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
-  }
-  lucide.createIcons();
-}
-
-function toggleSettingTxPrefCollapse() {
-  isSettingTxPrefCollapsed = !isSettingTxPrefCollapsed;
-  localStorage.setItem('vf_setting_txpref_collapsed', JSON.stringify(isSettingTxPrefCollapsed));
-  applySettingTxPrefCollapseUI();
-}
-
-function applySettingTxPrefCollapseUI() {
-  const body = document.getElementById('setting-txpref-body');
-  const icon = document.getElementById('icon-chevron-txpref-setting');
-  const header = document.getElementById('header-txpref-setting');
-  if (!body) return;
-
-  if (isSettingTxPrefCollapsed) {
+  if (isCollapsed) {
     body.classList.add('hidden');
     if (header) {
       header.classList.add('rounded-b-2xl');
@@ -860,7 +840,27 @@ function applySettingTxPrefCollapseUI() {
     }
     if (icon) icon.setAttribute('data-lucide', 'chevron-up');
   }
-  lucide.createIcons();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function toggleSettingAccountCollapse() {
+  isSettingAccountCollapsed = !isSettingAccountCollapsed;
+  localStorage.setItem('vf_setting_acc_collapsed', JSON.stringify(isSettingAccountCollapsed));
+  applySettingAccountCollapseUI();
+}
+
+function applySettingAccountCollapseUI() {
+  syncSettingCardCollapseState('setting-account-body', 'icon-chevron-acc-setting', 'header-account-setting', isSettingAccountCollapsed);
+}
+
+function toggleSettingTxPrefCollapse() {
+  isSettingTxPrefCollapsed = !isSettingTxPrefCollapsed;
+  localStorage.setItem('vf_setting_txpref_collapsed', JSON.stringify(isSettingTxPrefCollapsed));
+  applySettingTxPrefCollapseUI();
+}
+
+function applySettingTxPrefCollapseUI() {
+  syncSettingCardCollapseState('setting-txpref-body', 'icon-chevron-txpref-setting', 'header-txpref-setting', isSettingTxPrefCollapsed);
 }
 
 function toggleSettingPaydayCollapse() {
@@ -870,18 +870,7 @@ function toggleSettingPaydayCollapse() {
 }
 
 function applySettingPaydayCollapseUI() {
-  const body = document.getElementById('setting-payday-body');
-  const icon = document.getElementById('icon-chevron-payday-setting');
-  if (!body) return;
-
-  if (isSettingPaydayCollapsed) {
-    body.classList.add('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
-  } else {
-    body.classList.remove('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
-  }
-  lucide.createIcons();
+  syncSettingCardCollapseState('setting-payday-body', 'icon-chevron-payday-setting', 'header-payday-setting', isSettingPaydayCollapsed);
 }
 
 function toggleSettingBackupCollapse() {
@@ -891,18 +880,7 @@ function toggleSettingBackupCollapse() {
 }
 
 function applySettingBackupCollapseUI() {
-  const body = document.getElementById('setting-backup-body');
-  const icon = document.getElementById('icon-chevron-backup-setting');
-  if (!body) return;
-
-  if (isSettingBackupCollapsed) {
-    body.classList.add('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
-  } else {
-    body.classList.remove('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
-  }
-  lucide.createIcons();
+  syncSettingCardCollapseState('setting-backup-body', 'icon-chevron-backup-setting', 'header-backup-setting', isSettingBackupCollapsed);
 }
 
 let isSettingAppLockCollapsed = JSON.parse(localStorage.getItem('vf_setting_applock_collapsed') || 'false');
@@ -914,18 +892,7 @@ function toggleSettingAppLockCollapse() {
 }
 
 function applySettingAppLockCollapseUI() {
-  const body = document.getElementById('setting-applock-body');
-  const icon = document.getElementById('icon-chevron-applock-setting');
-  if (!body) return;
-
-  if (isSettingAppLockCollapsed) {
-    body.classList.add('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
-  } else {
-    body.classList.remove('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
-  }
-  lucide.createIcons();
+  syncSettingCardCollapseState('setting-applock-body', 'icon-chevron-applock-setting', 'header-applock-setting', isSettingAppLockCollapsed);
 }
 
 let isSettingManualCollapsed = JSON.parse(localStorage.getItem('vf_setting_manual_collapsed') || 'false');
@@ -937,27 +904,7 @@ function toggleSettingManualCollapse() {
 }
 
 function applySettingManualCollapseUI() {
-  const body = document.getElementById('setting-manual-body');
-  const icon = document.getElementById('icon-chevron-manual-setting');
-  const header = document.getElementById('header-manual-setting');
-  if (!body) return;
-
-  if (isSettingManualCollapsed) {
-    body.classList.add('hidden');
-    if (header) {
-      header.classList.add('rounded-b-2xl');
-      header.classList.remove('border-b');
-    }
-    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
-  } else {
-    body.classList.remove('hidden');
-    if (header) {
-      header.classList.remove('rounded-b-2xl');
-      header.classList.add('border-b');
-    }
-    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
-  }
-  if (typeof lucide !== 'undefined') lucide.createIcons();
+  syncSettingCardCollapseState('setting-manual-body', 'icon-chevron-manual-setting', 'header-manual-setting', isSettingManualCollapsed);
 }
 
 let isSettingAndroidCollapsed = JSON.parse(localStorage.getItem('vf_setting_android_collapsed') || 'false');
@@ -969,27 +916,7 @@ function toggleSettingAndroidCollapse() {
 }
 
 function applySettingAndroidCollapseUI() {
-  const body = document.getElementById('setting-android-body');
-  const icon = document.getElementById('icon-chevron-android-setting');
-  const header = document.getElementById('header-android-setting');
-  if (!body) return;
-
-  if (isSettingAndroidCollapsed) {
-    body.classList.add('hidden');
-    if (header) {
-      header.classList.add('rounded-b-2xl');
-      header.classList.remove('border-b');
-    }
-    if (icon) icon.setAttribute('data-lucide', 'chevron-down');
-  } else {
-    body.classList.remove('hidden');
-    if (header) {
-      header.classList.remove('rounded-b-2xl');
-      header.classList.add('border-b');
-    }
-    if (icon) icon.setAttribute('data-lucide', 'chevron-up');
-  }
-  if (typeof lucide !== 'undefined') lucide.createIcons();
+  syncSettingCardCollapseState('setting-android-body', 'icon-chevron-android-setting', 'header-android-setting', isSettingAndroidCollapsed);
 }
 	
 	

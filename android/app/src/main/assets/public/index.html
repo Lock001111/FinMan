@@ -46,6 +46,18 @@
     body.ft-native-android header {
       padding-top: env(safe-area-inset-top, 0px) !important;
     }
+    #app-toast-stack,
+    #toast-update-success {
+      top: calc(env(safe-area-inset-top, 0px) + 4.25rem) !important;
+    }
+    @media (min-width: 640px) {
+      #app-toast-stack {
+        top: calc(env(safe-area-inset-top, 0px) + 1rem) !important;
+      }
+      #toast-update-success {
+        top: calc(env(safe-area-inset-top, 0px) + 1.25rem) !important;
+      }
+    }
     :root,
     html[data-accent="emerald"] {
       --ft-acc-50: #ecfdf5;
@@ -2373,12 +2385,12 @@
       
       <!-- 1. MANAGE MONEY SOURCES -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50">
-          <div onclick="toggleSettingAccountCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-account-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingAccountCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-xl group-hover:bg-emerald-100 transition-colors duration-200 shrink-0">
               <i data-lucide="landmark" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">Rekening & Sumber Dana</h3>
                 <span id="badge-acc-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Akun</span>
@@ -2386,18 +2398,19 @@
               <p class="text-xs text-slate-500 mt-0.5 truncate">Kelola rekening bank, e-wallet, dan dompet tunai Anda.</p>
             </div>
           </div>
-          
-          <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 flex-wrap">
+
+          <button type="button" onclick="toggleSettingAccountCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-acc-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
             <button type="button" onclick="openReconcileHistoryModal('ALL')" class="h-9 px-3 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-semibold rounded-xl text-xs inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
               <i data-lucide="clipboard-check" class="w-4 h-4 text-emerald-600"></i>
               <span>Log Rekonsiliasi</span>
             </button>
-            <button type="button" onclick="openAccountModal()" class="h-9 px-3.5 min-w-[162px] justify-center bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-semibold rounded-xl text-xs inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
+            <button type="button" onclick="openAccountModal()" class="h-9 px-3 justify-center bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-semibold rounded-xl text-xs inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
               <i data-lucide="plus" class="w-4 h-4"></i>
               <span>Tambah Rekening</span>
-            </button>
-            <button type="button" onclick="toggleSettingAccountCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-acc-setting" class="w-5 h-5 transition-transform duration-200"></i>
             </button>
           </div>
         </div>
@@ -2469,12 +2482,12 @@
 
       <!-- 2. MANAGE CATEGORIES & SUBCATEGORIES -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50">
-          <div onclick="toggleSettingCategoryCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-category-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingCategoryCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-indigo-50 text-indigo-700 border border-indigo-200/70 rounded-xl group-hover:bg-indigo-100 transition-colors duration-200 shrink-0">
               <i data-lucide="tag" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-indigo-700 transition-colors">Kategori & Subkategori Kustom</h3>
                 <span id="badge-cat-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Kategori</span>
@@ -2482,26 +2495,26 @@
               <p class="text-xs text-slate-500 mt-0.5 truncate">Kelola kategori pemasukan & pengeluaran.</p>
             </div>
           </div>
-          
-          <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 flex-wrap">
-            <label data-tooltip="Impor kategori dari Excel" class="cursor-pointer h-9 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold px-3.5 rounded-xl inline-flex items-center gap-1.5 transition border border-slate-200 shadow-2xs whitespace-nowrap">
+
+          <button type="button" onclick="toggleSettingCategoryCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 hover:border-indigo-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-cat-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <label data-tooltip="Impor kategori dari Excel" class="cursor-pointer h-9 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold px-3 rounded-xl inline-flex items-center gap-1.5 transition border border-slate-200 shadow-2xs whitespace-nowrap shrink-0">
               <i data-lucide="file-up" class="w-4 h-4 text-indigo-600/80"></i>
-              <span class="hidden sm:inline">Impor</span>
+              <span>Impor</span>
               <input type="file" id="category-excel-input" accept=".xlsx, .xls" class="hidden" onchange="importCategoriesFromExcel(event)" />
             </label>
 
-            <button type="button" onclick="exportCategoriesToExcel()" data-tooltip="Pratinjau & ekspor kategori ke Excel" class="h-9 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold px-3.5 rounded-xl inline-flex items-center gap-1.5 transition shadow-2xs whitespace-nowrap">
+            <button type="button" onclick="exportCategoriesToExcel()" data-tooltip="Pratinjau & ekspor kategori ke Excel" class="h-9 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-semibold px-3 rounded-xl inline-flex items-center gap-1.5 transition shadow-2xs whitespace-nowrap shrink-0">
               <i data-lucide="file-spreadsheet" class="w-4 h-4 text-indigo-600/80"></i>
-              <span class="hidden sm:inline">Ekspor</span>
+              <span>Ekspor</span>
             </button>
 
-            <button type="button" onclick="openCategoryModal()" class="h-9 px-3.5 min-w-[162px] justify-center bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold rounded-xl text-xs inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+            <button type="button" onclick="openCategoryModal()" class="h-9 px-3 justify-center bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold rounded-xl text-xs inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
               <i data-lucide="plus" class="w-4 h-4"></i>
               <span>Tambah Kategori</span>
-            </button>
-
-            <button type="button" onclick="toggleSettingCategoryCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 hover:border-indigo-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-cat-setting" class="w-5 h-5 transition-transform duration-200"></i>
             </button>
           </div>
         </div>
@@ -2563,12 +2576,12 @@
 
       <!-- 3. PENGINGAT TAGIHAN & SIKLUS BERULANG -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50">
-          <div onclick="toggleRecurringCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-recurring-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleRecurringCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-amber-50 text-amber-700 border border-amber-200/70 rounded-xl group-hover:bg-amber-100 transition-colors duration-200 shrink-0">
               <i data-lucide="bell-ring" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-amber-700 transition-colors">Pengingat Tagihan (Reminder)</h3>
                 <span id="badge-rec-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Reminder</span>
@@ -2576,8 +2589,12 @@
               <p class="text-xs text-slate-500 mt-0.5 truncate">Pengingat tagihan 1 kali, siklus hari, bulanan, atau tahunan.</p>
             </div>
           </div>
-          
-          <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 flex-wrap">
+
+          <button type="button" onclick="toggleRecurringCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-amber-700 hover:bg-amber-50 hover:border-amber-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-rec-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
             <div class="inline-flex items-center h-9 bg-slate-100 p-1 rounded-xl border border-slate-200/80 shrink-0">
               <button type="button" id="btn-rec-view-cards" onclick="setRecurringViewMode('cards')" class="h-7 px-3 text-xs font-semibold rounded-lg bg-white text-amber-800 border border-amber-200/80 shadow-2xs transition inline-flex items-center gap-1.5 whitespace-nowrap">
                 <i data-lucide="layout-list" class="w-3.5 h-3.5"></i>
@@ -2588,12 +2605,9 @@
                 <span>Kalender</span>
               </button>
             </div>
-            <button type="button" onclick="openRecurringModal()" class="h-9 px-3.5 min-w-[162px] justify-center bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap">
+            <button type="button" onclick="openRecurringModal()" class="h-9 px-3 justify-center bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0">
               <i data-lucide="plus" class="w-4 h-4"></i>
               <span>Tambah Reminder</span>
-            </button>
-            <button type="button" onclick="toggleRecurringCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-amber-700 hover:bg-amber-50 hover:border-amber-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-rec-setting" class="w-5 h-5 transition-transform duration-200"></i>
             </button>
           </div>
         </div>
@@ -2646,12 +2660,12 @@
 
       <!-- 4. PARAMETER KUSTOM PANDUAN CATATAN -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm">
-        <div id="header-param-setting" class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
-          <div onclick="toggleCustomParamCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-param-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleCustomParamCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-sky-50 text-sky-700 border border-sky-200/70 rounded-xl group-hover:bg-sky-100 transition-colors duration-200 shrink-0">
               <i data-lucide="list-plus" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-sky-700 transition-colors">Parameter Kustom (Panduan Catatan)</h3>
                 <span id="badge-param-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Parameter</span>
@@ -2659,14 +2673,15 @@
               <p class="text-xs text-slate-500 mt-0.5 truncate">Atur panduan penulisan catatan per subkategori.</p>
             </div>
           </div>
-          
-          <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50">
-            <button type="button" onclick="openCustomParamModal()" class="h-9 px-3.5 min-w-[162px] justify-center bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap">
+
+          <button type="button" onclick="toggleCustomParamCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-sky-700 hover:bg-sky-50 hover:border-sky-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-param-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <button type="button" onclick="openCustomParamModal()" class="h-9 px-3 justify-center bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0">
               <i data-lucide="plus" class="w-4 h-4"></i>
               <span>Tambah Parameter</span>
-            </button>
-            <button type="button" onclick="toggleCustomParamCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-sky-700 hover:bg-sky-50 hover:border-sky-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-param-setting" class="w-5 h-5 transition-transform duration-200"></i>
             </button>
           </div>
         </div>
@@ -2714,12 +2729,12 @@
 
       <!-- 4B. TARGET TABUNGAN (SAVINGS GOALS) -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50">
-          <div onclick="toggleSettingGoalsCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-goals-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingGoalsCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-blue-50 text-blue-700 border border-blue-200/70 rounded-xl group-hover:bg-blue-100 transition-colors duration-200 shrink-0">
               <i data-lucide="target" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-blue-700 transition-colors">Target Tabungan (Sinking Funds)</h3>
                 <span id="badge-goals-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Target</span>
@@ -2727,13 +2742,15 @@
               <p class="text-xs text-slate-500 mt-0.5 truncate">Rencanakan target tabungan dengan estimasi setoran bulanan.</p>
             </div>
           </div>
-          <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50">
-            <button type="button" onclick="openSavingsGoalModal()" class="h-9 px-3.5 min-w-[162px] justify-center bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap">
+
+          <button type="button" onclick="toggleSettingGoalsCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-blue-700 hover:bg-blue-50 hover:border-blue-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-goals-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <button type="button" onclick="openSavingsGoalModal()" class="h-9 px-3 justify-center bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0">
               <i data-lucide="plus" class="w-4 h-4"></i>
               <span>Tambah Target</span>
-            </button>
-            <button type="button" onclick="toggleSettingGoalsCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-blue-700 hover:bg-blue-50 hover:border-blue-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-goals-setting" class="w-5 h-5 transition-transform duration-200"></i>
             </button>
           </div>
         </div>
@@ -2744,12 +2761,12 @@
 
       <!-- 4C. ASET INVESTASI & NON-LIKUID -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50">
-          <div onclick="toggleSettingInvestmentsCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-inv-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingInvestmentsCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-violet-50 text-violet-700 border border-violet-200/70 rounded-xl group-hover:bg-violet-100 transition-colors duration-200 shrink-0">
               <i data-lucide="gem" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-violet-700 transition-colors">Aset Investasi & Non-Likuid</h3>
                 <span id="badge-inv-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Aset</span>
@@ -2757,17 +2774,19 @@
               <p class="text-xs text-slate-500 mt-0.5 truncate">Lacak Emas, Reksa Dana, Saham, Deposito, Crypto, dan Properti terpisah dari kas harian.</p>
             </div>
           </div>
-          <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 flex-wrap">
+
+          <button type="button" onclick="toggleSettingInvestmentsCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-violet-700 hover:bg-violet-50 hover:border-violet-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-inv-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
             <button type="button" onclick="openInvestmentHistoryModal('ALL')" class="h-9 px-3 bg-white hover:bg-violet-50 text-slate-700 hover:text-violet-700 border border-slate-300 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0">
               <i data-lucide="trending-up" class="w-4 h-4 text-violet-600"></i>
               <span>Kurva Pertumbuhan</span>
             </button>
-            <button type="button" onclick="openInvestmentModal()" class="h-9 px-3.5 min-w-[162px] justify-center bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0">
+            <button type="button" onclick="openInvestmentModal()" class="h-9 px-3 justify-center bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0">
               <i data-lucide="plus" class="w-4 h-4"></i>
               <span>Tambah Aset</span>
-            </button>
-            <button type="button" onclick="toggleSettingInvestmentsCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-violet-700 hover:bg-violet-50 hover:border-violet-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-inv-setting" class="w-5 h-5 transition-transform duration-200"></i>
             </button>
           </div>
         </div>
@@ -2782,12 +2801,12 @@
 
       <!-- 4D. TEMPLATE TRANSAKSI CEPAT -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50">
-          <div onclick="toggleSettingTemplatesCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-tpl-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingTemplatesCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-orange-50 text-orange-700 border border-orange-200/70 rounded-xl group-hover:bg-orange-100 transition-colors duration-200 shrink-0">
               <i data-lucide="zap" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-orange-700 transition-colors">Template Transaksi Cepat</h3>
                 <span id="badge-tpl-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Template</span>
@@ -2795,18 +2814,20 @@
               <p class="text-xs text-slate-500 mt-0.5 truncate">Simpan transaksi rutin dan atur pop-up parameter kustom per masing-masing template.</p>
             </div>
           </div>
-          <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 flex-wrap">
-            <button type="button" id="btn-dismissed-tpl-suggestions" onclick="openDismissedTemplateSuggestionsModal()" class="hidden h-9 px-3 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap" data-tooltip="Lihat saran template cepat yang pernah diabaikan">
+
+          <button type="button" onclick="toggleSettingTemplatesCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-orange-700 hover:bg-orange-50 hover:border-orange-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-tpl-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <button type="button" id="btn-dismissed-tpl-suggestions" onclick="openDismissedTemplateSuggestionsModal()" class="hidden h-9 px-3 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0" data-tooltip="Lihat saran template cepat yang pernah diabaikan">
               <i data-lucide="history" class="w-4 h-4"></i>
               <span>Saran Diabaikan</span>
               <span id="badge-dismissed-tpl-count" class="px-1.5 py-0.5 rounded-full bg-amber-200/80 text-amber-900 text-[10px] font-bold tabular-nums">0</span>
             </button>
-            <button type="button" onclick="openTxTemplateModal()" class="h-9 px-3.5 min-w-[162px] justify-center bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap">
+            <button type="button" onclick="openTxTemplateModal()" class="h-9 px-3 justify-center bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 rounded-xl text-xs font-semibold transition inline-flex items-center gap-1.5 shadow-2xs whitespace-nowrap shrink-0">
               <i data-lucide="plus" class="w-4 h-4"></i>
               <span>Tambah Template</span>
-            </button>
-            <button type="button" onclick="toggleSettingTemplatesCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-orange-700 hover:bg-orange-50 hover:border-orange-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-tpl-setting" class="w-5 h-5 transition-transform duration-200"></i>
             </button>
           </div>
         </div>
@@ -2818,17 +2839,17 @@
 
       <!-- 5. PREFERENSI FORM TRANSAKSI BARU (IKON SERAGAM & COLLAPSIBLE) -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm">
-        <div id="header-txpref-setting" class="p-4 sm:p-5 flex items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
-          <div onclick="toggleSettingTxPrefCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-txpref-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingTxPrefCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-teal-50 text-teal-700 border border-teal-200/70 rounded-xl group-hover:bg-teal-100 transition-colors duration-200 shrink-0">
               <i data-lucide="sparkles" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-teal-700 transition-colors">Preferensi Default Form Transaksi Baru</h3>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Pilih rekening dan kategori default untuk Pengeluaran, Pemasukan, serta rekening asal &amp; tujuan Transfer.</p>
             </div>
           </div>
-          <button type="button" onclick="toggleSettingTxPrefCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-teal-700 hover:bg-teal-50 hover:border-teal-200 transition shrink-0">
+          <button type="button" onclick="toggleSettingTxPrefCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-teal-700 hover:bg-teal-50 hover:border-teal-200 transition shrink-0">
             <i data-lucide="chevron-up" id="icon-chevron-txpref-setting" class="w-5 h-5 transition-transform duration-200"></i>
           </button>
         </div>
@@ -2888,23 +2909,25 @@
 
       <!-- 5B. JADWAL GAJIAN / SIKLUS TUTUP BUKU KUSTOM (COLLAPSIBLE) -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50">
-          <div onclick="toggleSettingPaydayCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-payday-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingPaydayCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-xl group-hover:bg-emerald-100 transition-colors duration-200 shrink-0">
               <i data-lucide="calendar-clock" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">Jadwal Gajian & Siklus Tutup Buku Kustom</h3>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Atur tanggal tetap atau H-N sebelum akhir bulan untuk Dashboard, Anggaran, dan Analisa.</p>
             </div>
           </div>
-          <div class="flex items-center justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50">
-            <button type="button" id="btn-reset-custom-payday" onclick="resetCustomPaydayPreference()" class="hidden h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
+
+          <button type="button" onclick="toggleSettingPaydayCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-payday-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div id="payday-actions-wrap" class="hidden order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <button type="button" id="btn-reset-custom-payday" onclick="resetCustomPaydayPreference()" class="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
               <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
               <span>Reset ke Tgl 1</span>
-            </button>
-            <button type="button" onclick="toggleSettingPaydayCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-payday-setting" class="w-5 h-5 transition-transform duration-200"></i>
             </button>
           </div>
         </div>
@@ -2919,12 +2942,12 @@
 
       <!-- 6. KUNCI LAYAR PIN APPLOCK (IKON SERAGAM & COLLAPSIBLE) -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50">
-          <div onclick="toggleSettingAppLockCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-applock-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingAppLockCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-rose-50 text-rose-700 border border-rose-200/70 rounded-xl group-hover:bg-rose-100 transition-colors duration-200 shrink-0">
               <i data-lucide="lock" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-rose-700 transition-colors">Kunci Layar Aplikasi (PIN AppLock)</h3>
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0" id="applock-status-badge">Nonaktif</span>
@@ -2933,14 +2956,15 @@
             </div>
           </div>
 
-          <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50">
-            <label class="inline-flex items-center gap-2 h-9 px-3 rounded-xl bg-white border border-slate-200 cursor-pointer select-none">
+          <button type="button" onclick="toggleSettingAppLockCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-applock-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <label class="inline-flex items-center gap-2 h-9 px-3 rounded-xl bg-white border border-slate-200 cursor-pointer select-none shadow-2xs whitespace-nowrap shrink-0">
               <input type="checkbox" id="applock-toggle" onchange="toggleAppLockEnable()" class="h-4 w-4 rounded text-rose-600 focus:ring-rose-500 cursor-pointer" />
               <span class="text-xs font-semibold text-slate-700">Aktifkan PIN</span>
             </label>
-            <button type="button" onclick="toggleSettingAppLockCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-applock-setting" class="w-5 h-5 transition-transform duration-200"></i>
-            </button>
           </div>
         </div>
 
@@ -2975,12 +2999,12 @@
 
       <!-- 7. BACKUP & RESTORE SECTION -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50">
-          <div onclick="toggleSettingBackupCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-backup-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingBackupCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-cyan-50 text-cyan-700 border border-cyan-200/70 rounded-xl group-hover:bg-cyan-100 transition-colors duration-200 shrink-0">
               <i data-lucide="shield-check" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-cyan-700 transition-colors">Cadangan & Pemulihan Data (Backup & Restore)</h3>
                 <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">Cloud & Lokal</span>
@@ -2988,20 +3012,21 @@
               <p class="text-xs text-slate-500 mt-0.5 truncate">Cadangkan seluruh transaksi, akun, kategori, dan pengingat ke Google Drive.</p>
             </div>
           </div>
-          
-          <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 flex-wrap">
-            <button type="button" onclick="createManualBackup(true)" class="h-9 bg-cyan-50 hover:bg-cyan-100 text-cyan-700 border border-cyan-200 text-xs font-semibold px-3.5 rounded-xl inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+
+          <button type="button" onclick="toggleSettingBackupCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-cyan-700 hover:bg-cyan-50 hover:border-cyan-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-backup-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <button type="button" onclick="createManualBackup(true)" class="h-9 bg-cyan-50 hover:bg-cyan-100 text-cyan-700 border border-cyan-200 text-xs font-semibold px-3 rounded-xl inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
               <i data-lucide="download" class="w-4 h-4"></i>
               <span>Unduh .backup</span>
             </button>
-            <label class="cursor-pointer h-9 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold px-3.5 rounded-xl inline-flex items-center gap-1.5 transition border border-slate-200 shadow-2xs whitespace-nowrap">
+            <label class="cursor-pointer h-9 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold px-3 rounded-xl inline-flex items-center gap-1.5 transition border border-slate-200 shadow-2xs whitespace-nowrap shrink-0">
               <i data-lucide="upload" class="w-4 h-4 text-cyan-600/80"></i>
               <span>Pulihkan</span>
               <input type="file" id="backup-file-input" accept=".backup,.json" class="hidden" onchange="handleRestoreFromFile(event)" />
             </label>
-            <button type="button" onclick="toggleSettingBackupCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-cyan-700 hover:bg-cyan-50 hover:border-cyan-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-backup-setting" class="w-5 h-5 transition-transform duration-200"></i>
-            </button>
           </div>
         </div>
 
@@ -3204,12 +3229,12 @@
 
       <!-- 8. BUKU PANDUAN APLIKASI (MANUAL BOOK) -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div id="header-manual-setting" class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50">
-          <div onclick="toggleSettingManualCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-manual-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingManualCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-xl group-hover:bg-emerald-100 transition-colors duration-200 shrink-0">
               <i data-lucide="book-open" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">Buku Panduan Aplikasi (Manual Book)</h3>
                 <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">Visual &amp; PDF</span>
@@ -3218,13 +3243,14 @@
             </div>
           </div>
 
-          <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50">
-            <button type="button" onclick="openManualBookModal('full')" class="h-9 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 rounded-xl inline-flex items-center gap-1.5 shadow-sm transition whitespace-nowrap">
+          <button type="button" onclick="toggleSettingManualCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-manual-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <button type="button" onclick="openManualBookModal('full')" class="h-9 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 rounded-xl inline-flex items-center gap-1.5 shadow-sm transition whitespace-nowrap shrink-0">
               <i data-lucide="book-open-check" class="w-4 h-4"></i>
               <span>Buka Panduan</span>
-            </button>
-            <button type="button" onclick="toggleSettingManualCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-manual-setting" class="w-5 h-5 transition-transform duration-200"></i>
             </button>
           </div>
         </div>
@@ -3278,12 +3304,12 @@
 
       <!-- 9. APLIKASI ANDROID NATIVE, WIDGET & PEMBARUAN APK -->
       <div id="setting-android-native-card" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div id="header-android-setting" class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/50">
-          <div onclick="toggleSettingAndroidCollapse()" class="cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+        <div id="header-android-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingAndroidCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-xl group-hover:bg-emerald-100 transition-colors duration-200 shrink-0">
               <i data-lucide="smartphone" class="w-5 h-5"></i>
             </div>
-            <div class="min-w-0">
+            <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
                 <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">Aplikasi Android Native, Widget &amp; Pembaruan APK</h3>
                 <span id="android-native-env-badge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0">Mode Browser / Web PWA</span>
@@ -3292,13 +3318,14 @@
             </div>
           </div>
 
-          <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50">
-            <button type="button" onclick="NativeBridge?.syncWidgetSnapshotNow()" class="h-9 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold px-3 rounded-xl inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+          <button type="button" onclick="toggleSettingAndroidCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-android-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <button type="button" onclick="NativeBridge?.syncWidgetSnapshotNow()" class="h-9 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold px-3 rounded-xl inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
               <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
               <span>Sinkron Widget</span>
-            </button>
-            <button type="button" onclick="toggleSettingAndroidCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="w-9 h-9 inline-flex items-center justify-center rounded-xl border border-transparent text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200 transition shrink-0">
-              <i data-lucide="chevron-up" id="icon-chevron-android-setting" class="w-5 h-5 transition-transform duration-200"></i>
             </button>
           </div>
         </div>
@@ -3374,7 +3401,7 @@
     </button>
     <div class="flex items-center gap-1.5 bg-slate-100/80 px-2.5 py-1 rounded-full border border-slate-200">
       <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-      <span id="app-installed-version">v1.5.1</span>
+      <span id="app-installed-version">v1.5.3</span>
     </div>
   </footer>
 
@@ -5816,27 +5843,27 @@
   </div>
 
   <!-- ==================== APPLICATION LOGIC ==================== -->
-  <script src="./js/core-helpers.js?v=1.5.1"></script>
-  <script src="./js/state-storage.js?v=1.5.1"></script>
-  <script src="./js/dashboard.js?v=1.5.1"></script>
-  <script src="./js/transactions.js?v=1.5.1"></script>
-  <script src="./js/analysis.js?v=1.5.1"></script>
-  <script src="./js/import-export.js?v=1.5.1"></script>
-  <script src="./js/budgets.js?v=1.5.1"></script>
-  <script src="./js/trends.js?v=1.5.1"></script>
-  <script src="./js/settings-accounts.js?v=1.5.1"></script>
-  <script src="./js/reminders.js?v=1.5.1"></script>
-  <script src="./js/custom-params.js?v=1.5.1"></script>
-  <script src="./js/goals-assets.js?v=1.5.1"></script>
-  <script src="./js/backup-restore.js?v=1.5.1"></script>
-  <script src="./js/navigation-ui.js?v=1.5.1"></script>
-  <script src="./js/cloud-sync.js?v=1.5.1"></script>
-  <script src="./js/applock-fs.js?v=1.5.1"></script>
-  <script src="./js/pwa-numpad.js?v=1.5.1"></script>
-  <script src="./js/manual-diagrams.js?v=1.5.1"></script>
-  <script src="./js/manual-tour.js?v=1.5.1"></script>
-  <script src="./js/manual-book.js?v=1.5.1"></script>
-  <script src="./js/native-bridge.js?v=1.5.1"></script>
-  <script src="./js/app-init.js?v=1.5.1"></script>
+  <script src="./js/core-helpers.js?v=1.5.3"></script>
+  <script src="./js/state-storage.js?v=1.5.3"></script>
+  <script src="./js/dashboard.js?v=1.5.3"></script>
+  <script src="./js/transactions.js?v=1.5.3"></script>
+  <script src="./js/analysis.js?v=1.5.3"></script>
+  <script src="./js/import-export.js?v=1.5.3"></script>
+  <script src="./js/budgets.js?v=1.5.3"></script>
+  <script src="./js/trends.js?v=1.5.3"></script>
+  <script src="./js/settings-accounts.js?v=1.5.3"></script>
+  <script src="./js/reminders.js?v=1.5.3"></script>
+  <script src="./js/custom-params.js?v=1.5.3"></script>
+  <script src="./js/goals-assets.js?v=1.5.3"></script>
+  <script src="./js/backup-restore.js?v=1.5.3"></script>
+  <script src="./js/navigation-ui.js?v=1.5.3"></script>
+  <script src="./js/cloud-sync.js?v=1.5.3"></script>
+  <script src="./js/applock-fs.js?v=1.5.3"></script>
+  <script src="./js/pwa-numpad.js?v=1.5.3"></script>
+  <script src="./js/manual-diagrams.js?v=1.5.3"></script>
+  <script src="./js/manual-tour.js?v=1.5.3"></script>
+  <script src="./js/manual-book.js?v=1.5.3"></script>
+  <script src="./js/native-bridge.js?v=1.5.3"></script>
+  <script src="./js/app-init.js?v=1.5.3"></script>
 </body>
 </html>

@@ -12,15 +12,21 @@ import android.os.Looper;
 import android.util.Base64;
 import android.widget.Toast;
 import com.google.android.gms.auth.GoogleAuthUtil;
+import com.google.android.gms.auth.UserRecoverableAuthException;
 import com.google.android.gms.auth.api.signin.GoogleSignIn;
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
 import com.google.android.gms.common.api.Scope;
+import com.google.android.gms.tasks.Tasks;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.ProtocolException;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.security.spec.KeySpec;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -36,6 +42,7 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
 import javax.crypto.SecretKeyFactory;
@@ -53,8 +60,10 @@ public final class CloudWidgetSyncHelper {
 
     public static final int RESULT_UPDATED = 1;
     public static final int RESULT_UP_TO_DATE = 0;
-    public static final int RESULT_SKIPPED = -1;
-    public static final int RESULT_ERROR = -2;
+    public static final int RESULT_NEED_PIN = -1;
+    public static final int RESULT_NEED_LOGIN = -2;
+    public static final int RESULT_NO_NETWORK = -3;
+    public static final int RESULT_ERROR = -4;
 
     private CloudWidgetSyncHelper() {}
 
@@ -68,10 +77,14 @@ public final class CloudWidgetSyncHelper {
                         Toast.makeText(appCtx, "Widget diperbarui dari Google Drive", Toast.LENGTH_SHORT).show();
                     } else if (res == RESULT_UP_TO_DATE) {
                         Toast.makeText(appCtx, "Data widget sudah paling baru", Toast.LENGTH_SHORT).show();
-                    } else if (res == RESULT_SKIPPED) {
-                        Toast.makeText(appCtx, "Buka FinTrack & hubungkan Google Drive + PIN dulu", Toast.LENGTH_SHORT).show();
+                    } else if (res == RESULT_NEED_PIN) {
+                        Toast.makeText(appCtx, "Atur PIN enkripsi Google Drive di FinTrack dulu", Toast.LENGTH_SHORT).show();
+                    } else if (res == RESULT_NEED_LOGIN) {
+                        Toast.makeText(appCtx, "Hubungkan akun Google Drive di Pengaturan FinTrack dulu", Toast.LENGTH_SHORT).show();
+                    } else if (res == RESULT_NO_NETWORK) {
+                        Toast.makeText(appCtx, "Tidak ada koneksi internet untuk sinkronisasi", Toast.LENGTH_SHORT).show();
                     } else {
-                        Toast.makeText(appCtx, "Gagal menyinkronkan Cloud. Cek koneksi.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(appCtx, "Gagal menyinkronkan Cloud. Cek koneksi atau coba lagi.", Toast.LENGTH_SHORT).show();
                     }
                 });
             }
@@ -85,31 +98,41 @@ public final class CloudWidgetSyncHelper {
             Context appCtx = context.getApplicationContext();
             String pin = WidgetDataStore.getCloudPin(appCtx);
             if (pin == null || pin.trim().isEmpty()) {
-                return RESULT_SKIPPED;
+                return RESULT_NEED_PIN;
             }
             if (!isNetworkConnected(appCtx)) {
-                return RESULT_SKIPPED;
+                return RESULT_NO_NETWORK;
             }
 
-            GoogleSignInAccount gsAccount = GoogleSignIn.getLastSignedInAccount(appCtx);
-            if (gsAccount == null || gsAccount.getAccount() == null
-                    || !GoogleSignIn.hasPermissions(gsAccount, SCOPE_DRIVE_APPFOLDER)) {
-                return RESULT_SKIPPED;
+            Account androidAcct = resolveGoogleAccount(appCtx);
+            if (androidAcct == null) {
+                return RESULT_NEED_LOGIN;
             }
 
-            Account androidAcct = gsAccount.getAccount();
             String scopeStr = "oauth2:" + DRIVE_APPDATA_SCOPE;
-            String token = GoogleAuthUtil.getToken(appCtx, androidAcct, scopeStr);
+            String token;
+            try {
+                token = GoogleAuthUtil.getToken(appCtx, androidAcct, scopeStr);
+            } catch (UserRecoverableAuthException rec) {
+                return RESULT_NEED_LOGIN;
+            }
             if (token == null || token.trim().isEmpty()) {
                 return RESULT_ERROR;
             }
+
+            JSONArray pendingTxs = WidgetDataStore.getPendingTransactions(appCtx);
+            boolean hasPending = pendingTxs != null && pendingTxs.length() > 0;
 
             JSONObject fileMeta = findBackupFile(token);
             if (fileMeta != null && fileMeta.optInt("_httpStatus", 200) == 401) {
                 try {
                     GoogleAuthUtil.clearToken(appCtx, token);
                 } catch (Exception ignored) {}
-                token = GoogleAuthUtil.getToken(appCtx, androidAcct, scopeStr);
+                try {
+                    token = GoogleAuthUtil.getToken(appCtx, androidAcct, scopeStr);
+                } catch (UserRecoverableAuthException rec) {
+                    return RESULT_NEED_LOGIN;
+                }
                 if (token == null || token.trim().isEmpty()) return RESULT_ERROR;
                 fileMeta = findBackupFile(token);
             }
@@ -122,7 +145,7 @@ public final class CloudWidgetSyncHelper {
             long cloudModMs = parseIsoTimeMillis(fileMeta.optString("modifiedTime", ""));
             long lastWidgetModMs = WidgetDataStore.getWidgetLastCloudModifiedAt(appCtx);
 
-            if (!force && cloudModMs > 0 && lastWidgetModMs > 0 && cloudModMs <= lastWidgetModMs) {
+            if (!force && !hasPending && cloudModMs > 0 && lastWidgetModMs > 0 && cloudModMs <= lastWidgetModMs) {
                 return RESULT_UP_TO_DATE;
             }
 
@@ -138,12 +161,132 @@ public final class CloudWidgetSyncHelper {
                 return RESULT_ERROR;
             }
 
+            // Check & merge pending quick-add transactions straight to Google Drive in background
+            if (hasPending) {
+                Set<String> cloudTxIds = new HashSet<>();
+                JSONArray cloudAllTxs = data.optJSONArray("transactions");
+                if (cloudAllTxs != null) {
+                    for (int i = 0; i < cloudAllTxs.length(); i++) {
+                        JSONObject t = cloudAllTxs.optJSONObject(i);
+                        if (t == null) continue;
+                        String tid = t.optString("id", "");
+                        String wid = t.optString("widgetTxId", "");
+                        if (!tid.isEmpty()) cloudTxIds.add(tid);
+                        if (!wid.isEmpty()) cloudTxIds.add(wid);
+                    }
+                }
+
+                List<String> alreadySyncedIds = new ArrayList<>();
+                List<JSONObject> toPushTxs = new ArrayList<>();
+                List<String> toPushIds = new ArrayList<>();
+
+                for (int i = 0; i < pendingTxs.length(); i++) {
+                    JSONObject raw = pendingTxs.optJSONObject(i);
+                    if (raw == null) continue;
+                    String tid = raw.optString("id", "");
+                    String wid = raw.optString("widgetTxId", tid);
+                    if (tid.isEmpty()) continue;
+
+                    if (cloudTxIds.contains(tid) || (!wid.isEmpty() && cloudTxIds.contains(wid))) {
+                        alreadySyncedIds.add(tid);
+                        continue;
+                    }
+
+                    String cleanType = raw.optString("type", "expense");
+                    if (!"income".equals(cleanType) && !"expense".equals(cleanType) && !"transfer".equals(cleanType)) {
+                        cleanType = "expense";
+                    }
+                    double amount = raw.optDouble("amount", 0d);
+                    if (amount <= 0d) {
+                        alreadySyncedIds.add(tid);
+                        continue;
+                    }
+
+                    JSONObject cleanTx = new JSONObject();
+                    cleanTx.put("id", tid);
+                    cleanTx.put("widgetTxId", wid.isEmpty() ? tid : wid);
+                    cleanTx.put("type", cleanType);
+                    cleanTx.put("amount", amount);
+                    cleanTx.put("adminFee", "transfer".equals(cleanType) ? raw.optDouble("adminFee", 0d) : 0d);
+                    String rawDate = raw.optString("date", WidgetDataStore.getTodayLocalDateStr());
+                    cleanTx.put("date", rawDate.length() >= 10 ? rawDate.substring(0, 10) : WidgetDataStore.getTodayLocalDateStr());
+                    cleanTx.put("accountId", raw.optString("accountId", ""));
+                    String toAcc = raw.optString("toAccountId", "");
+                    if ("transfer".equals(cleanType) && !toAcc.isEmpty()) {
+                        cleanTx.put("toAccountId", toAcc);
+                    } else {
+                        cleanTx.put("toAccountId", JSONObject.NULL);
+                    }
+                    cleanTx.put("categoryId", "transfer".equals(cleanType) ? "" : raw.optString("categoryId", ""));
+                    cleanTx.put("subcategory", "transfer".equals(cleanType) ? "" : raw.optString("subcategory", ""));
+                    JSONArray rawTags = raw.optJSONArray("tags");
+                    cleanTx.put("tags", rawTags != null ? rawTags : new JSONArray().put("Widget"));
+                    cleanTx.put("note", raw.optString("note", ""));
+
+                    toPushTxs.add(cleanTx);
+                    toPushIds.add(tid);
+                    cloudTxIds.add(tid);
+                    if (!wid.isEmpty()) cloudTxIds.add(wid);
+                }
+
+                if (!alreadySyncedIds.isEmpty() && toPushTxs.isEmpty()) {
+                    WidgetDataStore.ackPendingTransactions(appCtx, alreadySyncedIds);
+                }
+
+                if (!toPushTxs.isEmpty()) {
+                    JSONArray mergedArr = new JSONArray();
+                    // Prepend newest quick-add transactions at index 0
+                    for (int i = toPushTxs.size() - 1; i >= 0; i--) {
+                        mergedArr.put(toPushTxs.get(i));
+                    }
+                    if (cloudAllTxs != null) {
+                        for (int i = 0; i < cloudAllTxs.length(); i++) {
+                            mergedArr.put(cloudAllTxs.get(i));
+                        }
+                    }
+                    data.put("transactions", mergedArr);
+
+                    JSONObject metaObj = payload.optJSONObject("meta");
+                    if (metaObj == null) {
+                        metaObj = new JSONObject();
+                        payload.put("meta", metaObj);
+                    }
+                    metaObj.put("exportedAt", formatIsoUtcNow());
+
+                    String encryptedUpdated = encryptE2EE(payload.toString(), pin.trim());
+                    JSONObject uploadRes = uploadEncryptedBackup(token, fileId, encryptedUpdated);
+                    if (uploadRes != null && uploadRes.optInt("_httpStatus", 200) == 401) {
+                        try {
+                            GoogleAuthUtil.clearToken(appCtx, token);
+                        } catch (Exception ignored) {}
+                        try {
+                            token = GoogleAuthUtil.getToken(appCtx, androidAcct, scopeStr);
+                        } catch (UserRecoverableAuthException rec) {
+                            return RESULT_NEED_LOGIN;
+                        }
+                        if (token == null || token.trim().isEmpty()) return RESULT_ERROR;
+                        uploadRes = uploadEncryptedBackup(token, fileId, encryptedUpdated);
+                    }
+
+                    if (uploadRes == null || !uploadRes.has("id")) {
+                        return RESULT_ERROR;
+                    }
+
+                    long newCloudModMs = parseIsoTimeMillis(uploadRes.optString("modifiedTime", ""));
+                    if (newCloudModMs > 0) cloudModMs = newCloudModMs;
+
+                    List<String> allAck = new ArrayList<>(alreadySyncedIds);
+                    allAck.addAll(toPushIds);
+                    WidgetDataStore.ackPendingTransactions(appCtx, allAck);
+                }
+            }
+
             JSONObject prevSnap = WidgetDataStore.loadSnapshot(appCtx);
             JSONObject nextSnap = buildWidgetSnapshotFromCloudData(appCtx, data, prevSnap);
 
-            // Re-apply un-acked pending quick-add transactions that haven't been drained by MainActivity yet
-            JSONArray pendingTxs = WidgetDataStore.getPendingTransactions(appCtx);
-            if (pendingTxs != null && pendingTxs.length() > 0) {
+            // Re-apply any remaining un-acked pending transactions if still queued
+            JSONArray remainingPending = WidgetDataStore.getPendingTransactions(appCtx);
+            if (remainingPending != null && remainingPending.length() > 0) {
                 Set<String> cloudTxIds = new HashSet<>();
                 JSONArray cloudAllTxs = data.optJSONArray("transactions");
                 if (cloudAllTxs != null) {
@@ -174,8 +317,8 @@ public final class CloudWidgetSyncHelper {
                     }
                 }
 
-                for (int i = 0; i < pendingTxs.length(); i++) {
-                    JSONObject ptx = pendingTxs.optJSONObject(i);
+                for (int i = 0; i < remainingPending.length(); i++) {
+                    JSONObject ptx = remainingPending.optJSONObject(i);
                     if (ptx == null) continue;
                     String pid = ptx.optString("id", "");
                     String pwid = ptx.optString("widgetTxId", pid);
@@ -197,6 +340,67 @@ public final class CloudWidgetSyncHelper {
         } finally {
             isSyncRunning = false;
         }
+    }
+
+    private static Account resolveGoogleAccount(Context appCtx) {
+        try {
+            GoogleSignInAccount gsAccount = GoogleSignIn.getLastSignedInAccount(appCtx);
+            if (gsAccount != null && GoogleSignIn.hasPermissions(gsAccount, SCOPE_DRIVE_APPFOLDER)) {
+                if (gsAccount.getAccount() != null) return gsAccount.getAccount();
+                String email = gsAccount.getEmail();
+                if (email != null && !email.trim().isEmpty()) {
+                    return new Account(email.trim(), "com.google");
+                }
+            }
+
+            String savedEmail = WidgetDataStore.getCloudEmail(appCtx);
+            if (savedEmail != null && !savedEmail.trim().isEmpty()) {
+                try {
+                    GoogleSignInOptions gsoWithEmail = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                            .requestEmail()
+                            .requestScopes(SCOPE_DRIVE_APPFOLDER)
+                            .setAccountName(savedEmail.trim())
+                            .build();
+                    GoogleSignInAccount silent = Tasks.await(
+                            GoogleSignIn.getClient(appCtx, gsoWithEmail).silentSignIn(),
+                            8,
+                            TimeUnit.SECONDS
+                    );
+                    if (silent != null && GoogleSignIn.hasPermissions(silent, SCOPE_DRIVE_APPFOLDER)) {
+                        if (silent.getAccount() != null) return silent.getAccount();
+                        if (silent.getEmail() != null && !silent.getEmail().trim().isEmpty()) {
+                            return new Account(silent.getEmail().trim(), "com.google");
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
+            try {
+                GoogleSignInOptions gsoAny = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                        .requestEmail()
+                        .requestScopes(SCOPE_DRIVE_APPFOLDER)
+                        .build();
+                GoogleSignInAccount silentAny = Tasks.await(
+                        GoogleSignIn.getClient(appCtx, gsoAny).silentSignIn(),
+                        6,
+                        TimeUnit.SECONDS
+                );
+                if (silentAny != null && GoogleSignIn.hasPermissions(silentAny, SCOPE_DRIVE_APPFOLDER)) {
+                    if (silentAny.getAccount() != null) return silentAny.getAccount();
+                    if (silentAny.getEmail() != null && !silentAny.getEmail().trim().isEmpty()) {
+                        return new Account(silentAny.getEmail().trim(), "com.google");
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+
+            if (savedEmail != null && !savedEmail.trim().isEmpty()) {
+                return new Account(savedEmail.trim(), "com.google");
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     private static boolean isNetworkConnected(Context context) {
@@ -298,6 +502,75 @@ public final class CloudWidgetSyncHelper {
             } catch (Exception ignored) {}
         }
         return 0L;
+    }
+
+    private static JSONObject uploadEncryptedBackup(String token, String fileId, String encryptedBody) throws Exception {
+        String urlStr = "https://www.googleapis.com/upload/drive/v3/files/"
+                + URLEncoder.encode(fileId, "UTF-8")
+                + "?uploadType=media&fields=id,name,modifiedTime";
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        try {
+            conn.setRequestMethod("PATCH");
+        } catch (ProtocolException pe) {
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("X-HTTP-Method-Override", "PATCH");
+        }
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(20000);
+        conn.setRequestProperty("Authorization", "Bearer " + token);
+        conn.setRequestProperty("Content-Type", "application/octet-stream");
+
+        byte[] payloadBytes = encryptedBody.getBytes(StandardCharsets.UTF_8);
+        conn.setFixedLengthStreamingMode(payloadBytes.length);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(payloadBytes);
+            os.flush();
+        }
+
+        int code = conn.getResponseCode();
+        if (code == 401) {
+            conn.disconnect();
+            JSONObject unauth = new JSONObject();
+            unauth.put("_httpStatus", 401);
+            return unauth;
+        }
+        if (code < 200 || code >= 300) {
+            conn.disconnect();
+            return null;
+        }
+        String respBody = readStreamFully(conn.getInputStream());
+        conn.disconnect();
+        return new JSONObject(respBody);
+    }
+
+    private static String formatIsoUtcNow() {
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return sdf.format(new Date());
+    }
+
+    private static String encryptE2EE(String plainJsonStr, String password) throws Exception {
+        SecureRandom rng = new SecureRandom();
+        byte[] salt = new byte[16];
+        byte[] iv = new byte[12];
+        rng.nextBytes(salt);
+        rng.nextBytes(iv);
+
+        byte[] keyBytes = deriveAes256Key(password, salt, 100000);
+        SecretKeySpec keySpec = new SecretKeySpec(keyBytes, "AES");
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        GCMParameterSpec gcmSpec = new GCMParameterSpec(128, iv);
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec, gcmSpec);
+        byte[] ciphertext = cipher.doFinal(plainJsonStr.getBytes(StandardCharsets.UTF_8));
+
+        JSONObject pkg = new JSONObject();
+        pkg.put("encrypted", true);
+        pkg.put("cipher", "AES-GCM-256");
+        pkg.put("salt", Base64.encodeToString(salt, Base64.NO_WRAP));
+        pkg.put("iv", Base64.encodeToString(iv, Base64.NO_WRAP));
+        pkg.put("data", Base64.encodeToString(ciphertext, Base64.NO_WRAP));
+        return pkg.toString();
     }
 
     private static String decryptE2EE(String encryptedJsonStr, String password) throws Exception {

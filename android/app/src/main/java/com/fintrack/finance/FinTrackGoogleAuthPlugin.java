@@ -43,7 +43,8 @@ public class FinTrackGoogleAuthPlugin extends Plugin {
     public void getStatus(PluginCall call) {
         Context ctx = getContext();
         GoogleSignInAccount account = GoogleSignIn.getLastSignedInAccount(ctx);
-        boolean signedIn = account != null && account.getAccount() != null;
+        boolean hasEmail = account != null && account.getEmail() != null && !account.getEmail().trim().isEmpty();
+        boolean signedIn = account != null && (account.getAccount() != null || hasEmail);
         boolean hasDriveScope = signedIn && GoogleSignIn.hasPermissions(account, SCOPE_DRIVE_APPFOLDER);
         JSObject ret = new JSObject();
         ret.put("signedIn", signedIn);
@@ -75,8 +76,8 @@ public class FinTrackGoogleAuthPlugin extends Plugin {
 
         Context ctx = getContext();
         GoogleSignInAccount existing = GoogleSignIn.getLastSignedInAccount(ctx);
-        if (existing != null && existing.getAccount() != null
-                && GoogleSignIn.hasPermissions(existing, SCOPE_DRIVE_APPFOLDER)) {
+        boolean existingValid = existing != null && (existing.getAccount() != null || (existing.getEmail() != null && !existing.getEmail().trim().isEmpty()));
+        if (existingValid && GoogleSignIn.hasPermissions(existing, SCOPE_DRIVE_APPFOLDER)) {
             fetchDriveAccessTokenAsync(call, existing, interactive, forceRefresh, oldToken);
             return;
         }
@@ -85,8 +86,8 @@ public class FinTrackGoogleAuthPlugin extends Plugin {
         client.silentSignIn().addOnCompleteListener(task -> {
             if (task.isSuccessful()) {
                 GoogleSignInAccount acct = task.getResult();
-                if (acct != null && acct.getAccount() != null
-                        && GoogleSignIn.hasPermissions(acct, SCOPE_DRIVE_APPFOLDER)) {
+                boolean acctValid = acct != null && (acct.getAccount() != null || (acct.getEmail() != null && !acct.getEmail().trim().isEmpty()));
+                if (acctValid && GoogleSignIn.hasPermissions(acct, SCOPE_DRIVE_APPFOLDER)) {
                     fetchDriveAccessTokenAsync(call, acct, interactive, forceRefresh, oldToken);
                     return;
                 }
@@ -138,7 +139,8 @@ public class FinTrackGoogleAuthPlugin extends Plugin {
         Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(result.getData());
         try {
             GoogleSignInAccount account = task.getResult(ApiException.class);
-            if (account == null || account.getAccount() == null) {
+            boolean hasAcct = account != null && (account.getAccount() != null || (account.getEmail() != null && !account.getEmail().trim().isEmpty()));
+            if (!hasAcct) {
                 call.reject("Akun Google tidak ditemukan setelah proses login.", "no_account");
                 return;
             }
@@ -179,6 +181,9 @@ public class FinTrackGoogleAuthPlugin extends Plugin {
             try {
                 Context ctx = getContext();
                 Account androidAcct = gsAccount.getAccount();
+                if (androidAcct == null && gsAccount.getEmail() != null && !gsAccount.getEmail().trim().isEmpty()) {
+                    androidAcct = new Account(gsAccount.getEmail().trim(), "com.google");
+                }
                 if (androidAcct == null) {
                     call.reject("Akun sistem Google tidak tersedia.", "no_account");
                     return;

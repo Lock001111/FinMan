@@ -10,6 +10,10 @@ function toggleCustomParamCollapse() {
 }
 
 function applyCustomParamCollapseUI() {
+  if (typeof syncSettingCardCollapseState === 'function') {
+    syncSettingCardCollapseState('setting-custom-param-body', 'icon-chevron-param-setting', 'header-param-setting', isCustomParamCollapsed);
+    return;
+  }
   const body = document.getElementById('setting-custom-param-body');
   const icon = document.getElementById('icon-chevron-param-setting');
   const header = document.getElementById('header-param-setting');
@@ -30,7 +34,7 @@ function applyCustomParamCollapseUI() {
     }
     if (icon) icon.setAttribute('data-lucide', 'chevron-up');
   }
-  lucide.createIcons();
+  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function clearCustomParamSearch() {

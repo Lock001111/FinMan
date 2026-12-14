@@ -294,6 +294,19 @@ function populateSubcategoriesDropdown() {
   updateTxCustomParameterFields();
 }
 
+function openMobileMenu() {
+  const menu = document.getElementById('mobile-menu');
+  const icon = document.getElementById('mobile-menu-icon');
+  if (!menu) return false;
+  if (menu.classList.contains('hidden')) {
+    menu.classList.remove('hidden');
+    if (icon) icon.setAttribute('data-lucide', 'x');
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return true;
+  }
+  return false;
+}
+
 function toggleMobileMenu() {
   const menu = document.getElementById('mobile-menu');
   const icon = document.getElementById('mobile-menu-icon');
@@ -301,13 +314,10 @@ function toggleMobileMenu() {
 
   const isHidden = menu.classList.contains('hidden');
   if (isHidden) {
-    menu.classList.remove('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'x');
+    openMobileMenu();
   } else {
-    menu.classList.add('hidden');
-    if (icon) icon.setAttribute('data-lucide', 'menu');
+    closeMobileMenu();
   }
-  lucide.createIcons();
 }
 
 function closeMobileMenu() {
@@ -316,8 +326,10 @@ function closeMobileMenu() {
   if (menu && !menu.classList.contains('hidden')) {
     menu.classList.add('hidden');
     if (icon) icon.setAttribute('data-lucide', 'menu');
-    lucide.createIcons();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return true;
   }
+  return false;
 }
 
 function syncNavTabActiveClasses(activeTab) {
@@ -528,5 +540,186 @@ function toggleGlobalPrivacy() {
     );
   }
 }
+
+// ==================== MOBILE MENU SWIPE GESTURE (OPEN ON SWIPE DOWN / HOLD, CLOSE OUTSIDE) ====================
+function hasBlockingOverlayForMenuGesture() {
+  const blockerIds = ['app-lock-overlay', 'global-inapp-numpad', 'ft-page-tour-overlay'];
+  for (let i = 0; i < blockerIds.length; i++) {
+    const el = document.getElementById(blockerIds[i]);
+    if (el && !el.classList.contains('hidden')) return true;
+  }
+  if (document.querySelector('.fixed.inset-0:not(.hidden)')) return true;
+  return false;
+}
+
+function initMobileMenuSwipeGestures() {
+  if (window.__ftMobileMenuSwipeInitialized) return;
+  window.__ftMobileMenuSwipeInitialized = true;
+
+  let active = false;
+  let gestureHandled = false;
+  let wasMenuOpen = false;
+  let startX = 0;
+  let startY = 0;
+  let anchorY = null;
+  let startedInHeader = false;
+  let startedOutsideMenu = false;
+  let startedOnMenuBtn = false;
+  let holdTimer = null;
+
+  const clearHoldTimer = () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+  };
+
+  const resetState = () => {
+    active = false;
+    gestureHandled = false;
+    anchorY = null;
+    clearHoldTimer();
+  };
+
+  const triggerOpen = () => {
+    if (gestureHandled) return;
+    gestureHandled = true;
+    clearHoldTimer();
+    if (openMobileMenu()) {
+      try {
+        if (navigator.vibrate) navigator.vibrate(12);
+      } catch (_) {}
+    }
+  };
+
+  const triggerClose = () => {
+    if (gestureHandled) return;
+    gestureHandled = true;
+    clearHoldTimer();
+    closeMobileMenu();
+  };
+
+  document.addEventListener('touchstart', (e) => {
+    if (window.innerWidth >= 768 || !e.touches || e.touches.length !== 1) {
+      resetState();
+      return;
+    }
+    if (hasBlockingOverlayForMenuGesture()) {
+      resetState();
+      return;
+    }
+
+    const menu = document.getElementById('mobile-menu');
+    const menuBtn = document.getElementById('mobile-menu-btn');
+    const header = document.querySelector('header');
+    const target = e.target;
+    if (!menu) return;
+
+    wasMenuOpen = !menu.classList.contains('hidden');
+    startedInHeader = Boolean(header && header.contains(target));
+    startedOutsideMenu = !menu.contains(target);
+    startedOnMenuBtn = Boolean(menuBtn && menuBtn.contains(target));
+
+    if (!wasMenuOpen) {
+      if (target && target.closest && target.closest('input, textarea, select, option, canvas, .tx-swipe-card, [contenteditable="true"]')) {
+        resetState();
+        return;
+      }
+    }
+
+    const t = e.touches[0];
+    startX = t.clientX;
+    startY = t.clientY;
+    const scrollY = window.scrollY || document.documentElement.scrollTop || 0;
+    anchorY = (startedInHeader || scrollY <= 14) ? t.clientY : null;
+    gestureHandled = false;
+    active = true;
+    clearHoldTimer();
+  }, { passive: true });
+
+  document.addEventListener('touchmove', (e) => {
+    if (!active || gestureHandled || !e.touches || e.touches.length !== 1) return;
+    if (window.innerWidth >= 768) {
+      resetState();
+      return;
+    }
+
+    const t = e.touches[0];
+    const dx = t.clientX - startX;
+    const dy = t.clientY - startY;
+
+    if (wasMenuOpen) {
+      // Tutup menu otomatis saat swipe naik/turun di luar menu, atau swipe naik pada area header/menu
+      if (startedOutsideMenu && !startedOnMenuBtn) {
+        if (Math.abs(dy) >= 20 && Math.abs(dy) >= Math.abs(dx)) {
+          triggerClose();
+        }
+      } else if (!startedOutsideMenu || startedInHeader) {
+        if (dy <= -34 && Math.abs(dy) > Math.abs(dx) * 1.2) {
+          triggerClose();
+        }
+      }
+      return;
+    }
+
+    // Mode buka menu (swipe turun / tahan swipe turun)
+    const scrollY = window.scrollY || document.documentElement.scrollTop || 0;
+    if (anchorY === null) {
+      if (scrollY <= 2 && dy > 16) {
+        anchorY = t.clientY;
+      } else {
+        return;
+      }
+    }
+
+    const pullDy = t.clientY - anchorY;
+    if (Math.abs(dx) > Math.max(36, pullDy * 0.9)) {
+      clearHoldTimer();
+      return;
+    }
+
+    const openDistanceThreshold = startedInHeader ? 34 : 92;
+    if (pullDy >= openDistanceThreshold && pullDy > Math.abs(dx) * 1.35 && (startedInHeader || scrollY <= 16)) {
+      triggerOpen();
+      return;
+    }
+
+    if (pullDy >= 44 && pullDy > Math.abs(dx) * 1.25 && (startedInHeader || scrollY <= 16)) {
+      if (!holdTimer) {
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          if (!active || gestureHandled || wasMenuOpen || window.innerWidth >= 768) return;
+          const nowScroll = window.scrollY || document.documentElement.scrollTop || 0;
+          if (startedInHeader || nowScroll <= 16) {
+            triggerOpen();
+          }
+        }, 210);
+      }
+    } else if (pullDy < 34) {
+      clearHoldTimer();
+    }
+  }, { passive: true });
+
+  document.addEventListener('touchend', resetState, { passive: true });
+  document.addEventListener('touchcancel', resetState, { passive: true });
+
+  // Tap di luar area header/menu saat menu mobile terbuka ikut menutup menu
+  document.addEventListener('click', (e) => {
+    if (window.innerWidth >= 768) return;
+    const menu = document.getElementById('mobile-menu');
+    const header = document.querySelector('header');
+    if (!menu || menu.classList.contains('hidden')) return;
+    if (header && !header.contains(e.target)) {
+      closeMobileMenu();
+    }
+  });
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initMobileMenuSwipeGestures);
+} else {
+  initMobileMenuSwipeGestures();
+}
+
 
 	

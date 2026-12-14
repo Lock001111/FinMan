@@ -638,12 +638,15 @@
       const pin = typeof getGdrivePin === 'function'
         ? getGdrivePin()
         : (localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+      const ownerEmail = typeof getGdriveOwnerEmail === 'function'
+        ? getGdriveOwnerEmail()
+        : (localStorage.getItem('vf_gdrive_owner_email') || '').trim().toLowerCase();
       if (sessionActive && pin && typeof bridge.syncCloudConfig === 'function') {
         const lastMod = parseInt(
           localStorage.getItem('vf_last_cloud_file_modified_at') || localStorage.getItem('vf_last_sync_timestamp') || '0',
           10
         ) || 0;
-        await bridge.syncCloudConfig({ pin, lastModifiedAt: lastMod });
+        await bridge.syncCloudConfig({ pin, lastModifiedAt: lastMod, email: ownerEmail });
         return true;
       } else if (typeof bridge.clearCloudConfig === 'function') {
         await bridge.clearCloudConfig();

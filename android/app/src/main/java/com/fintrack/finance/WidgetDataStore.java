@@ -25,6 +25,7 @@ public final class WidgetDataStore {
     private static final String KEY_PENDING_TX_JSON = "pending_widget_transactions";
     private static final String KEY_CFG_PREFIX = "widget_cfg_";
     private static final String KEY_CLOUD_PIN = "cloud_e2ee_pin";
+    private static final String KEY_CLOUD_EMAIL = "cloud_owner_email";
     private static final String KEY_WIDGET_LAST_CLOUD_MOD = "widget_last_cloud_modified_at";
     private static final String KEY_LAUNCH_TAB = "pending_launch_tab";
 
@@ -34,12 +35,15 @@ public final class WidgetDataStore {
         return context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
-    public static void saveCloudConfig(Context context, String pin, long lastModifiedAt) {
+    public static void saveCloudConfig(Context context, String pin, long lastModifiedAt, String email) {
         SharedPreferences.Editor ed = getPrefs(context).edit();
         if (pin != null && !pin.trim().isEmpty()) {
             ed.putString(KEY_CLOUD_PIN, pin.trim());
         } else {
             ed.remove(KEY_CLOUD_PIN);
+        }
+        if (email != null && !email.trim().isEmpty()) {
+            ed.putString(KEY_CLOUD_EMAIL, email.trim().toLowerCase(Locale.US));
         }
         if (lastModifiedAt > 0) {
             long prev = getPrefs(context).getLong(KEY_WIDGET_LAST_CLOUD_MOD, 0L);
@@ -53,12 +57,17 @@ public final class WidgetDataStore {
     public static void clearCloudConfig(Context context) {
         getPrefs(context).edit()
                 .remove(KEY_CLOUD_PIN)
+                .remove(KEY_CLOUD_EMAIL)
                 .remove(KEY_WIDGET_LAST_CLOUD_MOD)
                 .apply();
     }
 
     public static String getCloudPin(Context context) {
         return getPrefs(context).getString(KEY_CLOUD_PIN, "");
+    }
+
+    public static String getCloudEmail(Context context) {
+        return getPrefs(context).getString(KEY_CLOUD_EMAIL, "");
     }
 
     public static long getWidgetLastCloudModifiedAt(Context context) {

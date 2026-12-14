@@ -75,13 +75,14 @@ public class FinTrackWidgetBridgePlugin extends Plugin {
     @PluginMethod
     public void syncCloudConfig(PluginCall call) {
         String pin = call.getString("pin", "");
+        String email = call.getString("email", "");
         long lastModifiedAt = 0L;
         try {
             Double d = call.getDouble("lastModifiedAt", 0d);
             if (d != null && d > 0d) lastModifiedAt = d.longValue();
         } catch (Exception ignored) {}
 
-        WidgetDataStore.saveCloudConfig(getContext(), pin, lastModifiedAt);
+        WidgetDataStore.saveCloudConfig(getContext(), pin, lastModifiedAt, email);
         if (pin != null && !pin.trim().isEmpty()) {
             CloudSyncWorker.ensurePeriodicScheduled(getContext());
         }
