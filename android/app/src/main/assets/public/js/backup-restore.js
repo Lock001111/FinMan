@@ -26,6 +26,7 @@ function buildBackupPayload() {
       investmentAssets: investmentAssets,
       deletedTransactions: deletedTransactions,
       reconcileLogs: reconcileLogs,
+      txEditLogs: typeof txEditLogs !== 'undefined' ? txEditLogs : [],
       uiPrefs: uiPrefs,
       appLockConfig: typeof normalizeAppLockConfig === 'function'
         ? normalizeAppLockConfig(typeof appLockConfig !== 'undefined' ? appLockConfig : null)
@@ -244,6 +245,9 @@ function executeRestore() {
   investmentAssets = Array.isArray(pendingRestoreData.data.investmentAssets) ? pendingRestoreData.data.investmentAssets : [];
   deletedTransactions = Array.isArray(pendingRestoreData.data.deletedTransactions) ? pendingRestoreData.data.deletedTransactions : [];
   reconcileLogs = Array.isArray(pendingRestoreData.data.reconcileLogs) ? pendingRestoreData.data.reconcileLogs : [];
+  if (typeof txEditLogs !== 'undefined') {
+    txEditLogs = Array.isArray(pendingRestoreData.data.txEditLogs) ? pendingRestoreData.data.txEditLogs : [];
+  }
 	  
   if (pendingRestoreData.data.backupConfig) {
     backupConfig = Object.assign({}, defaultBackupConfig, pendingRestoreData.data.backupConfig);

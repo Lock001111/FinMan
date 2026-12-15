@@ -21,7 +21,7 @@ function getLiveManualAppVersion() {
   if (typeof APP_VERSION !== 'undefined' && APP_VERSION) return String(APP_VERSION);
   const el = typeof document !== 'undefined' ? document.getElementById('app-installed-version') : null;
   if (el && el.textContent) return el.textContent.trim();
-  return 'v1.5.5';
+  return 'v1.5.6';
 }
 
 /**
@@ -808,7 +808,7 @@ function buildManualBookPdfPackage(edition = 'full') {
     ? PDF_PAGE_MARGINS
     : { top: 24, left: 14, right: 14, bottom: 20 };
 
-  const cleanVersionSlug = String(meta.version || 'v1.5.5').replace(/[^a-zA-Z0-9._-]/g, '');
+  const cleanVersionSlug = String(meta.version || 'v1.5.6').replace(/[^a-zA-Z0-9._-]/g, '');
   const title = `Manual Book FinTrack — ${isCompact ? 'Versi Ringkas (Compact)' : 'Versi Lengkap (Detail)'}`;
   const subtitle = `Versi Aplikasi: ${meta.version}  •  Diperbarui Otomatis: ${meta.generatedAt}`;
 

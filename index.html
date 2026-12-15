@@ -474,7 +474,8 @@
     html.dark #btn-tx-edit-mode:not(.is-tx-editing):hover {
       background-color: #475569 !important;
     }
-    html.dark #trash-bin-badge-count {
+    html.dark #trash-bin-badge-count,
+    html.dark #tx-edit-log-badge-count {
       --tw-ring-color: #111c33 !important;
     }
     html.dark .text-white {
@@ -962,18 +963,6 @@
               <button onclick="toggleMobileIoMenu(); openExportModal('pdf')" class="w-full text-left hover:bg-slate-50 text-slate-700 px-3 py-2 flex items-center gap-2 transition">
                 <i data-lucide="file-text" class="w-4 h-4 text-rose-500/80"></i> Ekspor PDF
               </button>
-              <div class="border-t border-slate-100 my-1"></div>
-              <button type="button" onclick="toggleMobileIoMenu(); openTrashBinModal()" class="w-full text-left hover:bg-slate-50 text-slate-700 px-3 py-2 flex items-center gap-2 transition">
-                <svg class="w-4 h-4 text-slate-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M4 6h16" />
-                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-                  <path d="M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14" />
-                  <path d="M14.8 14a2.8 2.8 0 1 1-2.8-2.8" />
-                  <path d="M11 9.6l1.8 1.6-1.8 1.6" />
-                </svg>
-                <span>Tempat Sampah</span>
-                <span id="badge-trash-count-mobile" class="ml-auto px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-600 text-[10px] font-bold tabular-nums">0</span>
-              </button>
             </div>
           </div>
         </div>
@@ -1196,13 +1185,17 @@
           </div>
         </div>
 
-        <!-- BAR KONTROL MODE EDIT TABEL DESKTOP -->
-        <div class="hidden sm:flex items-center justify-between gap-3 pt-2 border-t border-slate-100">
-          <div class="flex items-center gap-2 text-xs text-slate-500">
-            <span class="font-bold text-slate-700 uppercase tracking-wider text-[11px]">Daftar Transaksi</span>
+        <!-- BAR KONTROL MODE EDIT TRANSAKSI, LOG EDIT & TEMPAT SAMPAH -->
+        <div class="flex items-center justify-between gap-2 sm:gap-3 pt-2 border-t border-slate-100">
+          <div class="flex items-center gap-2 text-xs text-slate-500 min-w-0">
+            <span class="font-bold text-slate-700 uppercase tracking-wider text-[11px] truncate">Daftar Transaksi</span>
             <span id="tx-edit-mode-hint" class="hidden md:inline text-[11px] text-slate-400">Tampilan ringkas — klik ikon edit di kanan untuk pilih massal, ubah, urut, &amp; hapus.</span>
           </div>
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button type="button" id="btn-open-tx-edit-log" onclick="openTxEditLogModal()" data-tooltip="Log Edit Transaksi" aria-label="Buka Log Edit Transaksi" class="relative inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/90 shadow-xs transition shrink-0">
+              <i data-lucide="history" class="w-4 h-4"></i>
+              <span id="tx-edit-log-badge-count" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-full bg-slate-700 text-white text-[10px] font-bold leading-none tabular-nums shadow-xs ring-2 ring-white">0</span>
+            </button>
             <button type="button" id="btn-open-trash-bin" onclick="openTrashBinModal()" data-tooltip="Tempat Sampah (30 Hari)" aria-label="Buka Tempat Sampah" class="relative inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/90 shadow-xs transition shrink-0">
               <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M4 6h16" />
@@ -1213,7 +1206,7 @@
               </svg>
               <span id="trash-bin-badge-count" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center rounded-full bg-rose-600 text-white text-[10px] font-bold leading-none tabular-nums shadow-xs ring-2 ring-white">0</span>
             </button>
-            <button type="button" id="btn-tx-edit-mode" onclick="toggleTxTableEditMode()" data-tooltip="Aktifkan Mode Edit (tampilkan kolom pilih massal, ubah, urut, &amp; hapus)" aria-label="Mode Edit Tabel Transaksi" class="hidden md:inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-white shadow-xs transition shrink-0">
+            <button type="button" id="btn-tx-edit-mode" onclick="toggleTxTableEditMode()" data-tooltip="Aktifkan Mode Edit (tampilkan opsi pilih massal, ubah, salin, urut, &amp; hapus)" aria-label="Mode Edit Daftar Transaksi" class="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-white shadow-xs transition shrink-0">
               <i data-lucide="square-pen" class="w-4 h-4"></i>
             </button>
           </div>
@@ -3359,11 +3352,17 @@
               <div class="space-y-2">
                 <label for="android-github-repo-input" class="text-[11px] font-semibold text-slate-700 block">Repositori GitHub (format: owner/nama-repo):</label>
                 <div class="flex flex-col sm:flex-row gap-2">
-                  <input type="text" id="android-github-repo-input" placeholder="contoh: username/fintrack-app" onchange="saveAndroidRepoSetting()" class="flex-1 h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-emerald-500" />
-                  <button type="button" onclick="saveAndroidRepoSetting(); NativeBridge?.checkAndroidApkUpdate(false)" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
+                  <input type="text" id="android-github-repo-input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="contoh: username/fintrack-app" onchange="saveAndroidRepoSetting()" class="flex-1 h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-emerald-500" />
+                  <button type="button" onclick="saveAndroidRepoSetting(); NativeBridge?.checkAndroidApkUpdate(false, { bypassCooldown: true })" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
                     <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Cek Update APK
                   </button>
                 </div>
+                <label for="android-auto-check-update-chk" class="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
+                  <input type="checkbox" id="android-auto-check-update-chk" onchange="toggleAndroidAutoCheckUpdateSetting(this.checked)" class="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 h-4 w-4 cursor-pointer shrink-0" />
+                  <span class="text-[11px] font-medium text-slate-700 leading-snug">
+                    Cek pembaruan versi APK otomatis setiap aplikasi dibuka
+                  </span>
+                </label>
                 <p id="android-apk-update-status" class="text-[11px] text-slate-500 font-medium">
                   Isi nama repositori GitHub untuk memeriksa rilis APK terbaru langsung dari aplikasi.
                 </p>
@@ -3394,7 +3393,7 @@
     </button>
     <div class="flex items-center gap-1.5 bg-slate-100/80 px-2.5 py-1 rounded-full border border-slate-200">
       <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-      <span id="app-installed-version">v1.5.5</span>
+      <span id="app-installed-version">v1.5.6</span>
     </div>
   </footer>
 
@@ -4961,6 +4960,31 @@
     </div>
   </div>
 
+  <!-- MODAL RIWAYAT LOG EDIT TRANSAKSI -->
+  <div id="tx-edit-log-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] flex flex-col">
+      <div class="shrink-0 flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+        <div class="min-w-0">
+          <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="history" class="w-5 h-5 text-emerald-600 shrink-0"></i>
+            <span>Log Edit Transaksi</span>
+          </h3>
+          <p id="tx-edit-log-summary-text" class="text-xs text-slate-500 mt-0.5">Catatan singkat perubahan pada transaksi yang sudah dibuat.</p>
+        </div>
+        <button type="button" onclick="closeModal('tx-edit-log-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+
+      <div class="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
+        <span class="text-[11px] font-medium text-slate-500">Menampilkan hingga 150 riwayat edit terbaru.</span>
+        <button type="button" id="btn-tx-edit-log-clear" onclick="clearAllTxEditLogs()" class="h-8 px-3 rounded-lg bg-rose-50 hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed text-rose-700 border border-rose-200 text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
+          <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Bersihkan Log
+        </button>
+      </div>
+
+      <div id="tx-edit-log-list" class="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5"></div>
+    </div>
+  </div>
+
   <!-- MODAL RIWAYAT LOG REKONSILIASI SALDO -->
   <div id="reconcile-history-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-3xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] flex flex-col">
@@ -5836,27 +5860,27 @@
   </div>
 
   <!-- ==================== APPLICATION LOGIC ==================== -->
-  <script src="./js/core-helpers.js?v=1.5.5"></script>
-  <script src="./js/state-storage.js?v=1.5.5"></script>
-  <script src="./js/dashboard.js?v=1.5.5"></script>
-  <script src="./js/transactions.js?v=1.5.5"></script>
-  <script src="./js/analysis.js?v=1.5.5"></script>
-  <script src="./js/import-export.js?v=1.5.5"></script>
-  <script src="./js/budgets.js?v=1.5.5"></script>
-  <script src="./js/trends.js?v=1.5.5"></script>
-  <script src="./js/settings-accounts.js?v=1.5.5"></script>
-  <script src="./js/reminders.js?v=1.5.5"></script>
-  <script src="./js/custom-params.js?v=1.5.5"></script>
-  <script src="./js/goals-assets.js?v=1.5.5"></script>
-  <script src="./js/backup-restore.js?v=1.5.5"></script>
-  <script src="./js/navigation-ui.js?v=1.5.5"></script>
-  <script src="./js/cloud-sync.js?v=1.5.5"></script>
-  <script src="./js/applock-fs.js?v=1.5.5"></script>
-  <script src="./js/pwa-numpad.js?v=1.5.5"></script>
-  <script src="./js/manual-diagrams.js?v=1.5.5"></script>
-  <script src="./js/manual-tour.js?v=1.5.5"></script>
-  <script src="./js/manual-book.js?v=1.5.5"></script>
-  <script src="./js/native-bridge.js?v=1.5.5"></script>
-  <script src="./js/app-init.js?v=1.5.5"></script>
+  <script src="./js/core-helpers.js?v=1.5.6"></script>
+  <script src="./js/state-storage.js?v=1.5.6"></script>
+  <script src="./js/dashboard.js?v=1.5.6"></script>
+  <script src="./js/transactions.js?v=1.5.6"></script>
+  <script src="./js/analysis.js?v=1.5.6"></script>
+  <script src="./js/import-export.js?v=1.5.6"></script>
+  <script src="./js/budgets.js?v=1.5.6"></script>
+  <script src="./js/trends.js?v=1.5.6"></script>
+  <script src="./js/settings-accounts.js?v=1.5.6"></script>
+  <script src="./js/reminders.js?v=1.5.6"></script>
+  <script src="./js/custom-params.js?v=1.5.6"></script>
+  <script src="./js/goals-assets.js?v=1.5.6"></script>
+  <script src="./js/backup-restore.js?v=1.5.6"></script>
+  <script src="./js/navigation-ui.js?v=1.5.6"></script>
+  <script src="./js/cloud-sync.js?v=1.5.6"></script>
+  <script src="./js/applock-fs.js?v=1.5.6"></script>
+  <script src="./js/pwa-numpad.js?v=1.5.6"></script>
+  <script src="./js/manual-diagrams.js?v=1.5.6"></script>
+  <script src="./js/manual-tour.js?v=1.5.6"></script>
+  <script src="./js/manual-book.js?v=1.5.6"></script>
+  <script src="./js/native-bridge.js?v=1.5.6"></script>
+  <script src="./js/app-init.js?v=1.5.6"></script>
 </body>
 </html>

@@ -70,8 +70,9 @@ function getPageTourStepsForCurrentContext(forcedContext = null) {
         { selector: '[onclick="openExportModal(\'pdf\')"], #btn-mobile-io', title: 'Impor Bank & Ekspor PDF/Excel', desc: 'Ekspor riwayat transaksi (Format Standar atau Per Rekening) ke PDF/Excel beserta pratinjau A4, atau impor mutasi CSV/Excel bank.' },
         { selector: '#tx-quick-templates-bar', title: 'Bar Template Transaksi Cepat', desc: 'Catat pengeluaran rutin dalam 1 klik langsung dari halaman daftar transaksi.' },
         { selector: '#filter-search, #tx-filter-search', title: 'Pencarian & Filter Multi-Kriteria', desc: 'Saring transaksi berdasarkan rekening, kategori, kata kunci keterangan, tag (#liburan), maupun rentang nominal.' },
-        { selector: '#btn-tx-edit-mode', title: 'Mode Edit / Aksi Massal', desc: 'Aktifkan untuk memilih banyak transaksi sekaligus lalu ubah rekening, ganti kategori, atau hapus ke Tempat Sampah secara massal.' },
-        { selector: '[onclick="openTrashBinModal()"]', title: 'Tempat Sampah (Retensi 30 Hari)', desc: 'Transaksi terhapus disimpan aman selama 30 hari sebelum terhapus permanen, dan dapat dipulihkan kapan saja.' }
+        { selector: '#btn-tx-edit-mode', title: 'Mode Edit / Aksi Massal', desc: 'Aktifkan untuk memilih banyak transaksi sekaligus lalu ubah rekening, ganti kategori, salin, atur urutan, atau hapus ke Tempat Sampah.' },
+        { selector: '#btn-open-tx-edit-log', title: 'Log Edit Transaksi', desc: 'Melihat riwayat singkat perubahan setiap transaksi yang sudah dibuat, baik edit satuan maupun edit massal.' },
+        { selector: '#btn-open-trash-bin', title: 'Tempat Sampah (Retensi 30 Hari)', desc: 'Transaksi terhapus disimpan aman selama 30 hari sebelum terhapus permanen, dan dapat dipulihkan kapan saja.' }
       ]
     },
     analysis: {

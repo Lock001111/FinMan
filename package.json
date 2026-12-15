@@ -1,6 +1,6 @@
 {
   "name": "fintrack",
-  "version": "1.5.5",
+  "version": "1.5.6",
   "description": "FinTrack - Personal Finance Manager",
   "private": true,
   "type": "module",

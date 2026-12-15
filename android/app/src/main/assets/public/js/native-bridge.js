@@ -7,6 +7,7 @@
   'use strict';
 
   const DEFAULT_GITHUB_REPO_KEY = 'vf_android_github_repo';
+  const AUTO_CHECK_APK_KEY = 'vf_android_auto_check_update';
   const NATIVE_AUTOBACKUP_DIR = 'FinTrack';
   const NATIVE_AUTOBACKUP_FILE = 'autobackup_keuangan.backup';
   const CH_BILLS = 'fintrack_bills';
@@ -882,6 +883,22 @@
     }
   }
 
+  function isAutoApkUpdateCheckEnabled() {
+    try {
+      return localStorage.getItem(AUTO_CHECK_APK_KEY) !== 'false';
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function setAutoApkUpdateCheckEnabled(enabled) {
+    try {
+      localStorage.setItem(AUTO_CHECK_APK_KEY, enabled ? 'true' : 'false');
+    } catch (_) {}
+    renderAndroidNativeSettingsUI();
+    return Boolean(enabled);
+  }
+
   function parseApkSemver(verStr) {
     const m = String(verStr || '').trim().match(/(\d+)\.(\d+)(?:\.(\d+))?/);
     if (!m) return null;
@@ -960,8 +977,9 @@
     return candidates[0];
   }
 
-  async function checkAndroidApkUpdate(silent = true) {
+  async function checkAndroidApkUpdate(silent = true, options = {}) {
     if (!isAndroidNative()) return null;
+    const bypassCooldown = Boolean(options && options.bypassCooldown);
     const repo = getAndroidRepoSlug();
     const statusEl = document.getElementById('android-apk-update-status');
     const actionWrap = document.getElementById('android-apk-download-wrap');
@@ -976,7 +994,7 @@
       return null;
     }
 
-    if (silent && Date.now() - lastApkCheckAt < 30 * 60 * 1000) {
+    if (!bypassCooldown && silent && Date.now() - lastApkCheckAt < 30 * 60 * 1000) {
       return cachedLatestApkRelease;
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -1016,6 +1034,17 @@
           throw new Error(`HTTP ${latestRes.status}`);
         }
         data = await latestRes.json();
+      }
+
+      const canonicalMatch = String(data.html_url || '').match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)\//i);
+      if (canonicalMatch && canonicalMatch[1] && canonicalMatch[1] !== repo) {
+        try {
+          localStorage.setItem(DEFAULT_GITHUB_REPO_KEY, canonicalMatch[1]);
+          const repoInp = document.getElementById('android-github-repo-input');
+          if (repoInp && document.activeElement !== repoInp) {
+            repoInp.value = canonicalMatch[1];
+          }
+        } catch (_) {}
       }
 
       const latestTag = String(data.tag_name || '').trim();
@@ -1072,7 +1101,7 @@
         }
       } else {
         if (statusEl) {
-          statusEl.textContent = `Aplikasi sudah paling baru (${installedVer}).`;
+          statusEl.textContent = `Aplikasi sudah paling baru (${installedVer}${latestTag ? ' • Rilis GitHub: ' + latestTag : ''}).`;
         }
         if (actionWrap) actionWrap.classList.add('hidden');
         if (!silent && typeof showAppToast === 'function') {
@@ -1100,9 +1129,13 @@
     const notifBadge = document.getElementById('android-notif-perm-badge');
     const btnNotif = document.getElementById('btn-android-notif-perm');
     const repoInput = document.getElementById('android-github-repo-input');
+    const autoCheckChk = document.getElementById('android-auto-check-update-chk');
 
     if (repoInput && document.activeElement !== repoInput) {
       repoInput.value = getAndroidRepoSlug();
+    }
+    if (autoCheckChk) {
+      autoCheckChk.checked = isAutoApkUpdateCheckEnabled();
     }
 
     if (envBadge) {
@@ -1235,7 +1268,9 @@
             if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
             if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
             scheduleNotificationSync(400);
-            checkAndroidApkUpdate(true);
+            if (isAutoApkUpdateCheckEnabled()) {
+              checkAndroidApkUpdate(true);
+            }
           } else {
             if (typeof flushPendingCloudPush === 'function') flushPendingCloudPush();
             syncWidgetSnapshotNow();
@@ -1279,7 +1314,11 @@
 
     scheduleWidgetSync(200);
     scheduleNotificationSync(800);
-    setTimeout(() => checkAndroidApkUpdate(true), 4500);
+    setTimeout(() => {
+      if (isAutoApkUpdateCheckEnabled()) {
+        checkAndroidApkUpdate(true, { bypassCooldown: true });
+      }
+    }, 4500);
   }
 
   global.NativeBridge = {
@@ -1309,6 +1348,8 @@
     applyPendingLaunchTab,
     getAndroidRepoSlug,
     setAndroidRepoSlug,
+    isAutoApkUpdateCheckEnabled,
+    setAutoApkUpdateCheckEnabled,
     checkAndroidApkUpdate,
     renderAndroidNativeSettingsUI,
     requestAndroidNotificationPermissionUI
@@ -1319,6 +1360,11 @@
       const inp = document.getElementById('android-github-repo-input');
       if (!inp) return;
       setAndroidRepoSlug(inp.value);
+    };
+  }
+  if (typeof global.toggleAndroidAutoCheckUpdateSetting !== 'function') {
+    global.toggleAndroidAutoCheckUpdateSetting = function (checked) {
+      setAutoApkUpdateCheckEnabled(Boolean(checked));
     };
   }
 })(typeof window !== 'undefined' ? window : globalThis);

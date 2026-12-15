@@ -94,6 +94,7 @@ function buildCloudDataFingerprint(payload) {
     investmentAssets: Array.isArray(d.investmentAssets) ? d.investmentAssets : [],
     deletedTransactions: Array.isArray(d.deletedTransactions) ? d.deletedTransactions : [],
     reconcileLogs: Array.isArray(d.reconcileLogs) ? d.reconcileLogs : [],
+    txEditLogs: Array.isArray(d.txEditLogs) ? d.txEditLogs : [],
     uiPrefs: getComparableUiPrefs(d.uiPrefs),
     appLockConfig: typeof normalizeAppLockConfig === 'function'
       ? normalizeAppLockConfig(d.appLockConfig)
@@ -339,6 +340,15 @@ function computeNonTxConflicts(cloudPayload) {
     (r) => `${r?.accountName || 'Rekening'} (${r?.date || '-'})`
   );
 
+  summarizeArrayDiff(
+    'txEditLogs',
+    'Log Edit Transaksi',
+    typeof txEditLogs !== 'undefined' ? txEditLogs : [],
+    Array.isArray(cd.txEditLogs) ? cd.txEditLogs : [],
+    (l, idx) => l?.id || idx,
+    (l) => `${l?.txLabel || 'Transaksi'} (${l?.txDate || '-'})`
+  );
+
   // Gunakan default yang PERSIS SAMA dengan buildCloudDataFingerprint() agar tidak pernah terjadi mismatch tanpa detail
   const localPrefs = Object.assign({}, defaultTxPreferences, txPreferences || {});
   const cloudPrefs = Object.assign({}, defaultTxPreferences, cd.txPreferences || {});
@@ -503,6 +513,7 @@ function applyCloudPayloadState(payload, cloudModifiedTime) {
   if (Array.isArray(d.investmentAssets)) investmentAssets = d.investmentAssets;
   if (Array.isArray(d.deletedTransactions)) deletedTransactions = d.deletedTransactions;
   if (Array.isArray(d.reconcileLogs)) reconcileLogs = d.reconcileLogs;
+  if (Array.isArray(d.txEditLogs) && typeof txEditLogs !== 'undefined') txEditLogs = d.txEditLogs;
   if (d.backupConfig) {
     backupConfig = Object.assign({}, defaultBackupConfig, d.backupConfig);
   }
@@ -702,6 +713,7 @@ function buildSyncQueueBaseline(payload = null) {
         investmentAssets: typeof investmentAssets !== 'undefined' ? investmentAssets : [],
         deletedTransactions: typeof deletedTransactions !== 'undefined' ? deletedTransactions : [],
         reconcileLogs: typeof reconcileLogs !== 'undefined' ? reconcileLogs : [],
+        txEditLogs: typeof txEditLogs !== 'undefined' ? txEditLogs : [],
         uiPrefs: typeof uiPrefs !== 'undefined' ? uiPrefs : {},
         appLockConfig: typeof appLockConfig !== 'undefined' ? appLockConfig : {},
         settingPrefs: typeof getCurrentSettingPrefsSnapshot === 'function' ? getCurrentSettingPrefsSnapshot() : {}
@@ -725,6 +737,7 @@ function buildSyncQueueBaseline(payload = null) {
     investmentAssets: hashSyncItemForQueue(src.investmentAssets || []),
     deletedTransactions: hashSyncItemForQueue(src.deletedTransactions || []),
     reconcileLogs: hashSyncItemForQueue(src.reconcileLogs || []),
+    txEditLogs: hashSyncItemForQueue(src.txEditLogs || []),
     settings: hashSyncItemForQueue({
       backupConfig: getComparableBackupConfig(src.backupConfig),
       isNetWorthHidden: Boolean(src.isNetWorthHidden),
@@ -824,6 +837,7 @@ function getPendingCloudSyncQueueDetails() {
     ['investmentAssets', 'Portofolio Investasi'],
     ['deletedTransactions', 'Tempat Sampah 30 Hari'],
     ['reconcileLogs', 'Log Rekonsiliasi'],
+    ['txEditLogs', 'Log Edit Transaksi'],
     ['settings', 'Pengaturan Aplikasi & Privasi']
   ];
 

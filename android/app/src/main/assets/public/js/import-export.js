@@ -1406,7 +1406,7 @@ function renderExportPreviewModal() {
           </div>
           <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
             <span class="text-[10px] text-slate-500 font-semibold block">Versi Sinkron</span>
-            <strong class="text-sm text-slate-900">${escapeHtml(md.meta?.version || 'v1.5.4')}</strong>
+            <strong class="text-sm text-slate-900">${escapeHtml(md.meta?.version || 'v1.5.6')}</strong>
           </div>
         </div>
       `;

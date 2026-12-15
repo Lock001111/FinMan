@@ -1373,21 +1373,21 @@ function syncTxTableEditModeUI() {
 
   if (btn) {
     btn.className = txTableEditMode
-      ? 'hidden md:inline-flex items-center justify-center w-9 h-9 rounded-xl is-tx-editing bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition shrink-0'
-      : 'hidden md:inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-white shadow-xs transition shrink-0';
+      ? 'inline-flex items-center justify-center w-9 h-9 rounded-xl is-tx-editing bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition shrink-0'
+      : 'inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-white shadow-xs transition shrink-0';
     btn.setAttribute(
       'data-tooltip',
       txTableEditMode
-        ? 'Selesai Edit (sembunyikan kolom pilih massal, ubah, urut, & hapus)'
-        : 'Aktifkan Mode Edit (tampilkan kolom pilih massal, ubah, urut, & hapus)'
+        ? 'Selesai Edit (sembunyikan opsi pilih massal, ubah, salin, urut, & hapus)'
+        : 'Aktifkan Mode Edit (tampilkan opsi pilih massal, ubah, salin, urut, & hapus)'
     );
     btn.setAttribute('aria-label', txTableEditMode ? 'Selesai Mode Edit' : 'Aktifkan Mode Edit');
     btn.innerHTML = `<i data-lucide="${txTableEditMode ? 'check' : 'square-pen'}" class="w-4 h-4"></i>`;
   }
   if (hint) {
     hint.textContent = txTableEditMode
-      ? 'Mode Edit aktif — silakan pilih massal, ubah, atur urutan, atau hapus transaksi.'
-      : 'Tampilan ringkas — klik ikon edit di kanan untuk pilih massal, ubah, urut, & hapus.';
+      ? 'Mode Edit aktif — silakan pilih massal, ubah, salin, atur urutan, atau hapus transaksi.'
+      : 'Tampilan ringkas — klik ikon edit di kanan untuk pilih massal, ubah, salin, urut, & hapus.';
   }
 }
 
@@ -1599,7 +1599,9 @@ function submitBulkEditTx(e) {
     transactions.forEach(tx => {
       if (!selectedTxIds.has(tx.id)) return;
       if (tx.type === 'transfer' && tx.toAccountId === newAccId) return;
+      const prevTx = JSON.parse(JSON.stringify(tx));
       tx.accountId = newAccId;
+      recordTxEditLog(prevTx, tx, 'bulk');
       updatedCount++;
     });
   } else {
@@ -1610,9 +1612,11 @@ function submitBulkEditTx(e) {
     transactions.forEach(tx => {
       if (!selectedTxIds.has(tx.id)) return;
       if (tx.type !== targetCat.type) return;
+      const prevTx = JSON.parse(JSON.stringify(tx));
       tx.categoryId = newCatId;
       tx.subcategory = newSubcat;
       if (Array.isArray(tx.splits)) delete tx.splits;
+      recordTxEditLog(prevTx, tx, 'bulk');
       updatedCount++;
     });
   }
@@ -1664,6 +1668,7 @@ function duplicateTransaction(txId) {
 
 // ==================== A7: SWIPE KARTU TRANSAKSI MOBILE ====================
 function attachMobileTxSwipeHandlers() {
+  if (!txTableEditMode) return;
   const container = document.getElementById('transaction-mobile-cards');
   if (!container) return;
 
@@ -1694,6 +1699,7 @@ function attachMobileTxSwipeHandlers() {
 
     inner.addEventListener('touchstart', (e) => {
       isTracking = false;
+      if (!txTableEditMode) return;
       if (!e.touches || e.touches.length !== 1) return;
       if (e.target.closest('button, input, label, a, select')) return;
       isTracking = true;
@@ -1750,6 +1756,7 @@ function attachMobileTxSwipeHandlers() {
 function renderTransactions() {
   syncTxTableEditModeUI();
   if (typeof updateTrashBinBadge === 'function') updateTrashBinBadge();
+  if (typeof updateTxEditLogBadge === 'function') updateTxEditLogBadge();
   const tbody = document.getElementById('transaction-table-body');
   const mobileCards = document.getElementById('transaction-mobile-cards');
   const noTx = document.getElementById('no-tx-msg');
@@ -2076,15 +2083,17 @@ function renderTransactions() {
       tbody.appendChild(tr);
     }
 
-    // Tampilan Mobile (Kartu Responsif dengan Aksi Swipe Kiri & Checkbox)
+    // Tampilan Mobile (Kartu Responsif; opsi pilih/edit/salin/hapus tampil saat Mode Edit aktif)
     if (mobileCards) {
       const wrapper = document.createElement('div');
-      wrapper.className = 'tx-swipe-card rounded-xl';
-      wrapper.setAttribute('data-tx-swipe-card', 'true');
+      wrapper.className = txTableEditMode ? 'tx-swipe-card rounded-xl' : 'rounded-xl';
+      if (txTableEditMode) {
+        wrapper.setAttribute('data-tx-swipe-card', 'true');
+      }
       wrapper.setAttribute('data-tx-id', String(tx.id));
 
       const hasSplit = !isTransfer && Array.isArray(tx.splits) && tx.splits.length >= 2;
-      wrapper.innerHTML = `
+      const swipeActionsHtml = txTableEditMode ? `
         <div class="tx-swipe-actions" data-no-tab-swipe="true">
           <button type="button" onclick="editTransaction('${safeTxJsArg}')" class="w-[52px] h-full bg-slate-700 text-white flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold">
             <i data-lucide="edit-3" class="w-4 h-4"></i>
@@ -2099,11 +2108,51 @@ function renderTransactions() {
             <span>Hapus</span>
           </button>
         </div>
+      ` : '';
 
-        <div class="tx-swipe-inner bg-white p-3.5 rounded-xl border ${isSelected ? 'border-slate-400 ring-1 ring-slate-300' : 'border-slate-200/90'} shadow-2xs space-y-2.5">
+      const mobileFooterActionsHtml = txTableEditMode ? `
+        <div class="flex items-center justify-between pt-2 border-t border-slate-100">
+          <div class="flex items-center gap-1.5">
+            ${canMoveUp ? `
+              <button type="button" onclick="moveTransaction('${safeTxJsArg}', 'up')" data-tooltip="Pindahkan ke atas" aria-label="Pindahkan ke atas" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
+                <i data-lucide="arrow-up" class="w-4 h-4"></i>
+              </button>
+            ` : `
+              <button type="button" disabled aria-label="Tidak dapat dipindah ke atas" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-100 bg-slate-50 text-slate-300 cursor-not-allowed shrink-0">
+                <i data-lucide="arrow-up" class="w-4 h-4"></i>
+              </button>
+            `}
+            ${canMoveDown ? `
+              <button type="button" onclick="moveTransaction('${safeTxJsArg}', 'down')" data-tooltip="Pindahkan ke bawah" aria-label="Pindahkan ke bawah" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
+                <i data-lucide="arrow-down" class="w-4 h-4"></i>
+              </button>
+            ` : `
+              <button type="button" disabled aria-label="Tidak dapat dipindah ke bawah" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-100 bg-slate-50 text-slate-300 cursor-not-allowed shrink-0">
+                <i data-lucide="arrow-down" class="w-4 h-4"></i>
+              </button>
+            `}
+          </div>
+
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="duplicateTransaction('${safeTxJsArg}')" data-tooltip="Duplikat ke hari ini" aria-label="Duplikat transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
+              <i data-lucide="copy" class="w-4 h-4"></i>
+            </button>
+            <button type="button" onclick="editTransaction('${safeTxJsArg}')" data-tooltip="Ubah transaksi" aria-label="Ubah transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-emerald-700 transition shrink-0">
+              <i data-lucide="edit-3" class="w-4 h-4"></i>
+            </button>
+            <button type="button" onclick="deleteTransaction('${safeTxJsArg}')" data-tooltip="Hapus transaksi" aria-label="Hapus transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+      ` : '';
+
+      wrapper.innerHTML = `
+        ${swipeActionsHtml}
+        <div class="${txTableEditMode ? 'tx-swipe-inner ' : ''}bg-white p-3.5 rounded-xl border ${isSelected ? 'border-slate-400 ring-1 ring-slate-300' : 'border-slate-200/90'} shadow-2xs space-y-2.5">
           <div class="flex items-center justify-between border-b border-slate-100 pb-2 gap-2">
             <div class="flex items-center gap-2 min-w-0">
-              <input type="checkbox" data-tx-id="${safeTxAttrId}" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleTxSelection('${safeTxJsArg}', this.checked)" aria-label="Pilih transaksi" class="tx-row-chk rounded text-emerald-600 focus:ring-slate-400 h-4 w-4 cursor-pointer shrink-0" />
+              ${txTableEditMode ? `<input type="checkbox" data-tx-id="${safeTxAttrId}" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleTxSelection('${safeTxJsArg}', this.checked)" aria-label="Pilih transaksi" class="tx-row-chk rounded text-emerald-600 focus:ring-slate-400 h-4 w-4 cursor-pointer shrink-0" />` : ''}
               <span class="text-xs font-medium text-slate-500 flex items-center gap-1.5 truncate tabular-nums">
                 <i data-lucide="calendar" class="w-3.5 h-3.5 shrink-0 text-slate-400"></i> ${escapeHtml(tx.date)}
               </span>
@@ -2140,40 +2189,7 @@ function renderTransactions() {
             </div>
           ` : ''}
 
-          <div class="flex items-center justify-between pt-2 border-t border-slate-100">
-            <div class="flex items-center gap-1.5">
-              ${canMoveUp ? `
-                <button type="button" onclick="moveTransaction('${safeTxJsArg}', 'up')" data-tooltip="Pindahkan ke atas" aria-label="Pindahkan ke atas" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
-                  <i data-lucide="arrow-up" class="w-4 h-4"></i>
-                </button>
-              ` : `
-                <button type="button" disabled aria-label="Tidak dapat dipindah ke atas" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-100 bg-slate-50 text-slate-300 cursor-not-allowed shrink-0">
-                  <i data-lucide="arrow-up" class="w-4 h-4"></i>
-                </button>
-              `}
-              ${canMoveDown ? `
-                <button type="button" onclick="moveTransaction('${safeTxJsArg}', 'down')" data-tooltip="Pindahkan ke bawah" aria-label="Pindahkan ke bawah" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
-                  <i data-lucide="arrow-down" class="w-4 h-4"></i>
-                </button>
-              ` : `
-                <button type="button" disabled aria-label="Tidak dapat dipindah ke bawah" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-100 bg-slate-50 text-slate-300 cursor-not-allowed shrink-0">
-                  <i data-lucide="arrow-down" class="w-4 h-4"></i>
-                </button>
-              `}
-            </div>
-
-            <div class="flex items-center gap-1.5">
-              <button type="button" onclick="duplicateTransaction('${safeTxJsArg}')" data-tooltip="Duplikat ke hari ini" aria-label="Duplikat transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800 transition shrink-0">
-                <i data-lucide="copy" class="w-4 h-4"></i>
-              </button>
-              <button type="button" onclick="editTransaction('${safeTxJsArg}')" data-tooltip="Ubah transaksi" aria-label="Ubah transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-emerald-700 transition shrink-0">
-                <i data-lucide="edit-3" class="w-4 h-4"></i>
-              </button>
-              <button type="button" onclick="deleteTransaction('${safeTxJsArg}')" data-tooltip="Hapus transaksi" aria-label="Hapus transaksi" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
-                <i data-lucide="trash-2" class="w-4 h-4"></i>
-              </button>
-            </div>
-          </div>
+          ${mobileFooterActionsHtml}
         </div>
       `;
       mobileCards.appendChild(wrapper);
@@ -3663,7 +3679,9 @@ function saveTransaction(e) {
   if (existingId) {
     const idx = transactions.findIndex(t => t.id === existingId);
     if (idx !== -1) {
+      const prevTx = JSON.parse(JSON.stringify(transactions[idx]));
       transactions[idx] = txCandidate;
+      recordTxEditLog(prevTx, txCandidate, 'edit');
     }
   } else {
     transactions.unshift(txCandidate);
@@ -3676,7 +3694,7 @@ function saveTransaction(e) {
   if (!existingId && type === 'expense' && directReminderId) {
     const targetBill = recurringBills.find(r => String(r.id) === String(directReminderId));
     if (targetBill) {
-      const advRes = advanceRecurringBillSchedule(targetBill, date, amount);
+      const advRes = advanceRecurringBillSchedule(targetBill, date, amount, accountId);
       reminderToastInfo = { targetBill, advRes };
     }
   }
@@ -3705,7 +3723,7 @@ function saveTransaction(e) {
       );
     }
   } else if (!existingId && type === 'expense' && !isSplitMode && categoryId) {
-    checkAndUpdateMatchingRecurringBills(categoryId, subcategory, date, amount);
+    checkAndUpdateMatchingRecurringBills(categoryId, subcategory, date, amount, accountId);
   }
 
   // Tampilkan notifikasi peringatan dini 80% dan/atau over-budget >100%
@@ -3713,7 +3731,7 @@ function saveTransaction(e) {
 }
 	
 	// Memeriksa dan meminta konfirmasi jika transaksi baru cocok (nominal, kategori, subkategori) dengan tagihan reminder (termasuk lewat tempo)
-async function checkAndUpdateMatchingRecurringBills(catId, subcatName, txDate, txAmount) {
+async function checkAndUpdateMatchingRecurringBills(catId, subcatName, txDate, txAmount, txAccountId = null) {
   if (!catId) return;
 
   const today = new Date();
@@ -3767,7 +3785,7 @@ async function checkAndUpdateMatchingRecurringBills(catId, subcatName, txDate, t
     );
 
     if (confirmed) {
-      const advRes = advanceRecurringBillSchedule(bill, txDate, numAmount);
+      const advRes = advanceRecurringBillSchedule(bill, txDate, numAmount, txAccountId);
       persistState(true);
       renderAll();
       if (advRes && advRes.removed) {
@@ -3788,11 +3806,11 @@ async function checkAndUpdateMatchingRecurringBills(catId, subcatName, txDate, t
       }
     }
   } else if (matchedBills.length > 1) {
-    promptSelectRecurringToUpdate(matchedBills, txDate, numAmount);
+    promptSelectRecurringToUpdate(matchedBills, txDate, numAmount, txAccountId);
   }
 }
 
-function promptSelectRecurringToUpdate(candidates, newTxDate, txAmount = null) {
+function promptSelectRecurringToUpdate(candidates, newTxDate, txAmount = null, txAccountId = null) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
@@ -3811,7 +3829,7 @@ function promptSelectRecurringToUpdate(candidates, newTxDate, txAmount = null) {
     const isNearest = (idx === 0);
     const diffLabel = c.diffDays < 0 ? `Lewat ${Math.abs(c.diffDays)} hr` : (c.diffDays === 0 ? 'H-0' : `H-${c.diffDays}`);
     return `
-      <div onclick="executeSingleRecurringUpdate('${c.id}', '${newTxDate}', ${txAmount !== null ? Number(txAmount) : 'null'})" class="p-3 rounded-2xl border cursor-pointer transition flex items-center justify-between ${
+      <div onclick="executeSingleRecurringUpdate('${c.id}', '${newTxDate}', ${txAmount !== null ? Number(txAmount) : 'null'}, '${escapeJsStrForAttr(txAccountId || '')}')" class="p-3 rounded-2xl border cursor-pointer transition flex items-center justify-between ${
         isNearest 
           ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-400 shadow-sm' 
           : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
@@ -3835,10 +3853,10 @@ function promptSelectRecurringToUpdate(candidates, newTxDate, txAmount = null) {
   lucide.createIcons();
 }
 
-function executeSingleRecurringUpdate(recId, newTxDate, txAmount = null) {
+function executeSingleRecurringUpdate(recId, newTxDate, txAmount = null, txAccountId = null) {
   const bill = recurringBills.find(r => String(r.id) === String(recId));
   if (bill) {
-    const advRes = advanceRecurringBillSchedule(bill, newTxDate, txAmount);
+    const advRes = advanceRecurringBillSchedule(bill, newTxDate, txAmount, txAccountId);
     persistState(true);
     renderAll();
     if (advRes && advRes.removed) {
@@ -4129,5 +4147,211 @@ async function emptyTrashBin() {
   renderTrashBinModal();
   if (typeof showAppToast === 'function') {
     showAppToast('Tempat Sampah Dikosongkan', `${total} transaksi telah dihapus permanen.`, { tone: 'rose', duration: 4000 });
+  }
+}
+
+// ==================== LOG EDIT TRANSAKSI RINGKAS ====================
+function formatTxTypeLabelForLog(type) {
+  if (type === 'income') return 'Pemasukan';
+  if (type === 'transfer') return 'Transfer';
+  return 'Pengeluaran';
+}
+
+function formatShortLogNotePreview(noteStr) {
+  const clean = String(noteStr || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '(kosong)';
+  return clean.length > 42 ? `${clean.slice(0, 39)}...` : clean;
+}
+
+function formatCategorySummaryForLog(tx) {
+  if (!tx) return '-';
+  if (tx.type === 'transfer') return 'Transfer';
+  if (Array.isArray(tx.splits) && tx.splits.length >= 2) {
+    return `Split (${tx.splits.length} kategori)`;
+  }
+  const catName = categories.find(c => String(c.id) === String(tx.categoryId))?.name || '-';
+  return tx.subcategory ? `${catName} › ${tx.subcategory}` : catName;
+}
+
+function buildTxChangeSummary(beforeTx, afterTx) {
+  if (!beforeTx || !afterTx) return [];
+  const changes = [];
+  const getAccName = (id) => accounts.find(a => String(a.id) === String(id))?.name || '(Kosong)';
+
+  if (beforeTx.type !== afterTx.type) {
+    changes.push(`Tipe: ${formatTxTypeLabelForLog(beforeTx.type)} → ${formatTxTypeLabelForLog(afterTx.type)}`);
+  }
+  if (String(beforeTx.date || '') !== String(afterTx.date || '')) {
+    changes.push(`Tanggal: ${beforeTx.date || '-'} → ${afterTx.date || '-'}`);
+  }
+  const prevAmt = parseFloat(beforeTx.amount) || 0;
+  const nextAmt = parseFloat(afterTx.amount) || 0;
+  if (Math.abs(prevAmt - nextAmt) >= 0.01) {
+    changes.push(`Nominal: ${formatCurrency(prevAmt)} → ${formatCurrency(nextAmt)}`);
+  }
+  if (String(beforeTx.accountId || '') !== String(afterTx.accountId || '')) {
+    changes.push(`Rekening: ${getAccName(beforeTx.accountId)} → ${getAccName(afterTx.accountId)}`);
+  }
+  if (beforeTx.type === 'transfer' || afterTx.type === 'transfer') {
+    if (String(beforeTx.toAccountId || '') !== String(afterTx.toAccountId || '')) {
+      changes.push(`Tujuan: ${getAccName(beforeTx.toAccountId)} → ${getAccName(afterTx.toAccountId)}`);
+    }
+    const prevFee = parseFloat(beforeTx.adminFee) || 0;
+    const nextFee = parseFloat(afterTx.adminFee) || 0;
+    if (Math.abs(prevFee - nextFee) >= 0.01) {
+      changes.push(`Biaya Admin: ${formatCurrency(prevFee)} → ${formatCurrency(nextFee)}`);
+    }
+  }
+
+  const prevSplitJson = Array.isArray(beforeTx.splits) ? JSON.stringify(beforeTx.splits) : '';
+  const nextSplitJson = Array.isArray(afterTx.splits) ? JSON.stringify(afterTx.splits) : '';
+  const prevCatLabel = formatCategorySummaryForLog(beforeTx);
+  const nextCatLabel = formatCategorySummaryForLog(afterTx);
+  if (prevSplitJson !== nextSplitJson || prevCatLabel !== nextCatLabel) {
+    if (prevCatLabel !== nextCatLabel) {
+      changes.push(`Kategori: ${prevCatLabel} → ${nextCatLabel}`);
+    } else {
+      changes.push('Rincian Split Kategori diperbarui');
+    }
+  }
+
+  const prevTags = Array.isArray(beforeTx.tags) ? [...beforeTx.tags].sort().join(', ') : '';
+  const nextTags = Array.isArray(afterTx.tags) ? [...afterTx.tags].sort().join(', ') : '';
+  if (prevTags !== nextTags) {
+    changes.push(`Tag: ${prevTags ? prevTags.split(', ').map(t => '#' + t).join(' ') : '(kosong)'} → ${nextTags ? nextTags.split(', ').map(t => '#' + t).join(' ') : '(kosong)'}`);
+  }
+
+  const prevNote = String(beforeTx.note || '').trim();
+  const nextNote = String(afterTx.note || '').trim();
+  if (prevNote !== nextNote) {
+    changes.push(`Catatan: "${formatShortLogNotePreview(prevNote)}" → "${formatShortLogNotePreview(nextNote)}"`);
+  }
+
+  return changes;
+}
+
+function recordTxEditLog(beforeTx, afterTx, source = 'edit') {
+  const changes = buildTxChangeSummary(beforeTx, afterTx);
+  if (changes.length === 0) return null;
+  if (typeof txEditLogs === 'undefined' || !Array.isArray(txEditLogs)) return null;
+
+  const firstNoteLine = String(afterTx.note || beforeTx.note || '').split('\n')[0].trim();
+  const fallbackLabel = afterTx.type === 'transfer'
+    ? 'Transfer Rekening'
+    : formatCategorySummaryForLog(afterTx);
+  const entry = {
+    id: 'txlog-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    timestamp: new Date().toISOString(),
+    txId: String(afterTx.id || ''),
+    txDate: String(afterTx.date || getLocalDateStr()).slice(0, 10),
+    txType: afterTx.type || 'expense',
+    txLabel: firstNoteLine || fallbackLabel || 'Transaksi',
+    source: source === 'bulk' ? 'bulk' : 'edit',
+    changes
+  };
+
+  txEditLogs.unshift(entry);
+  const limit = typeof TX_EDIT_LOG_LIMIT !== 'undefined' ? TX_EDIT_LOG_LIMIT : 150;
+  if (txEditLogs.length > limit) {
+    txEditLogs = txEditLogs.slice(0, limit);
+  }
+  return entry;
+}
+
+function updateTxEditLogBadge() {
+  const count = (typeof txEditLogs !== 'undefined' && Array.isArray(txEditLogs)) ? txEditLogs.length : 0;
+  const btn = document.getElementById('btn-open-tx-edit-log');
+  if (btn) {
+    btn.setAttribute('data-tooltip', count > 0 ? `Log Edit Transaksi (${count} catatan)` : 'Log Edit Transaksi');
+  }
+  const badge = document.getElementById('tx-edit-log-badge-count');
+  if (badge) {
+    badge.textContent = count > 99 ? '99+' : String(count);
+    badge.classList.toggle('hidden', count <= 0);
+  }
+}
+
+function openTxEditLogModal() {
+  renderTxEditLogModal();
+  openModal('tx-edit-log-modal');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function renderTxEditLogModal() {
+  const listEl = document.getElementById('tx-edit-log-list');
+  const summaryEl = document.getElementById('tx-edit-log-summary-text');
+  const clearBtn = document.getElementById('btn-tx-edit-log-clear');
+  if (!listEl) return;
+
+  const items = (typeof txEditLogs !== 'undefined' && Array.isArray(txEditLogs)) ? txEditLogs : [];
+  if (summaryEl) {
+    summaryEl.textContent = items.length > 0
+      ? `${items.length} riwayat perubahan transaksi tercatat.`
+      : 'Belum ada riwayat edit transaksi.';
+  }
+  if (clearBtn) clearBtn.disabled = items.length === 0;
+
+  if (items.length === 0) {
+    listEl.innerHTML = `
+      <div class="py-12 text-center space-y-2">
+        <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+          <i data-lucide="history" class="w-6 h-6"></i>
+        </div>
+        <p class="text-sm font-bold text-slate-600">Belum ada log edit transaksi</p>
+        <p class="text-xs text-slate-400">Setiap kali transaksi yang sudah ada diubah (satuan maupun massal), ringkasan perubahannya akan tercatat di sini.</p>
+      </div>
+    `;
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return;
+  }
+
+  listEl.innerHTML = items.map(log => {
+    const editedAtLabel = log.timestamp
+      ? new Date(log.timestamp).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : '-';
+    const txDateLabel = log.txDate
+      ? parseLocalDate(log.txDate).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })
+      : '-';
+    const typeTone = log.txType === 'income'
+      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+      : (log.txType === 'transfer' ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-rose-50 text-rose-700 border-rose-200');
+    const sourceBadge = log.source === 'bulk'
+      ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">Edit Massal</span>'
+      : '';
+    const changesHtml = (Array.isArray(log.changes) ? log.changes : [])
+      .map(ch => `<li class="text-[11px] text-slate-600 leading-snug">• ${escapeHtml(ch)}</li>`)
+      .join('');
+
+    return `
+      <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${typeTone}">${escapeHtml(formatTxTypeLabelForLog(log.txType))}</span>
+            ${sourceBadge}
+            <span class="text-xs font-bold text-slate-800 truncate">${escapeHtml(log.txLabel || 'Transaksi')}</span>
+          </div>
+          <span class="text-[10px] font-medium text-slate-400 tabular-nums shrink-0">${escapeHtml(editedAtLabel)}</span>
+        </div>
+        <div class="text-[10px] font-semibold text-slate-500">Tanggal transaksi: ${escapeHtml(txDateLabel)}</div>
+        <ul class="space-y-0.5 pt-1 border-t border-slate-200/70">${changesHtml}</ul>
+      </div>
+    `;
+  }).join('');
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+async function clearAllTxEditLogs() {
+  if (typeof txEditLogs === 'undefined' || !Array.isArray(txEditLogs) || txEditLogs.length === 0) return;
+  const total = txEditLogs.length;
+  if (!(await showAppConfirm(`Hapus semua ${total} catatan log edit transaksi? Data transaksi utama tidak akan terpengaruh.`, 'Bersihkan Log Edit'))) {
+    return;
+  }
+  txEditLogs = [];
+  persistState(true);
+  updateTxEditLogBadge();
+  renderTxEditLogModal();
+  if (typeof showAppToast === 'function') {
+    showAppToast('Log Edit Dibersihkan', `${total} catatan perubahan transaksi telah dihapus.`, { tone: 'slate', duration: 3500 });
   }
 }

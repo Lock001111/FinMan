@@ -278,7 +278,7 @@ function calcDueDate(itemOrLastPaid, validityDays = 28, cycleType = 'days', dueD
 }
 
 // Memajukan jadwal jatuh tempo tagihan secara presisi saat transaksi pembayaran dicatat
-function advanceRecurringBillSchedule(bill, txDateStr, txAmount = null) {
+function advanceRecurringBillSchedule(bill, txDateStr, txAmount = null, txAccountId = null) {
   if (!bill) return { removed: false };
   const resolved = resolveRecurringCycleInfo(bill);
   const prevDueStr = bill.customDueDate || calcDueDateStr(
@@ -318,6 +318,9 @@ function advanceRecurringBillSchedule(bill, txDateStr, txAmount = null) {
   bill.lastPaidAt = Date.now();
   if (txAmount !== null && !isNaN(parseFloat(txAmount))) {
     bill.lastPaidAmount = parseFloat(txAmount);
+  }
+  if (txAccountId && typeof accounts !== 'undefined' && Array.isArray(accounts) && accounts.some(a => String(a.id) === String(txAccountId))) {
+    bill.lastPaidAccountId = String(txAccountId);
   }
 
   const txD = parseLocalDate(txDateStr);
@@ -2060,11 +2063,41 @@ function payRecurringBillQuick(id) {
     }
   }
 
-  // 4. Set Nominal & Keterangan Transaksi
+  // 4. Pilih otomatis Sumber Dana dari pembayaran terakhir tagihan ini (atau riwayat transaksi yang cocok)
+  const activeAccs = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
+  let preferredAccountId = '';
+  if (item.lastPaidAccountId && activeAccs.some(a => String(a.id) === String(item.lastPaidAccountId))) {
+    preferredAccountId = String(item.lastPaidAccountId);
+  } else if (typeof transactions !== 'undefined' && Array.isArray(transactions) && item.categoryId) {
+    const normSub = String(item.subcategory || '').trim().toLowerCase();
+    const normName = String(item.name || '').trim().toLowerCase();
+    const matchingHist = transactions
+      .filter(t => {
+        if (!t || t.type !== 'expense' || !t.accountId) return false;
+        if (!activeAccs.some(a => String(a.id) === String(t.accountId))) return false;
+        if (String(t.categoryId || '') !== String(item.categoryId)) return false;
+        if (normSub && String(t.subcategory || '').trim().toLowerCase() !== normSub) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const nameMatchA = normName && String(a.note || '').trim().toLowerCase().includes(normName) ? 1 : 0;
+        const nameMatchB = normName && String(b.note || '').trim().toLowerCase().includes(normName) ? 1 : 0;
+        if (nameMatchA !== nameMatchB) return nameMatchB - nameMatchA;
+        return String(b.date || '').localeCompare(String(a.date || ''));
+      });
+    if (matchingHist.length > 0) {
+      preferredAccountId = String(matchingHist[0].accountId);
+    }
+  }
+  if (preferredAccountId) {
+    setVal('tx-account', preferredAccountId);
+  }
+
+  // 5. Set Nominal & Keterangan Transaksi
   setVal('tx-amount', formatNumberWithDots(item.amount));
   setVal('tx-note', item.name || (item.subcategory ? `Pembayaran ${item.subcategory}` : 'Pembayaran Tagihan'));
 
-  // 5. Set Tanggal transaksi ke hari ini
+  // 6. Set Tanggal transaksi ke hari ini
   const todayStr = getLocalDateStr();
   setVal('tx-date', todayStr);
 }

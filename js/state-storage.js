@@ -68,7 +68,9 @@ let txTemplates = [];
 let investmentAssets = [];
 let deletedTransactions = [];
 let reconcileLogs = [];
+let txEditLogs = [];
 const TRASH_RETENTION_DAYS = 30;
+const TX_EDIT_LOG_LIMIT = 150;
 
 // State Privasi Dashboard
 let dashPrivacy = {
@@ -486,6 +488,7 @@ const allModalIds = [
   'reminder-calendar-modal',
   'quick-tpl-param-modal',
   'trash-bin-modal',
+  'tx-edit-log-modal',
   'reconcile-history-modal',
   'investment-history-modal',
   'dismissed-tpl-suggestions-modal',
@@ -758,6 +761,13 @@ function sanitizeState() {
     }
 
     if (r.notify === undefined) r.notify = true;
+    if (r.lastPaidAccountId) {
+      if (accounts.some(a => String(a.id) === String(r.lastPaidAccountId))) {
+        r.lastPaidAccountId = String(r.lastPaidAccountId);
+      } else {
+        delete r.lastPaidAccountId;
+      }
+    }
   });
 	  
 	  try {
@@ -921,6 +931,32 @@ function sanitizeState() {
       };
     })
     .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+
+  try {
+    txEditLogs = JSON.parse(localStorage.getItem('vf_tx_edit_logs')) || [];
+  } catch (e) { txEditLogs = []; }
+  if (!Array.isArray(txEditLogs)) txEditLogs = [];
+  txEditLogs = txEditLogs
+    .filter(l => l && typeof l === 'object')
+    .map((l, idx) => {
+      const ts = l.timestamp && !isNaN(Date.parse(l.timestamp)) ? new Date(l.timestamp).toISOString() : new Date().toISOString();
+      const changes = Array.isArray(l.changes)
+        ? l.changes.map(c => String(c || '').trim()).filter(Boolean)
+        : [];
+      return {
+        id: l.id || ('txlog-' + Date.now() + '-' + idx),
+        timestamp: ts,
+        txId: l.txId ? String(l.txId) : '',
+        txDate: l.txDate ? String(l.txDate).slice(0, 10) : ts.slice(0, 10),
+        txType: (l.txType === 'income' || l.txType === 'transfer' || l.txType === 'expense') ? l.txType : 'expense',
+        txLabel: String(l.txLabel || 'Transaksi').trim(),
+        source: l.source === 'bulk' ? 'bulk' : 'edit',
+        changes
+      };
+    })
+    .filter(l => l.changes.length > 0)
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+    .slice(0, TX_EDIT_LOG_LIMIT);
 }
 
 function purgeExpiredDeletedTransactions() {
@@ -1382,6 +1418,7 @@ function persistState(triggerAutoBackup = true) {
     localStorage.setItem('vf_investment_assets', JSON.stringify(investmentAssets));
     localStorage.setItem('vf_deleted_transactions', JSON.stringify(deletedTransactions));
     localStorage.setItem('vf_reconcile_logs', JSON.stringify(reconcileLogs));
+    localStorage.setItem('vf_tx_edit_logs', JSON.stringify(txEditLogs));
     localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs));
   };
 
