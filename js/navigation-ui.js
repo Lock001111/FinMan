@@ -428,9 +428,15 @@ function switchTab(tabName, isBackNavigation = false) {
   if (tabName === 'dashboard') {
     renderDashboard();
     renderDashboardYearlyChart();
+    if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
+    if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
+    if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
   }
   if (tabName === 'settings') {
     renderSettings();
+    if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
+    if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
+    if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
   }
   lucide.createIcons();
 

@@ -3013,11 +3013,10 @@ function renderTxCatSubcatDropdown(field) {
             : (isSelected ? 'bg-emerald-50 text-emerald-800 font-bold' : 'text-slate-700 hover:bg-slate-100 font-medium')
         }">
         <span class="truncate">${escapeHtml(opt.label)}</span>
-        ${isSelected ? '<i data-lucide="check" class="w-3.5 h-3.5 text-emerald-600 shrink-0"></i>' : ''}
+        ${isSelected ? '<svg class="w-3.5 h-3.5 text-emerald-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>' : ''}
       </button>
     `;
   }).join('');
-  if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
 function openTxCatSubcatDropdown(field) {
@@ -3673,38 +3672,40 @@ function saveTransaction(e) {
   const directReminderId = (!existingId) ? activePayingReminderId : '';
   activePayingReminderId = '';
 
-  // Transaksi tetap langsung tersimpan aman
+  let reminderToastInfo = null;
+  if (!existingId && type === 'expense' && directReminderId) {
+    const targetBill = recurringBills.find(r => String(r.id) === String(directReminderId));
+    if (targetBill) {
+      const advRes = advanceRecurringBillSchedule(targetBill, date, amount);
+      reminderToastInfo = { targetBill, advRes };
+    }
+  }
+
+  // Transaksi & jadwal reminder disimpan dalam satu pass agar cepat
   persistState(true);
   closeModal('transaction-modal');
   renderAll();
-	  
-  if (!existingId && type === 'expense') {
-    if (directReminderId) {
-      const targetBill = recurringBills.find(r => String(r.id) === String(directReminderId));
-      if (targetBill) {
-        const advRes = advanceRecurringBillSchedule(targetBill, date, amount);
-        persistState(true);
-        renderAll();
-        if (advRes && advRes.removed) {
-          showAppToast(
-            'Tagihan 1x Selesai & Dihapus',
-            `"${targetBill.name}" telah dibayar dan otomatis dihapus dari daftar reminder.`,
-            { tone: 'emerald', duration: 7000 }
-          );
-        } else {
-          const nextDueLabel = targetBill.customDueDate
-            ? parseLocalDate(targetBill.customDueDate).toLocaleDateString('id-ID', { dateStyle: 'medium' })
-            : '-';
-          showAppToast(
-            'Tagihan Reminder Terbayar',
-            `"${targetBill.name}" ditandai terbayar. Jatuh tempo berikutnya otomatis diperbarui ke ${nextDueLabel}.`,
-            { tone: 'emerald', duration: 7000 }
-          );
-        }
-      }
-    } else if (!isSplitMode && categoryId) {
-      checkAndUpdateMatchingRecurringBills(categoryId, subcategory, date, amount);
+
+  if (reminderToastInfo) {
+    const { targetBill, advRes } = reminderToastInfo;
+    if (advRes && advRes.removed) {
+      showAppToast(
+        'Tagihan 1x Selesai & Dihapus',
+        `"${targetBill.name}" telah dibayar dan otomatis dihapus dari daftar reminder.`,
+        { tone: 'emerald', duration: 7000 }
+      );
+    } else {
+      const nextDueLabel = targetBill.customDueDate
+        ? parseLocalDate(targetBill.customDueDate).toLocaleDateString('id-ID', { dateStyle: 'medium' })
+        : '-';
+      showAppToast(
+        'Tagihan Reminder Terbayar',
+        `"${targetBill.name}" ditandai terbayar. Jatuh tempo berikutnya otomatis diperbarui ke ${nextDueLabel}.`,
+        { tone: 'emerald', duration: 7000 }
+      );
     }
+  } else if (!existingId && type === 'expense' && !isSplitMode && categoryId) {
+    checkAndUpdateMatchingRecurringBills(categoryId, subcategory, date, amount);
   }
 
   // Tampilkan notifikasi peringatan dini 80% dan/atau over-budget >100%

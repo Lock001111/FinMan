@@ -1,6 +1,7 @@
 package com.fintrack.finance;
 
 import android.accounts.Account;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -19,12 +20,18 @@ import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
 import com.google.android.gms.common.api.Scope;
 import com.google.android.gms.tasks.Tasks;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.HttpURLConnection;
+import java.net.NoRouteToHostException;
 import java.net.ProtocolException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.security.spec.KeySpec;
@@ -68,45 +75,85 @@ public final class CloudWidgetSyncHelper {
     private CloudWidgetSyncHelper() {}
 
     public static void syncFromCloudAsync(Context context, boolean force, boolean showFeedbackToast) {
+        syncFromCloudWithPendingResult(context, null, force, showFeedbackToast);
+    }
+
+    public static void syncFromCloudWithPendingResult(
+            Context context,
+            final BroadcastReceiver.PendingResult pendingResult,
+            boolean force,
+            boolean showFeedbackToast
+    ) {
         final Context appCtx = context.getApplicationContext();
         EXECUTOR.execute(() -> {
-            int res = syncFromCloudBlocking(appCtx, force);
-            if (showFeedbackToast) {
-                new Handler(Looper.getMainLooper()).post(() -> {
-                    if (res == RESULT_UPDATED) {
-                        Toast.makeText(appCtx, "Widget diperbarui dari Google Drive", Toast.LENGTH_SHORT).show();
-                    } else if (res == RESULT_UP_TO_DATE) {
-                        Toast.makeText(appCtx, "Data widget sudah paling baru", Toast.LENGTH_SHORT).show();
-                    } else if (res == RESULT_NEED_PIN) {
-                        Toast.makeText(appCtx, "Atur PIN enkripsi Google Drive di FinTrack dulu", Toast.LENGTH_SHORT).show();
-                    } else if (res == RESULT_NEED_LOGIN) {
-                        Toast.makeText(appCtx, "Hubungkan akun Google Drive di Pengaturan FinTrack dulu", Toast.LENGTH_SHORT).show();
-                    } else if (res == RESULT_NO_NETWORK) {
-                        Toast.makeText(appCtx, "Tidak ada koneksi internet untuk sinkronisasi", Toast.LENGTH_SHORT).show();
-                    } else {
-                        Toast.makeText(appCtx, "Gagal menyinkronkan Cloud. Cek koneksi atau coba lagi.", Toast.LENGTH_SHORT).show();
-                    }
-                });
+            try {
+                int res = syncFromCloudBlocking(appCtx, force);
+                if (showFeedbackToast) {
+                    new Handler(Looper.getMainLooper()).post(() -> {
+                        if (res == RESULT_UPDATED) {
+                            Toast.makeText(appCtx, "Widget diperbarui dari Google Drive", Toast.LENGTH_SHORT).show();
+                        } else if (res == RESULT_UP_TO_DATE) {
+                            Toast.makeText(appCtx, "Data widget sudah paling baru", Toast.LENGTH_SHORT).show();
+                        } else if (res == RESULT_NEED_PIN) {
+                            Toast.makeText(appCtx, "Atur PIN enkripsi Google Drive di FinTrack dulu", Toast.LENGTH_SHORT).show();
+                        } else if (res == RESULT_NEED_LOGIN) {
+                            Toast.makeText(appCtx, "Hubungkan akun Google Drive di Pengaturan FinTrack dulu", Toast.LENGTH_SHORT).show();
+                        } else if (res == RESULT_NO_NETWORK) {
+                            Toast.makeText(appCtx, "Tidak ada koneksi internet untuk sinkronisasi", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(appCtx, "Gagal menyinkronkan Cloud. Cek koneksi atau coba lagi.", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+            } finally {
+                if (pendingResult != null) {
+                    try {
+                        pendingResult.finish();
+                    } catch (Exception ignored) {}
+                }
             }
         });
+    }
+
+    private static boolean isNetworkFailure(Throwable t, Context ctx) {
+        Throwable cur = t;
+        while (cur != null) {
+            if (cur instanceof UnknownHostException
+                    || cur instanceof ConnectException
+                    || cur instanceof NoRouteToHostException
+                    || cur instanceof SocketTimeoutException
+                    || cur instanceof SocketException) {
+                return true;
+            }
+            if (cur instanceof IOException) {
+                String msg = cur.getMessage() != null ? cur.getMessage().toLowerCase(Locale.US) : "";
+                if (msg.contains("network") || msg.contains("timeout") || msg.contains("timed out")
+                        || msg.contains("unable to resolve host") || msg.contains("failed to connect")
+                        || msg.contains("connection reset") || msg.contains("enetunreach")) {
+                    return true;
+                }
+                if (!hasLikelyNetwork(ctx)) {
+                    return true;
+                }
+            }
+            cur = cur.getCause();
+        }
+        return false;
     }
 
     public static synchronized int syncFromCloudBlocking(Context context, boolean force) {
         if (isSyncRunning) return RESULT_UP_TO_DATE;
         isSyncRunning = true;
+        Context appCtx = context.getApplicationContext();
         try {
-            Context appCtx = context.getApplicationContext();
             String pin = WidgetDataStore.getCloudPin(appCtx);
             if (pin == null || pin.trim().isEmpty()) {
                 return RESULT_NEED_PIN;
             }
-            if (!isNetworkConnected(appCtx)) {
-                return RESULT_NO_NETWORK;
-            }
 
             Account androidAcct = resolveGoogleAccount(appCtx);
             if (androidAcct == null) {
-                return RESULT_NEED_LOGIN;
+                return hasLikelyNetwork(appCtx) ? RESULT_NEED_LOGIN : RESULT_NO_NETWORK;
             }
 
             String scopeStr = "oauth2:" + DRIVE_APPDATA_SCOPE;
@@ -115,6 +162,11 @@ public final class CloudWidgetSyncHelper {
                 token = GoogleAuthUtil.getToken(appCtx, androidAcct, scopeStr);
             } catch (UserRecoverableAuthException rec) {
                 return RESULT_NEED_LOGIN;
+            } catch (IOException ioEx) {
+                if (isNetworkFailure(ioEx, appCtx)) {
+                    return RESULT_NO_NETWORK;
+                }
+                throw ioEx;
             }
             if (token == null || token.trim().isEmpty()) {
                 return RESULT_ERROR;
@@ -132,6 +184,11 @@ public final class CloudWidgetSyncHelper {
                     token = GoogleAuthUtil.getToken(appCtx, androidAcct, scopeStr);
                 } catch (UserRecoverableAuthException rec) {
                     return RESULT_NEED_LOGIN;
+                } catch (IOException ioEx) {
+                    if (isNetworkFailure(ioEx, appCtx)) {
+                        return RESULT_NO_NETWORK;
+                    }
+                    throw ioEx;
                 }
                 if (token == null || token.trim().isEmpty()) return RESULT_ERROR;
                 fileMeta = findBackupFile(token);
@@ -336,6 +393,9 @@ public final class CloudWidgetSyncHelper {
             WidgetDataStore.saveSnapshot(appCtx, nextSnap.toString());
             return RESULT_UPDATED;
         } catch (Exception e) {
+            if (isNetworkFailure(e, appCtx)) {
+                return RESULT_NO_NETWORK;
+            }
             return RESULT_ERROR;
         } finally {
             isSyncRunning = false;
@@ -403,26 +463,40 @@ public final class CloudWidgetSyncHelper {
         return null;
     }
 
-    private static boolean isNetworkConnected(Context context) {
+    private static boolean hasLikelyNetwork(Context context) {
         try {
             ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (cm == null) return false;
+            if (cm == null) return true;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Network nw = cm.getActiveNetwork();
-                if (nw == null) return false;
-                NetworkCapabilities actNw = cm.getNetworkCapabilities(nw);
-                return actNw != null && (
-                        actNw.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                                || actNw.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                                || actNw.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                                || actNw.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                );
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                    if (caps != null && (
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                                    || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))) {
+                        return true;
+                    }
+                }
+                Network[] all = cm.getAllNetworks();
+                if (all != null) {
+                    for (Network nw : all) {
+                        if (nw == null) continue;
+                        NetworkCapabilities caps = cm.getNetworkCapabilities(nw);
+                        if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
             } else {
                 NetworkInfo info = cm.getActiveNetworkInfo();
                 return info != null && info.isConnected();
             }
         } catch (Exception e) {
-            return false;
+            return true;
         }
     }
 
@@ -430,12 +504,14 @@ public final class CloudWidgetSyncHelper {
         String q = "name = 'katalog_keuangan_secure.backup' and 'appDataFolder' in parents and trashed = false";
         String urlStr = "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q="
                 + URLEncoder.encode(q, "UTF-8")
-                + "&fields=files(id,name,modifiedTime)";
+                + "&orderBy=modifiedTime%20desc&pageSize=5&fields=files(id,name,modifiedTime)";
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setRequestMethod("GET");
+        conn.setUseCaches(false);
         conn.setConnectTimeout(12000);
         conn.setReadTimeout(12000);
         conn.setRequestProperty("Authorization", "Bearer " + token);
+        conn.setRequestProperty("Cache-Control", "no-cache");
         int code = conn.getResponseCode();
         if (code == 401) {
             conn.disconnect();
@@ -461,9 +537,11 @@ public final class CloudWidgetSyncHelper {
         String urlStr = "https://www.googleapis.com/drive/v3/files/" + URLEncoder.encode(fileId, "UTF-8") + "?alt=media";
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setRequestMethod("GET");
+        conn.setUseCaches(false);
         conn.setConnectTimeout(15000);
         conn.setReadTimeout(15000);
         conn.setRequestProperty("Authorization", "Bearer " + token);
+        conn.setRequestProperty("Cache-Control", "no-cache");
         int code = conn.getResponseCode();
         if (code < 200 || code >= 300) {
             conn.disconnect();
@@ -960,6 +1038,13 @@ public final class CloudWidgetSyncHelper {
             cappedTxs.put(monthTxs.get(i));
         }
 
+        boolean cloudDark = (uiPrefs != null && uiPrefs.has("darkMode"))
+                ? uiPrefs.optBoolean("darkMode", false)
+                : (prevSnap != null && prevSnap.optBoolean("darkMode", false));
+        boolean cloudPrivacy = (uiPrefs != null && uiPrefs.has("globalPrivacyMasked"))
+                ? uiPrefs.optBoolean("globalPrivacyMasked", false)
+                : (data.optBoolean("isNetWorthHidden", false) || (prevSnap != null && prevSnap.optBoolean("privacyMasked", false)));
+
         JSONObject root = new JSONObject();
         root.put("metrics", metrics);
         root.put("accounts", activeAccounts);
@@ -968,8 +1053,8 @@ public final class CloudWidgetSyncHelper {
         root.put("quickTemplates", widgetTpls);
         root.put("topExpenseCategories", topCatsArr);
         root.put("txPreferences", data.optJSONObject("txPreferences") != null ? data.optJSONObject("txPreferences") : new JSONObject());
-        root.put("darkMode", prevSnap != null && prevSnap.optBoolean("darkMode", false));
-        root.put("privacyMasked", data.optBoolean("isNetWorthHidden", false) || (prevSnap != null && prevSnap.optBoolean("privacyMasked", false)));
+        root.put("darkMode", cloudDark);
+        root.put("privacyMasked", cloudPrivacy);
         root.put("updatedAt", System.currentTimeMillis());
         return root;
     }

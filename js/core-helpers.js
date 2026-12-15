@@ -816,12 +816,68 @@ function renderSearchableSelectDropdown(selectId) {
             : (isSelected ? 'bg-emerald-50 text-emerald-800 font-bold' : 'text-slate-700 hover:bg-slate-100 font-medium')
         }">
         <span class="truncate">${escapeHtml(opt.label)}</span>
-        ${isSelected ? '<i data-lucide="check" class="w-3.5 h-3.5 text-emerald-600 shrink-0"></i>' : ''}
+        ${isSelected ? '<svg class="w-3.5 h-3.5 text-emerald-600 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>' : ''}
       </button>
     `;
   }).join('');
+}
 
-  if (typeof lucide !== 'undefined') lucide.createIcons();
+const _externalScriptLoadPromises = {};
+
+function loadExternalScriptOnce(url) {
+  if (_externalScriptLoadPromises[url]) return _externalScriptLoadPromises[url];
+  const p = new Promise((resolve, reject) => {
+    const existing = [...document.scripts].find(s => s.src === url);
+    if (existing && existing.dataset.loaded === '1') {
+      resolve(true);
+      return;
+    }
+    const script = existing || document.createElement('script');
+    script.src = url;
+    script.async = true;
+    script.onload = () => {
+      script.dataset.loaded = '1';
+      resolve(true);
+    };
+    script.onerror = () => {
+      delete _externalScriptLoadPromises[url];
+      reject(new Error(`Gagal memuat pustaka: ${url}`));
+    };
+    if (!existing) document.head.appendChild(script);
+  });
+  _externalScriptLoadPromises[url] = p;
+  return p;
+}
+
+async function ensureXlsxLoaded() {
+  if (typeof window.XLSX !== 'undefined') return true;
+  await loadExternalScriptOnce('https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js');
+  return typeof window.XLSX !== 'undefined';
+}
+
+async function ensureJsPdfLoaded() {
+  if (window.jspdf && typeof window.jspdf.jsPDF === 'function' && window.jspdf.jsPDF.API && typeof window.jspdf.jsPDF.API.autoTable === 'function') {
+    return true;
+  }
+  if (!window.jspdf || typeof window.jspdf.jsPDF !== 'function') {
+    await loadExternalScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+  }
+  await loadExternalScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js');
+  return Boolean(window.jspdf && typeof window.jspdf.jsPDF === 'function');
+}
+
+async function ensurePdfJsLoaded() {
+  if (typeof window.pdfjsLib !== 'undefined') {
+    if (window.pdfjsLib.GlobalWorkerOptions && !window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+    return true;
+  }
+  await loadExternalScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+  if (typeof window.pdfjsLib !== 'undefined' && window.pdfjsLib.GlobalWorkerOptions) {
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  }
+  return typeof window.pdfjsLib !== 'undefined';
 }
 
 function positionSearchableSelectDropdown(selectId) {

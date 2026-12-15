@@ -148,11 +148,9 @@
       }
     ];
 
-    for (const ch of channels) {
-      try {
-        await LN.createChannel(ch);
-      } catch (_) {}
-    }
+    await Promise.allSettled(
+      channels.map(ch => LN.createChannel(ch).catch(() => {}))
+    );
   }
 
   async function ensureNativeNotificationPermission(requestIfNeeded = false) {
@@ -845,18 +843,82 @@
     }
   }
 
+  function parseApkSemver(verStr) {
+    const m = String(verStr || '').trim().match(/(\d+)\.(\d+)(?:\.(\d+))?/);
+    if (!m) return null;
+    return [parseInt(m[1], 10) || 0, parseInt(m[2], 10) || 0, parseInt(m[3] || '0', 10) || 0];
+  }
+
+  function compareApkSemver(a, b) {
+    if (typeof compareSemver === 'function') return compareSemver(a, b);
+    const pa = parseApkSemver(a);
+    const pb = parseApkSemver(b);
+    if (!pa || !pb) return String(a || '').localeCompare(String(b || ''));
+    for (let i = 0; i < 3; i++) {
+      if (pa[i] > pb[i]) return 1;
+      if (pa[i] < pb[i]) return -1;
+    }
+    return 0;
+  }
+
+  function isCandidateReleaseNewer(candidate, baseline) {
+    if (typeof isNewerVersion === 'function') return isNewerVersion(candidate, baseline);
+    const pa = parseApkSemver(candidate);
+    const pb = parseApkSemver(baseline);
+    if (!pa || !pb) return false;
+    return compareApkSemver(candidate, baseline) > 0;
+  }
+
+  async function resolveInstalledAndroidVersion() {
+    let installedVer = typeof APP_VERSION !== 'undefined' ? String(APP_VERSION).trim() : 'v1.5.0';
+    try {
+      const App = getPlugin('App');
+      if (App && typeof App.getInfo === 'function') {
+        const info = await App.getInfo();
+        const nativeVer = String(info?.version || '').trim();
+        if (nativeVer && parseApkSemver(nativeVer)) {
+          const normalizedNative = nativeVer.startsWith('v') ? nativeVer : `v${nativeVer}`;
+          if (!parseApkSemver(installedVer) || isCandidateReleaseNewer(normalizedNative, installedVer)) {
+            installedVer = normalizedNative;
+          }
+        }
+      }
+    } catch (_) {}
+    return installedVer.startsWith('v') ? installedVer : `v${installedVer}`;
+  }
+
   function setAndroidRepoSlug(slug) {
-    const clean = String(slug || '')
+    let clean = String(slug || '')
       .trim()
-      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
       .replace(/\.git$/i, '')
       .replace(/^\/+|\/+$/g, '');
+    const parts = clean.split('/').filter(Boolean);
+    if (parts.length >= 2) {
+      clean = `${parts[0]}/${parts[1]}`;
+    }
     try {
       if (clean) localStorage.setItem(DEFAULT_GITHUB_REPO_KEY, clean);
       else localStorage.removeItem(DEFAULT_GITHUB_REPO_KEY);
     } catch (_) {}
     renderAndroidNativeSettingsUI();
     return clean;
+  }
+
+  function pickNewestGitHubRelease(releases) {
+    if (!Array.isArray(releases) || releases.length === 0) return null;
+    const candidates = releases.filter(r => r && !r.draft && String(r.tag_name || '').trim());
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => {
+      const tagCmp = compareApkSemver(b.tag_name, a.tag_name);
+      if (tagCmp !== 0) return tagCmp;
+      if (Boolean(a.prerelease) !== Boolean(b.prerelease)) return a.prerelease ? 1 : -1;
+      const aHasApk = Array.isArray(a.assets) && a.assets.some(as => /\.apk$/i.test(as?.name || ''));
+      const bHasApk = Array.isArray(b.assets) && b.assets.some(as => /\.apk$/i.test(as?.name || ''));
+      if (aHasApk !== bHasApk) return bHasApk ? 1 : -1;
+      return new Date(b.published_at || 0).getTime() - new Date(a.published_at || 0).getTime();
+    });
+    return candidates[0];
   }
 
   async function checkAndroidApkUpdate(silent = true) {
@@ -887,26 +949,44 @@
     if (statusEl) statusEl.textContent = 'Memeriksa rilis APK terbaru di GitHub...';
 
     try {
-      const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
-        cache: 'no-store'
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+      const headers = { Accept: 'application/vnd.github+json' };
+      const cacheBust = `t=${Date.now()}`;
+      let data = null;
+
+      try {
+        const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=20&${cacheBust}`, {
+          headers,
+          cache: 'no-store'
+        });
+        if (listRes.ok) {
+          const listJson = await listRes.json();
+          data = pickNewestGitHubRelease(listJson);
+        } else if (listRes.status === 404) {
+          throw new Error('HTTP 404');
+        }
+      } catch (listErr) {
+        if (String(listErr?.message || '').includes('404')) throw listErr;
       }
-      const data = await res.json();
+
+      if (!data) {
+        const latestRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest?${cacheBust}`, {
+          headers,
+          cache: 'no-store'
+        });
+        if (!latestRes.ok) {
+          throw new Error(`HTTP ${latestRes.status}`);
+        }
+        data = await latestRes.json();
+      }
+
       const latestTag = String(data.tag_name || '').trim();
       const apkAsset = Array.isArray(data.assets)
         ? (data.assets.find(a => /\.apk$/i.test(a.name || '')) || null)
         : null;
       const downloadUrl = apkAsset?.browser_download_url || data.html_url || '';
 
-      const installedVer = typeof APP_VERSION !== 'undefined' ? APP_VERSION : 'v1.5.0';
-      const hasNewer = Boolean(
-        latestTag &&
-        typeof isNewerVersion === 'function' &&
-        isNewerVersion(latestTag, installedVer)
-      );
+      const installedVer = await resolveInstalledAndroidVersion();
+      const hasNewer = Boolean(latestTag && isCandidateReleaseNewer(latestTag, installedVer));
 
       cachedLatestApkRelease = {
         tag: latestTag,
@@ -923,7 +1003,10 @@
         if (actionWrap) {
           actionWrap.classList.remove('hidden');
           const linkBtn = document.getElementById('btn-android-apk-download');
-          if (linkBtn) linkBtn.setAttribute('href', downloadUrl);
+          if (linkBtn) {
+            linkBtn.setAttribute('href', downloadUrl);
+            linkBtn.setAttribute('download', cachedLatestApkRelease.apkName);
+          }
           const lbl = document.getElementById('android-apk-download-label');
           if (lbl) lbl.textContent = `Unduh ${cachedLatestApkRelease.apkName}`;
         }
@@ -937,7 +1020,13 @@
               dedupeKey: `apk-upd-${latestTag}`,
               actionLabel: 'Unduh APK',
               onAction: () => {
-                window.location.href = downloadUrl;
+                const a = document.createElement('a');
+                a.href = downloadUrl;
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
               }
             }
           );
@@ -1059,19 +1148,22 @@
       if (document.body) document.body.classList.add('ft-native-android');
     } catch (_) {}
 
-    await syncStatusBarTheme();
-    await hideSplashIfReady();
-    await drainPendingWidgetTransactions({ skipRender: true, silent: true });
+    const bridge = getPlugin('FinTrackWidgetBridge');
+    const [launchRes, importedCount] = await Promise.all([
+      bridge && typeof bridge.getLaunchTab === 'function'
+        ? bridge.getLaunchTab().catch(() => null)
+        : Promise.resolve(null),
+      drainPendingWidgetTransactions({ skipRender: true, silent: true }).catch(() => 0),
+      syncStatusBarTheme(),
+      hideSplashIfReady()
+    ]);
 
-    try {
-      const bridge = getPlugin('FinTrackWidgetBridge');
-      if (bridge && typeof bridge.getLaunchTab === 'function') {
-        const launchRes = await bridge.getLaunchTab();
-        if (launchRes && launchRes.tab) {
-          handleDeepLinkTab(launchRes.tab);
-        }
-      }
-    } catch (_) {}
+    if (launchRes && launchRes.tab) {
+      handleDeepLinkTab(launchRes.tab);
+    }
+    if (importedCount > 0 && typeof renderAll === 'function') {
+      renderAll();
+    }
 
     if (!nativeListenersInitialized) {
       nativeListenersInitialized = true;
@@ -1084,16 +1176,16 @@
         App.addListener('appStateChange', async (state) => {
           if (state && state.isActive) {
             try {
-              const bridge = getPlugin('FinTrackWidgetBridge');
-              if (bridge && typeof bridge.getLaunchTab === 'function') {
-                const launchRes = await bridge.getLaunchTab();
-                if (launchRes && launchRes.tab) {
-                  handleDeepLinkTab(launchRes.tab);
+              const b = getPlugin('FinTrackWidgetBridge');
+              if (b && typeof b.getLaunchTab === 'function') {
+                const res = await b.getLaunchTab();
+                if (res && res.tab) {
+                  handleDeepLinkTab(res.tab);
                 }
               }
             } catch (_) {}
             await drainPendingWidgetTransactions({ skipRender: false, silent: false });
-            await syncWidgetSnapshotNow();
+            syncWidgetSnapshotNow();
             if (typeof handleAppReturnCloudSync === 'function') {
               await handleAppReturnCloudSync('capacitor_resume');
             }
@@ -1103,8 +1195,8 @@
             checkAndroidApkUpdate(true);
           } else {
             if (typeof flushPendingCloudPush === 'function') flushPendingCloudPush();
-            await syncWidgetSnapshotNow();
-            await syncNativeScheduledNotifications();
+            syncWidgetSnapshotNow();
+            syncNativeScheduledNotifications();
           }
         });
       }
@@ -1134,15 +1226,16 @@
       }
     }
 
-    await ensureNotificationChannels();
-    // Minta izin notifikasi secara sopan pada Android 13+ saat aplikasi baru dipasang
-    if (localStorage.getItem('vf_android_notif_prompted') !== 'true') {
-      localStorage.setItem('vf_android_notif_prompted', 'true');
-      await ensureNativeNotificationPermission(true);
-    }
+    ensureNotificationChannels().then(() => {
+      if (localStorage.getItem('vf_android_notif_prompted') !== 'true') {
+        localStorage.setItem('vf_android_notif_prompted', 'true');
+        return ensureNativeNotificationPermission(true);
+      }
+      return false;
+    }).catch(() => {});
 
-    await syncWidgetSnapshotNow();
-    scheduleNotificationSync(600);
+    scheduleWidgetSync(200);
+    scheduleNotificationSync(800);
     setTimeout(() => checkAndroidApkUpdate(true), 4500);
   }
 

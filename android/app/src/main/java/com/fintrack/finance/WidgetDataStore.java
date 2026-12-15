@@ -427,7 +427,8 @@ public final class WidgetDataStore {
         ComponentName[] providers = new ComponentName[]{
                 new ComponentName(appCtx, FinTrackSummaryWidgetProvider.class),
                 new ComponentName(appCtx, FinTrackTransactionsWidgetProvider.class),
-                new ComponentName(appCtx, FinTrackAnalysisWidgetProvider.class)
+                new ComponentName(appCtx, FinTrackAnalysisWidgetProvider.class),
+                new ComponentName(appCtx, FinTrackQuickAddWidgetProvider.class)
         };
 
         for (ComponentName cn : providers) {
@@ -450,6 +451,9 @@ public final class WidgetDataStore {
         }
         if (FinTrackAnalysisWidgetProvider.class.getName().equals(className)) {
             return FinTrackAnalysisWidgetProvider.class;
+        }
+        if (FinTrackQuickAddWidgetProvider.class.getName().equals(className)) {
+            return FinTrackQuickAddWidgetProvider.class;
         }
         return FinTrackSummaryWidgetProvider.class;
     }

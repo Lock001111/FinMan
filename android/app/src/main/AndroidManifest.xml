@@ -64,6 +64,7 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.fintrack.finance.ACTION_WIDGET_REFRESH" />
                 <action android:name="com.fintrack.finance.ACTION_SYNC_CLOUD_NOW" />
+                <action android:name="com.fintrack.finance.ACTION_AUTO_SYNC_TICK" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -78,6 +79,7 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.fintrack.finance.ACTION_WIDGET_REFRESH" />
                 <action android:name="com.fintrack.finance.ACTION_SYNC_CLOUD_NOW" />
+                <action android:name="com.fintrack.finance.ACTION_AUTO_SYNC_TICK" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -92,10 +94,26 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.fintrack.finance.ACTION_WIDGET_REFRESH" />
                 <action android:name="com.fintrack.finance.ACTION_SYNC_CLOUD_NOW" />
+                <action android:name="com.fintrack.finance.ACTION_AUTO_SYNC_TICK" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_analysis_info" />
+        </receiver>
+
+        <receiver
+            android:name=".FinTrackQuickAddWidgetProvider"
+            android:label="@string/widget_quick_add_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.fintrack.finance.ACTION_WIDGET_REFRESH" />
+                <action android:name="com.fintrack.finance.ACTION_SYNC_CLOUD_NOW" />
+                <action android:name="com.fintrack.finance.ACTION_AUTO_SYNC_TICK" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_add_info" />
         </receiver>
 
         <receiver
@@ -104,6 +122,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
             </intent-filter>
         </receiver>
 

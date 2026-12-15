@@ -57,6 +57,7 @@
 
         <!-- Card 1: Menu / Bagian yang Ditampilkan -->
         <LinearLayout
+            android:id="@+id/cfg_card_sections"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="12dp"
@@ -65,6 +66,7 @@
             android:padding="15dp">
 
             <TextView
+                android:id="@+id/cfg_sec_title_sections"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingBottom="8dp"
@@ -121,6 +123,7 @@
 
         <!-- Card 2: Filter Transaksi & Batas Item -->
         <LinearLayout
+            android:id="@+id/cfg_card_filter"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="12dp"
@@ -129,6 +132,7 @@
             android:padding="15dp">
 
             <TextView
+                android:id="@+id/cfg_sec_title_filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingBottom="8dp"
@@ -138,6 +142,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/cfg_lbl_tx_filter"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Jenis Transaksi"
@@ -196,6 +201,7 @@
             </RadioGroup>
 
             <TextView
+                android:id="@+id/cfg_lbl_limit"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Batas Transaksi / Kategori"
@@ -203,15 +209,39 @@
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
-            <Spinner
-                android:id="@+id/cfg_spinner_limit"
+            <FrameLayout
+                android:id="@+id/cfg_spinner_limit_wrap"
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
-                android:layout_marginTop="4dp" />
+                android:layout_height="46dp"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/spinner_box_light">
+
+                <Spinner
+                    android:id="@+id/cfg_spinner_limit"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@android:color/transparent"
+                    android:overlapAnchor="false"
+                    android:paddingEnd="32dp"
+                    android:popupElevation="8dp"
+                    android:spinnerMode="dropdown" />
+
+                <ImageView
+                    android:id="@+id/cfg_spinner_arrow"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_gravity="end|center_vertical"
+                    android:layout_marginEnd="12dp"
+                    android:clickable="false"
+                    android:contentDescription="Buka daftar"
+                    android:focusable="false"
+                    android:src="@drawable/ic_chevron_down" />
+            </FrameLayout>
         </LinearLayout>
 
         <!-- Card 3: Tema & Privasi Nominal -->
         <LinearLayout
+            android:id="@+id/cfg_card_theme"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="16dp"
@@ -220,6 +250,7 @@
             android:padding="15dp">
 
             <TextView
+                android:id="@+id/cfg_sec_title_theme"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingBottom="8dp"
@@ -229,6 +260,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/cfg_lbl_theme"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Tema Tampilan"
@@ -287,6 +319,7 @@
             </RadioGroup>
 
             <TextView
+                android:id="@+id/cfg_lbl_privacy"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Privasi Angka (Sensor Nominal)"

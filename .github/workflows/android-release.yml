@@ -148,6 +148,7 @@ jobs:
           name: FinTrack Android ${{ steps.ver.outputs.tag }}
           draft: false
           prerelease: false
+          make_latest: true
           generate_release_notes: true
           body: |
             ## FinTrack Android ${{ steps.ver.outputs.tag }} (versionCode: `${{ steps.ver.outputs.version_code }}`)

@@ -583,8 +583,8 @@
         <div class="field-group">
           <label id="lbl-source-account" class="field-label" for="acc-search-input">Rekening / Sumber Dana</label>
           <div class="combo-wrap" id="wrap-acc">
-            <input type="text" id="acc-search-input" class="combo-input" placeholder="Cari atau pilih rekening..." autocomplete="off"
-              onfocus="openCombo('acc')" oninput="onComboInput('acc')" onkeydown="onComboKeydown('acc', event)" />
+            <input type="text" id="acc-search-input" class="combo-input" placeholder="Cari atau pilih rekening..." autocomplete="off" enterkeyhint="next"
+              onfocus="openCombo('acc')" oninput="onComboInput('acc')" onkeydown="onComboKeydown('acc', event)" onkeyup="onComboKeyup('acc', event)" onbeforeinput="onComboBeforeInput('acc', event)" onblur="onComboBlur('acc')" />
             <button type="button" class="combo-chevron-btn" onclick="toggleComboBtn('acc')" aria-label="Pilih rekening">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
             </button>
@@ -597,8 +597,8 @@
           <div class="field-group">
             <label class="field-label" for="to-acc-search-input">Rekening Tujuan Transfer</label>
             <div class="combo-wrap" id="wrap-toAcc">
-              <input type="text" id="to-acc-search-input" class="combo-input" placeholder="Cari atau pilih rekening tujuan..." autocomplete="off"
-                onfocus="openCombo('toAcc')" oninput="onComboInput('toAcc')" onkeydown="onComboKeydown('toAcc', event)" />
+              <input type="text" id="to-acc-search-input" class="combo-input" placeholder="Cari atau pilih rekening tujuan..." autocomplete="off" enterkeyhint="next"
+                onfocus="openCombo('toAcc')" oninput="onComboInput('toAcc')" onkeydown="onComboKeydown('toAcc', event)" onkeyup="onComboKeyup('toAcc', event)" onbeforeinput="onComboBeforeInput('toAcc', event)" onblur="onComboBlur('toAcc')" />
               <button type="button" class="combo-chevron-btn" onclick="toggleComboBtn('toAcc')" aria-label="Pilih rekening tujuan">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
               </button>
@@ -622,8 +622,8 @@
           <div class="field-group">
             <label class="field-label" for="cat-search-input">Kategori</label>
             <div class="combo-wrap" id="wrap-cat">
-              <input type="text" id="cat-search-input" class="combo-input" placeholder="Cari kategori (ketik untuk filter)..." autocomplete="off"
-                onfocus="openCombo('cat')" oninput="onComboInput('cat')" onkeydown="onComboKeydown('cat', event)" />
+              <input type="text" id="cat-search-input" class="combo-input" placeholder="Cari kategori (ketik untuk filter)..." autocomplete="off" enterkeyhint="next"
+                onfocus="openCombo('cat')" oninput="onComboInput('cat')" onkeydown="onComboKeydown('cat', event)" onkeyup="onComboKeyup('cat', event)" onbeforeinput="onComboBeforeInput('cat', event)" onblur="onComboBlur('cat')" />
               <button type="button" class="combo-chevron-btn" onclick="toggleComboBtn('cat')" aria-label="Pilih kategori">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
               </button>
@@ -637,8 +637,8 @@
               <span class="field-label-sub">Opsional</span>
             </label>
             <div class="combo-wrap" id="wrap-subcat">
-              <input type="text" id="subcat-search-input" class="combo-input" placeholder="Cari atau ketuk chip subkategori..." autocomplete="off"
-                onfocus="openCombo('subcat')" oninput="onComboInput('subcat')" onkeydown="onComboKeydown('subcat', event)" />
+              <input type="text" id="subcat-search-input" class="combo-input" placeholder="Cari atau ketuk chip subkategori..." autocomplete="off" enterkeyhint="next"
+                onfocus="openCombo('subcat')" oninput="onComboInput('subcat')" onkeydown="onComboKeydown('subcat', event)" onkeyup="onComboKeyup('subcat', event)" onbeforeinput="onComboBeforeInput('subcat', event)" onblur="onComboBlur('subcat')" />
               <button type="button" class="combo-chevron-btn" onclick="toggleComboBtn('subcat')" aria-label="Pilih subkategori">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
               </button>
@@ -654,7 +654,7 @@
             <span>Catatan (Opsional)</span>
             <span class="field-label-sub">Enter untuk langsung simpan</span>
           </label>
-          <input type="text" id="tx-note-input" class="text-input" placeholder="Misal: Kopi pagi / Grab" autocomplete="off"
+          <input type="text" id="tx-note-input" class="text-input" placeholder="Misal: Kopi pagi / Grab" autocomplete="off" enterkeyhint="done"
             onkeydown="handleNoteKeydown(event)" onbeforeinput="handleNoteBeforeInput(event)" />
         </div>
 
@@ -1056,6 +1056,13 @@
 
     function getComboItems(field, query = '') {
       const q = String(query || '').trim().toLowerCase();
+      const sortByPrefixAndLabel = (list) => list.sort((a, b) => {
+        const aStarts = q && a.label.toLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = q && b.label.toLowerCase().startsWith(q) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return a.label.localeCompare(b.label, 'id', { sensitivity: 'base' });
+      });
+
       if (field === 'acc' || field === 'toAcc') {
         const items = getActiveAccounts().map(a => ({
           value: String(a.id),
@@ -1063,7 +1070,7 @@
           sub: formatRupiahShort(a.balance || 0)
         }));
         if (!q) return items;
-        return items.filter(it => it.label.toLowerCase().includes(q));
+        return sortByPrefixAndLabel(items.filter(it => it.label.toLowerCase().includes(q)));
       }
       if (field === 'cat') {
         const items = getCategoriesForCurrentType().map(c => {
@@ -1076,10 +1083,21 @@
           };
         });
         if (!q) return items;
-        return items.filter(it =>
+        const matched = items.filter(it =>
           it.label.toLowerCase().includes(q) ||
           it.subs.some(s => String(s).toLowerCase().includes(q))
         );
+        return matched.sort((a, b) => {
+          const aLbl = a.label.toLowerCase();
+          const bLbl = b.label.toLowerCase();
+          const aStarts = aLbl.startsWith(q) ? 0 : 1;
+          const bStarts = bLbl.startsWith(q) ? 0 : 1;
+          if (aStarts !== bStarts) return aStarts - bStarts;
+          const aNameHit = aLbl.includes(q) ? 0 : 1;
+          const bNameHit = bLbl.includes(q) ? 0 : 1;
+          if (aNameHit !== bNameHit) return aNameHit - bNameHit;
+          return a.label.localeCompare(b.label, 'id', { sensitivity: 'base' });
+        });
       }
       if (field === 'subcat') {
         const cat = (snapshot.categories || []).find(c => String(c.id) === selectedCategoryId);
@@ -1087,9 +1105,10 @@
         const items = [{ value: '', label: 'Tanpa Subkategori', sub: '' }]
           .concat(subs.map(s => ({ value: String(s), label: String(s), sub: '' })));
         if (!q) return items;
-        return items.filter(it =>
+        const matched = items.filter(it =>
           it.label.toLowerCase().includes(q) || (it.value === '' && 'tanpa'.includes(q))
         );
+        return sortByPrefixAndLabel(matched);
       }
       return [];
     }
@@ -1226,33 +1245,42 @@
       }).join('');
     }
 
-    function selectComboOption(field, val, fromUser = false) {
+    const comboCommitTs = { acc: 0, toAcc: 0, cat: 0, subcat: 0 };
+    const comboBlurTimers = { acc: null, toAcc: null, cat: null, subcat: null };
+
+    function selectComboOption(field, val, fromUser = false, forceAdvance = false) {
       clearErrorBanner();
+      if (comboBlurTimers[field]) {
+        clearTimeout(comboBlurTimers[field]);
+        comboBlurTimers[field] = null;
+      }
       const { dd } = getComboElements(field);
       if (dd) dd.classList.add('hidden');
       comboState[field].searchActive = false;
       comboState[field].activeIdx = -1;
 
+      const shouldAdvance = Boolean(forceAdvance || (fromUser && qaAutoAdvanceActive));
+
       if (field === 'acc') {
         selectedAccountId = String(val || '');
         syncComboDisplay('acc');
-        if (fromUser && qaAutoAdvanceActive) {
+        if (shouldAdvance) {
           if (currentType === 'transfer') {
             if (!selectedToAccountId) focusAndOpenCombo('toAcc');
             else focusNoteInput();
-          } else if (!selectedCategoryId) {
+          } else if (forceAdvance || !selectedCategoryId) {
             focusAndOpenCombo('cat');
           }
         }
       } else if (field === 'toAcc') {
         selectedToAccountId = String(val || '');
         syncComboDisplay('toAcc');
-        if (fromUser && qaAutoAdvanceActive) {
+        if (shouldAdvance) {
           focusNoteInput();
         }
       } else if (field === 'cat') {
         setCategorySelection(val, '');
-        if (fromUser && qaAutoAdvanceActive) {
+        if (shouldAdvance) {
           const cat = (snapshot.categories || []).find(c => String(c.id) === selectedCategoryId);
           const hasSubs = Boolean(cat && Array.isArray(cat.subcategories) && cat.subcategories.length > 0);
           if (hasSubs) {
@@ -1265,14 +1293,63 @@
         selectedSubcategory = String(val || '');
         syncComboDisplay('subcat');
         renderSubcategoryChips();
-        if (fromUser && qaAutoAdvanceActive) {
+        if (shouldAdvance) {
           focusNoteInput();
         }
       }
     }
 
+    function commitBestComboMatch(field, fromUserAction = true, forceAdvance = true) {
+      const now = Date.now();
+      if (now - (comboCommitTs[field] || 0) < 200) return false;
+      comboCommitTs[field] = now;
+
+      if (comboBlurTimers[field]) {
+        clearTimeout(comboBlurTimers[field]);
+        comboBlurTimers[field] = null;
+      }
+      const { dd, inp } = getComboElements(field);
+      const raw = (inp?.value || '').trim();
+
+      if (field === 'subcat' && raw === '') {
+        selectComboOption('subcat', '', fromUserAction, forceAdvance);
+        return true;
+      }
+
+      const allItems = getComboItems(field, '');
+      const exact = allItems.find(it => it.label.trim().toLowerCase() === raw.toLowerCase());
+      if (exact) {
+        selectComboOption(field, exact.value, fromUserAction, forceAdvance);
+        return true;
+      }
+
+      const useQuery = comboState[field].searchActive || raw !== '';
+      const items = getComboItems(field, useQuery ? raw : '');
+      if (items.length > 0) {
+        const idx = (comboState[field].activeIdx >= 0 && comboState[field].activeIdx < items.length)
+          ? comboState[field].activeIdx : 0;
+        selectComboOption(field, items[idx].value, fromUserAction, forceAdvance);
+        return true;
+      }
+
+      if (dd) dd.classList.add('hidden');
+      comboState[field].searchActive = false;
+      comboState[field].activeIdx = -1;
+      syncComboDisplay(field);
+      return false;
+    }
+
+    function isComboEnterEvent(event) {
+      return Boolean(event && (
+        event.key === 'Enter' ||
+        event.code === 'Enter' ||
+        event.code === 'NumpadEnter' ||
+        event.keyCode === 13 ||
+        event.which === 13
+      ));
+    }
+
     function onComboKeydown(field, event) {
-      const isEnter = event && (event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter' || event.keyCode === 13);
       const { dd, inp } = getComboElements(field);
       const isOpen = dd && !dd.classList.contains('hidden');
 
@@ -1292,26 +1369,10 @@
         return;
       }
 
-      if (isEnter) {
+      if (isComboEnterEvent(event)) {
         event.preventDefault();
-        const raw = (inp?.value || '').trim();
-        if (field === 'subcat' && raw === '') {
-          selectComboOption('subcat', '', true);
-          return;
-        }
-        const useQuery = comboState[field].searchActive || raw !== '';
-        const items = getComboItems(field, useQuery ? raw : '');
-        if (items.length > 0) {
-          const exact = items.find(it => it.label.trim().toLowerCase() === raw.toLowerCase());
-          const idx = (comboState[field].activeIdx >= 0 && comboState[field].activeIdx < items.length)
-            ? comboState[field].activeIdx : 0;
-          const pick = exact || items[idx];
-          selectComboOption(field, pick.value, true);
-        } else {
-          if (dd) dd.classList.add('hidden');
-          comboState[field].searchActive = false;
-          syncComboDisplay(field);
-        }
+        event.stopPropagation();
+        commitBestComboMatch(field, true, true);
         return;
       }
 
@@ -1319,8 +1380,41 @@
         event.preventDefault();
         dd.classList.add('hidden');
         comboState[field].searchActive = false;
+        comboState[field].activeIdx = -1;
         syncComboDisplay(field);
       }
+    }
+
+    function onComboKeyup(field, event) {
+      if (isComboEnterEvent(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        commitBestComboMatch(field, true, true);
+      }
+    }
+
+    function onComboBeforeInput(field, event) {
+      if (event && event.inputType === 'insertLineBreak') {
+        event.preventDefault();
+        commitBestComboMatch(field, true, true);
+      }
+    }
+
+    function onComboBlur(field) {
+      if (comboBlurTimers[field]) clearTimeout(comboBlurTimers[field]);
+      comboBlurTimers[field] = setTimeout(() => {
+        comboBlurTimers[field] = null;
+        if (comboState[field].searchActive) {
+          commitBestComboMatch(field, false, false);
+          return;
+        }
+        const { dd } = getComboElements(field);
+        if (dd && !dd.classList.contains('hidden')) {
+          dd.classList.add('hidden');
+          comboState[field].activeIdx = -1;
+          syncComboDisplay(field);
+        }
+      }, 150);
     }
 
     // ==================== CATEGORY, SUBCATEGORY & TYPE ====================

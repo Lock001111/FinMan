@@ -1416,7 +1416,7 @@ function persistState(triggerAutoBackup = true) {
 
   if (triggerAutoBackup) {
     if (backupConfig.frequency === 'on_change') {
-      createSnapshot('Otomatis (Perubahan Data)', false);
+      scheduleAutoSnapshotOnChange();
     }
     scheduleFsAutoBackup();
     scheduleCloudAutoPush();
@@ -1424,6 +1424,37 @@ function persistState(triggerAutoBackup = true) {
       NativeBridge.scheduleNotificationSync(1200);
     }
   }
+}
+
+let autoSnapshotDebounceTimer = null;
+function scheduleAutoSnapshotOnChange(delayMs = 900) {
+  if (autoSnapshotDebounceTimer) {
+    clearTimeout(autoSnapshotDebounceTimer);
+  }
+  autoSnapshotDebounceTimer = setTimeout(() => {
+    autoSnapshotDebounceTimer = null;
+    if (backupConfig && backupConfig.frequency === 'on_change' && typeof createSnapshot === 'function') {
+      createSnapshot('Otomatis (Perubahan Data)', false);
+    }
+  }, Math.max(150, delayMs));
+}
+
+function flushPendingAutoSnapshot() {
+  if (!autoSnapshotDebounceTimer) return;
+  clearTimeout(autoSnapshotDebounceTimer);
+  autoSnapshotDebounceTimer = null;
+  if (backupConfig && backupConfig.frequency === 'on_change' && typeof createSnapshot === 'function') {
+    createSnapshot('Otomatis (Perubahan Data)', false);
+  }
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPendingAutoSnapshot();
+  });
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushPendingAutoSnapshot);
 }
 
 // --- CHART INSTANCES ---

@@ -23,30 +23,43 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
 
   sanitizeState();
-  if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.isAndroidNative === 'function' && NativeBridge.isAndroidNative()) {
-    try {
-      await NativeBridge.init();
-    } catch (nativeErr) {
-      console.warn('Gagal menginisialisasi NativeBridge:', nativeErr);
-    }
+  const isAndroidNativeApp = typeof NativeBridge !== 'undefined' && typeof NativeBridge.isAndroidNative === 'function' && NativeBridge.isAndroidNative();
+  if (isAndroidNativeApp && typeof NativeBridge.syncStatusBarTheme === 'function') {
+    NativeBridge.syncStatusBarTheme();
   }
   if (typeof initAllSearchableSelectComboboxes === 'function') initAllSearchableSelectComboboxes();
   if (typeof applyThemeSettings === 'function') applyThemeSettings();
   initPickers();
   initNoteKeydownListener();
   updateCompareSelectors();
-  await initFsAutoBackup();
-  checkPeriodicAutoBackup();
   checkAppLockOnStartup();
   renderAll();
   if (typeof syncNavTabActiveClasses === 'function') syncNavTabActiveClasses(currentActiveTab || 'dashboard');
-  if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.applyPendingLaunchTab === 'function') {
-    NativeBridge.applyPendingLaunchTab();
-  }
-  fetchAppVersionFromSW();
-  checkPostUpdateNotice();
   initSwipeNavigation();
   setupMoneyInputsForNumpad();
+
+  const backgroundStartupTasks = [];
+  if (isAndroidNativeApp) {
+    backgroundStartupTasks.push(
+      NativeBridge.init()
+        .then(() => {
+          if (typeof NativeBridge.applyPendingLaunchTab === 'function') {
+            NativeBridge.applyPendingLaunchTab();
+          }
+        })
+        .catch((nativeErr) => {
+          console.warn('Gagal menginisialisasi NativeBridge:', nativeErr);
+        })
+    );
+  }
+  backgroundStartupTasks.push(
+    Promise.resolve(initFsAutoBackup()).catch(() => {})
+  );
+  Promise.allSettled(backgroundStartupTasks);
+
+  checkPeriodicAutoBackup();
+  fetchAppVersionFromSW();
+  checkPostUpdateNotice();
   checkDueRecurringNotifications();
   if (typeof checkWeeklyReconcileNotification === 'function') {
     checkWeeklyReconcileNotification();
@@ -185,21 +198,54 @@ function initNoteKeydownListener() {
   });
 }
 
-function renderAll() {
+function renderAll(options = {}) {
+  const forceAll = Boolean(options && options.forceAll);
+  const activeTab = (typeof currentActiveTab !== 'undefined' && currentActiveTab) ? currentActiveTab : 'dashboard';
+
   if (typeof applyThemeSettings === 'function') applyThemeSettings();
   if (typeof applyDashboardLayout === 'function') applyDashboardLayout();
   populateDropdowns();
-  renderDashboard();
-  renderDashboardYearlyChart();
-  renderTransactions();
-  renderAnalysisView();
-  renderBudgets();
-  if (typeof renderCashflowTrendChart === 'function') renderCashflowTrendChart();
-  renderTrendsChart();
-  renderSettings();
-  if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
-  if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
-  if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
+
+  if (forceAll || activeTab === 'dashboard') {
+    renderDashboard();
+    renderDashboardYearlyChart();
+    if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
+    if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
+    if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
+  }
+  if (forceAll || activeTab === 'transactions') {
+    renderTransactions();
+  }
+  if (forceAll || activeTab === 'analysis') {
+    renderAnalysisView();
+  }
+  if (forceAll || activeTab === 'budgets') {
+    renderBudgets();
+  }
+  if (forceAll || activeTab === 'trends') {
+    if (typeof trendAccordionState === 'undefined' || trendAccordionState.source) {
+      if (typeof renderSourceTrendChart === 'function') renderSourceTrendChart();
+    }
+    if (typeof trendAccordionState === 'undefined' || trendAccordionState.cashflow) {
+      if (typeof renderCashflowTrendChart === 'function') renderCashflowTrendChart();
+    }
+    if (typeof trendAccordionState === 'undefined' || trendAccordionState.category) {
+      renderTrendsChart();
+    }
+    if (typeof trendAccordionState === 'undefined' || trendAccordionState.class) {
+      if (typeof renderClassTrendChart === 'function') renderClassTrendChart();
+    }
+    if (typeof trendAccordionState === 'undefined' || trendAccordionState.customParam) {
+      if (typeof renderCustomParamTrendChart === 'function') renderCustomParamTrendChart();
+    }
+  }
+  if (forceAll || activeTab === 'settings') {
+    renderSettings();
+    if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
+    if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
+    if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
+  }
+
   lucide.createIcons();
   setupMoneyInputsForNumpad();
 }

@@ -10,9 +10,10 @@ public class WidgetBootReceiver extends BroadcastReceiver {
         if (context == null || intent == null) return;
         String action = intent.getAction();
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
-                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
+                || Intent.ACTION_TIME_CHANGED.equals(action)) {
             CloudSyncWorker.ensurePeriodicScheduled(context);
-            CloudSyncWorker.triggerImmediateSync(context, false);
+            CloudWidgetSyncHelper.syncFromCloudWithPendingResult(context, goAsync(), false, false);
         }
     }
 }

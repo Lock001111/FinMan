@@ -16,9 +16,22 @@ public class FinTrackAnalysisWidgetProvider extends AppWidgetProvider {
     @Override
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
-        if (intent != null && FinTrackSummaryWidgetProvider.ACTION_SYNC_CLOUD_NOW.equals(intent.getAction())) {
-            CloudWidgetSyncHelper.syncFromCloudAsync(context, true, true);
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (FinTrackSummaryWidgetProvider.ACTION_SYNC_CLOUD_NOW.equals(action)) {
+            CloudSyncWorker.ensurePeriodicScheduled(context);
+            CloudWidgetSyncHelper.syncFromCloudWithPendingResult(context, goAsync(), true, true);
+        } else if (FinTrackSummaryWidgetProvider.ACTION_AUTO_SYNC_TICK.equals(action)) {
+            CloudSyncWorker.ensurePeriodicScheduled(context);
+            CloudWidgetSyncHelper.syncFromCloudWithPendingResult(context, goAsync(), false, false);
         }
+    }
+
+    @Override
+    public void onEnabled(Context context) {
+        super.onEnabled(context);
+        CloudSyncWorker.ensurePeriodicScheduled(context);
+        CloudWidgetSyncHelper.syncFromCloudWithPendingResult(context, goAsync(), false, false);
     }
 
     @Override
@@ -27,12 +40,15 @@ public class FinTrackAnalysisWidgetProvider extends AppWidgetProvider {
             updateAppWidget(context, appWidgetManager, appWidgetId);
         }
         CloudSyncWorker.ensurePeriodicScheduled(context);
-        CloudWidgetSyncHelper.syncFromCloudAsync(context, false, false);
+        CloudWidgetSyncHelper.syncFromCloudWithPendingResult(context, goAsync(), false, false);
     }
 
     @Override
     public void onDeleted(Context context, int[] appWidgetIds) {
         WidgetDataStore.deleteWidgetConfigs(context, appWidgetIds);
+        if (!CloudSyncWorker.hasAnyInstalledWidget(context)) {
+            CloudSyncWorker.cancelInexactScreenWakeSync(context);
+        }
     }
 
     public static void updateAppWidget(Context context, AppWidgetManager mgr, int appWidgetId) {

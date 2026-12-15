@@ -59,13 +59,32 @@ function createSnapshot(triggerType = 'Manual', triggerDownload = false) {
     backupSnapshots.unshift(snapshotItem);
   }
 
+  if (typeof autoSnapshotDebounceTimer !== 'undefined' && autoSnapshotDebounceTimer) {
+    clearTimeout(autoSnapshotDebounceTimer);
+    autoSnapshotDebounceTimer = null;
+  }
+
   backupConfig.lastBackupTime = payload.timestamp;
-  persistState(false);
+  try {
+    localStorage.setItem('vf_backup_config', JSON.stringify(backupConfig));
+    localStorage.setItem('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+  } catch (err) {
+    while (backupSnapshots.length > 0) {
+      backupSnapshots.pop();
+      try {
+        localStorage.setItem('vf_backup_config', JSON.stringify(backupConfig));
+        localStorage.setItem('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+        break;
+      } catch (_) {}
+    }
+  }
 
   if (triggerDownload) {
     downloadBackupFile(payload);
   }
-  renderBackupSettingsView();
+  if (typeof currentActiveTab === 'undefined' || currentActiveTab === 'settings') {
+    renderBackupSettingsView();
+  }
 }
 
 function createManualBackup(downloadFile = true) {

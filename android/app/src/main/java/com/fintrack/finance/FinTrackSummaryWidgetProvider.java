@@ -12,13 +12,34 @@ import org.json.JSONObject;
 
 public class FinTrackSummaryWidgetProvider extends AppWidgetProvider {
     public static final String ACTION_SYNC_CLOUD_NOW = "com.fintrack.finance.ACTION_SYNC_CLOUD_NOW";
+    public static final String ACTION_AUTO_SYNC_TICK = "com.fintrack.finance.ACTION_AUTO_SYNC_TICK";
 
     @Override
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
-        if (intent != null && ACTION_SYNC_CLOUD_NOW.equals(intent.getAction())) {
-            CloudWidgetSyncHelper.syncFromCloudAsync(context, true, true);
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (ACTION_SYNC_CLOUD_NOW.equals(action)) {
+            CloudSyncWorker.ensurePeriodicScheduled(context);
+            CloudWidgetSyncHelper.syncFromCloudWithPendingResult(context, goAsync(), true, true);
+        } else if (ACTION_AUTO_SYNC_TICK.equals(action)) {
+            CloudSyncWorker.ensurePeriodicScheduled(context);
+            CloudWidgetSyncHelper.syncFromCloudWithPendingResult(context, goAsync(), false, false);
         }
+    }
+
+    @Override
+    public void onEnabled(Context context) {
+        super.onEnabled(context);
+        CloudSyncWorker.ensurePeriodicScheduled(context);
+        CloudWidgetSyncHelper.syncFromCloudWithPendingResult(context, goAsync(), false, false);
+    }
+
+    @Override
+    public void onAppWidgetOptionsChanged(Context context, AppWidgetManager appWidgetManager, int appWidgetId, android.os.Bundle newOptions) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions);
+        updateAppWidget(context, appWidgetManager, appWidgetId);
+        CloudSyncWorker.ensurePeriodicScheduled(context);
     }
 
     @Override
@@ -27,12 +48,15 @@ public class FinTrackSummaryWidgetProvider extends AppWidgetProvider {
             updateAppWidget(context, appWidgetManager, appWidgetId);
         }
         CloudSyncWorker.ensurePeriodicScheduled(context);
-        CloudWidgetSyncHelper.syncFromCloudAsync(context, false, false);
+        CloudWidgetSyncHelper.syncFromCloudWithPendingResult(context, goAsync(), false, false);
     }
 
     @Override
     public void onDeleted(Context context, int[] appWidgetIds) {
         WidgetDataStore.deleteWidgetConfigs(context, appWidgetIds);
+        if (!CloudSyncWorker.hasAnyInstalledWidget(context)) {
+            CloudSyncWorker.cancelInexactScreenWakeSync(context);
+        }
     }
 
     public static PendingIntent createTabIntent(Context context, int appWidgetId, int offset, String tab) {

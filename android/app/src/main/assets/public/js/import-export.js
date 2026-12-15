@@ -1287,7 +1287,7 @@ function cleanupPendingExportPreviewUrl() {
   }
 }
 
-function previewDocumentExport() {
+async function previewDocumentExport() {
   const format = document.getElementById('export-target-format')?.value || 'excel';
   const scopeType = document.querySelector('input[name="export-scope-type"]:checked')?.value || 'yearly';
   const layoutMode = document.querySelector('input[name="export-layout-mode"]:checked')?.value || 'standard';
@@ -1295,12 +1295,17 @@ function previewDocumentExport() {
   cleanupPendingExportPreviewUrl();
 
   try {
+    if (format === 'excel' && typeof ensureXlsxLoaded === 'function') {
+      await ensureXlsxLoaded();
+    } else if (format !== 'excel' && typeof ensureJsPdfLoaded === 'function') {
+      await ensureJsPdfLoaded();
+    }
     pendingExportPreviewState = (format === 'excel')
       ? buildExcelExportPackage(scopeType, layoutMode)
       : buildPdfExportPackage(scopeType, layoutMode);
   } catch (err) {
     console.error('Gagal menyusun pratinjau ekspor:', err);
-    showAppAlert('Gagal menyiapkan pratinjau dokumen ekspor. Silakan coba lagi.');
+    showAppAlert('Gagal menyiapkan pratinjau dokumen ekspor. Pastikan perangkat terhubung ke internet lalu coba lagi.');
     return;
   }
 
@@ -1401,7 +1406,7 @@ function renderExportPreviewModal() {
           </div>
           <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
             <span class="text-[10px] text-slate-500 font-semibold block">Versi Sinkron</span>
-            <strong class="text-sm text-slate-900">${escapeHtml(md.meta?.version || 'v1.5.3')}</strong>
+            <strong class="text-sm text-slate-900">${escapeHtml(md.meta?.version || 'v1.5.4')}</strong>
           </div>
         </div>
       `;
@@ -1639,6 +1644,15 @@ async function renderPdfPagesPreview(state) {
 
   const seq = ++pdfPreviewRenderSeq;
   if (zoomLbl) zoomLbl.textContent = `${Math.round(pdfPreviewZoom * 100)}%`;
+
+  if (typeof window.pdfjsLib === 'undefined' && typeof ensurePdfJsLoaded === 'function') {
+    if (pageInfoEl) pageInfoEl.textContent = 'Memuat renderer PDF...';
+    pagesWrap.innerHTML = `<div class="py-12 text-xs text-slate-500 font-semibold">Memuat penampil halaman A4...</div>`;
+    try {
+      await ensurePdfJsLoaded();
+    } catch (_) {}
+    if (seq !== pdfPreviewRenderSeq) return;
+  }
 
   if (typeof window.pdfjsLib === 'undefined') {
     if (pageInfoEl) pageInfoEl.textContent = 'Pratinjau Dokumen PDF (Offline Fallback)';
@@ -1969,6 +1983,9 @@ async function confirmDownloadPreparedExport() {
   if (!state) return;
 
   try {
+    if (state.format === 'excel' && state.workbook && typeof ensureXlsxLoaded === 'function') {
+      await ensureXlsxLoaded();
+    }
     if (typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative()) {
       let binaryData = null;
       if (state.format === 'excel' && state.workbook) {
@@ -2087,7 +2104,7 @@ function onAnalysisExportScopeChange() {
   }
 }
 
-function previewAnalysisDocumentExport() {
+async function previewAnalysisDocumentExport() {
   const format = document.getElementById('ana-export-target-format')?.value || 'excel';
   const scope = document.querySelector('input[name="ana-export-scope"]:checked')?.value || 'month';
   const includeTrends = Boolean(document.getElementById('ana-export-include-trends')?.checked);
@@ -2099,12 +2116,17 @@ function previewAnalysisDocumentExport() {
   cleanupPendingExportPreviewUrl();
 
   try {
+    if (format === 'excel' && typeof ensureXlsxLoaded === 'function') {
+      await ensureXlsxLoaded();
+    } else if (format !== 'excel' && typeof ensureJsPdfLoaded === 'function') {
+      await ensureJsPdfLoaded();
+    }
     pendingExportPreviewState = (format === 'excel')
       ? buildAnalysisExcelPackage(scope, filterPrefix, { includeTrends })
       : buildAnalysisPdfPackage(scope, filterPrefix, { includeTrends });
   } catch (err) {
     console.error('Gagal menyusun pratinjau ekspor analisa:', err);
-    showAppAlert('Gagal menyiapkan pratinjau ekspor analisa. Silakan coba lagi.');
+    showAppAlert('Gagal menyiapkan pratinjau ekspor analisa. Pastikan koneksi internet tersedia lalu coba lagi.');
     return;
   }
 
@@ -6726,8 +6748,11 @@ function handleUnifiedTxImportFile(event) {
     };
     reader.readAsText(file);
   } else {
-    reader.onload = function(evt) {
+    reader.onload = async function(evt) {
       try {
+        if (typeof ensureXlsxLoaded === 'function') {
+          await ensureXlsxLoaded();
+        }
         const data = new Uint8Array(evt.target.result);
         const workbook = XLSX.read(data, { type: 'array' });
         let rawObjectRows = [];
@@ -7195,9 +7220,12 @@ function buildCategoryExcelPackage() {
   };
 }
 
-function exportCategoriesToExcel() {
+async function exportCategoriesToExcel() {
   cleanupPendingExportPreviewUrl();
   try {
+    if (typeof ensureXlsxLoaded === 'function') {
+      await ensureXlsxLoaded();
+    }
     pendingExportPreviewState = buildCategoryExcelPackage();
   } catch (err) {
     console.error('Gagal menyusun pratinjau ekspor kategori:', err);
@@ -7217,8 +7245,11 @@ function importCategoriesFromExcel(e) {
   if (!file) return;
 
   const reader = new FileReader();
-  reader.onload = function(evt) {
+  reader.onload = async function(evt) {
     try {
+      if (typeof ensureXlsxLoaded === 'function') {
+        await ensureXlsxLoaded();
+      }
       const data = new Uint8Array(evt.target.result);
       const workbook = XLSX.read(data, { type: 'array' });
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];

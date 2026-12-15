@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Wallet outline positioned slightly bottom-left so + badge stands out -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M28,17v-3a2,2 0 0,0 -2,-2H9a3.5,3.5 0 0,0 0,7h20a1.5,1.5 0 0,1 1.5,1.5v5.5h-5a3.5,3.5 0 0,0 0,7h5a1.5,1.5 0 0,0 1.5,-1.5v-3.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.6" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M5.5,15.5v19a3,3 0 0,0 3,3h20.5a1.5,1.5 0 0,0 1.5,-1.5v-3.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.6" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M26,29.5m-1.6,0a1.6,1.6 0 1,1 3.2,0a1.6,1.6 0 1,1 -3.2,0" />
+
+    <!-- High-contrast circular + badge at top-right to distinguish from main app icon -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37,12m-9,0a9,9 0 1,1 18,0a9,9 0 1,1 -18,0"
+        android:strokeColor="#047857"
+        android:strokeWidth="1.5" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M37,7.5v9M32.5,12h9"
+        android:strokeColor="#059669"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.8" />
+</vector>
