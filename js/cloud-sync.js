@@ -1114,34 +1114,71 @@ function openSyncBadgeModal() {
   if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
-function saveGdrivePrefs() {
+let gdrivePrefsNativeSyncTimer = null;
+
+function saveGdrivePrefs(options = {}) {
+  const { fromInput = false, fromUserBlur = false } = options || {};
+  const isExplicitFieldEdit = Boolean(fromInput || fromUserBlur);
   const prevClientId = (localStorage.getItem('vf_gdrive_client_id') || '').trim();
   const prevPin = (localStorage.getItem('vf_gdrive_pin_persistent') || '').trim();
   const clientEl = document.getElementById('gdrive-client-id');
   const pinEl = document.getElementById('gdrive-encryption-pin');
-  const clientId = (clientEl ? clientEl.value : prevClientId).trim();
-  const pin = (pinEl ? pinEl.value : prevPin).trim();
-  if (clientId === prevClientId && pin === prevPin) return;
-  localStorage.setItem('vf_gdrive_client_id', clientId);
-  localStorage.setItem('vf_gdrive_pin_persistent', pin);
-  if (pin) {
-    try { sessionStorage.setItem('vf_gdrive_pin', pin); } catch (_) {}
-  } else {
-    try { sessionStorage.removeItem('vf_gdrive_pin'); } catch (_) {}
+  const rawClientVal = clientEl ? String(clientEl.value || '').trim() : prevClientId;
+  const rawPinVal = pinEl ? String(pinEl.value || '').trim() : prevPin;
+
+  const clientId = (!rawClientVal && prevClientId && !isExplicitFieldEdit) ? prevClientId : rawClientVal;
+  // Jangan timpa PIN tersimpan dengan string kosong kecuali user benar-benar menghapus isi input PIN
+  const pin = (!rawPinVal && prevPin && !isExplicitFieldEdit) ? prevPin : rawPinVal;
+  if (pin && pinEl && !pinEl.value) {
+    pinEl.value = pin;
   }
+
+  const changed = clientId !== prevClientId || pin !== prevPin;
+  if (changed) {
+    localStorage.setItem('vf_gdrive_client_id', clientId);
+    localStorage.setItem('vf_gdrive_pin_persistent', pin);
+    if (pin) {
+      localStorage.removeItem('vf_gdrive_pin_explicitly_cleared');
+      try { sessionStorage.setItem('vf_gdrive_pin', pin); } catch (_) {}
+    } else {
+      if (isExplicitFieldEdit) {
+        localStorage.setItem('vf_gdrive_pin_explicitly_cleared', 'true');
+      }
+      try { sessionStorage.removeItem('vf_gdrive_pin'); } catch (_) {}
+    }
+  }
+
+  const explicitPinClear = Boolean(!pin && isExplicitFieldEdit);
   if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.syncCloudConfigNow === 'function') {
-    NativeBridge.syncCloudConfigNow();
+    if (fromInput) {
+      if (gdrivePrefsNativeSyncTimer) clearTimeout(gdrivePrefsNativeSyncTimer);
+      gdrivePrefsNativeSyncTimer = setTimeout(() => {
+        gdrivePrefsNativeSyncTimer = null;
+        NativeBridge.syncCloudConfigNow({ explicitClear: explicitPinClear });
+      }, 450);
+    } else if (changed || explicitPinClear) {
+      if (gdrivePrefsNativeSyncTimer) {
+        clearTimeout(gdrivePrefsNativeSyncTimer);
+        gdrivePrefsNativeSyncTimer = null;
+      }
+      NativeBridge.syncCloudConfigNow({ explicitClear: explicitPinClear });
+    }
   }
+
+  if (!changed) return;
+
   if (clientId !== prevClientId) {
     gdriveTokenClient = null;
     gdriveTokenClientConfigKey = '';
   }
-  if (isGdriveSessionActive()) {
+  if (!fromInput && isGdriveSessionActive()) {
     if (!pin) {
       setSyncBadge('error', 'PIN Cloud Kosong');
     } else if (typeof navigator !== 'undefined' && navigator.onLine) {
       triggerInitialCloudAutoSync();
     }
+  } else if (fromInput && isGdriveSessionActive() && !pin) {
+    setSyncBadge('error', 'PIN Cloud Kosong');
   }
 }
 	
@@ -1640,6 +1677,13 @@ async function flushPendingCloudPush() {
 function loadGdrivePrefs() {
   const clientId = localStorage.getItem('vf_gdrive_client_id') || '';
   const pin = getGdrivePin();
+  if (pin) {
+    if ((localStorage.getItem('vf_gdrive_pin_persistent') || '').trim() !== pin) {
+      localStorage.setItem('vf_gdrive_pin_persistent', pin);
+    }
+    localStorage.removeItem('vf_gdrive_pin_explicitly_cleared');
+    try { sessionStorage.setItem('vf_gdrive_pin', pin); } catch (_) {}
+  }
   setVal('gdrive-client-id', clientId);
   setVal('gdrive-encryption-pin', pin);
 
@@ -1681,7 +1725,7 @@ function loadGdrivePrefs() {
   if (!localStorage.getItem(SYNC_QUEUE_BASELINE_KEY) && !hasPendingCloudChanges() && isGdriveSessionActive()) {
     saveSyncQueueBaseline();
   }
-  if (isGdriveSessionActive() && typeof NativeBridge !== 'undefined' && typeof NativeBridge.syncCloudConfigNow === 'function') {
+  if ((isGdriveSessionActive() || pin) && typeof NativeBridge !== 'undefined' && typeof NativeBridge.syncCloudConfigNow === 'function') {
     NativeBridge.syncCloudConfigNow();
   }
 }
@@ -1798,7 +1842,7 @@ async function disconnectGdrive(showAlert = true) {
   updateGdriveStatusUI(false);
   setSyncBadge('offline');
   if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.syncCloudConfigNow === 'function') {
-    NativeBridge.syncCloudConfigNow();
+    NativeBridge.syncCloudConfigNow({ explicitClear: Boolean(showAlert) });
   }
   if (showAlert) showAppAlert("Koneksi Google Drive diputuskan.");
 }
@@ -2635,6 +2679,7 @@ async function syncUploadToGdrive() {
     showAppAlert("Harap masukkan PIN / Kata Sandi Enkripsi terlebih dahulu!");
     return;
   }
+  saveGdrivePrefs({ fromUserBlur: true });
   const token = await ensureValidGdriveToken();
   if (!token) {
     loginGdrive(async () => {
@@ -2669,6 +2714,7 @@ async function syncDownloadFromGdrive() {
     showAppAlert("Harap masukkan PIN / Kata Sandi Enkripsi Anda untuk membuka data!");
     return;
   }
+  saveGdrivePrefs({ fromUserBlur: true });
   const token = await ensureValidGdriveToken();
   if (!token) {
     loginGdrive(async () => {

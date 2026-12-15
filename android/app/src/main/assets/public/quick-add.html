@@ -1680,7 +1680,7 @@
       const adminFee = currentType === 'transfer' ? parseDots(document.getElementById('admin-fee-input')?.value) : 0;
       const note = (document.getElementById('tx-note-input')?.value || '').trim();
 
-      const mergedTags = ['Widget'];
+      const mergedTags = [];
       activeTemplateTags.forEach(t => {
         if (t && !mergedTags.some(x => x.toLowerCase() === t.toLowerCase())) {
           mergedTags.push(t);

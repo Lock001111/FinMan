@@ -76,18 +76,28 @@ public class FinTrackWidgetBridgePlugin extends Plugin {
     public void syncCloudConfig(PluginCall call) {
         String pin = call.getString("pin", "");
         String email = call.getString("email", "");
+        boolean explicitClear = Boolean.TRUE.equals(call.getBoolean("explicitClear", false));
         long lastModifiedAt = 0L;
         try {
             Double d = call.getDouble("lastModifiedAt", 0d);
             if (d != null && d > 0d) lastModifiedAt = d.longValue();
         } catch (Exception ignored) {}
 
-        WidgetDataStore.saveCloudConfig(getContext(), pin, lastModifiedAt, email);
+        WidgetDataStore.saveCloudConfig(getContext(), pin, lastModifiedAt, email, explicitClear);
         if (pin != null && !pin.trim().isEmpty()) {
             CloudSyncWorker.ensurePeriodicScheduled(getContext());
         }
         JSObject ret = new JSObject();
         ret.put("success", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getCloudConfig(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("pin", WidgetDataStore.getCloudPin(getContext()));
+        ret.put("email", WidgetDataStore.getCloudEmail(getContext()));
+        ret.put("lastModifiedAt", WidgetDataStore.getWidgetLastCloudModifiedAt(getContext()));
         call.resolve(ret);
     }
 

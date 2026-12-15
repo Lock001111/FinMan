@@ -36,10 +36,14 @@ public final class WidgetDataStore {
     }
 
     public static void saveCloudConfig(Context context, String pin, long lastModifiedAt, String email) {
+        saveCloudConfig(context, pin, lastModifiedAt, email, false);
+    }
+
+    public static void saveCloudConfig(Context context, String pin, long lastModifiedAt, String email, boolean explicitClear) {
         SharedPreferences.Editor ed = getPrefs(context).edit();
         if (pin != null && !pin.trim().isEmpty()) {
             ed.putString(KEY_CLOUD_PIN, pin.trim());
-        } else {
+        } else if (explicitClear) {
             ed.remove(KEY_CLOUD_PIN);
         }
         if (email != null && !email.trim().isEmpty()) {

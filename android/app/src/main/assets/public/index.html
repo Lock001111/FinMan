@@ -3044,7 +3044,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-1">
               <div id="gdrive-client-id-wrap">
                 <label class="font-semibold text-slate-700 block mb-1">Google OAuth Client ID:</label>
-                <input type="text" id="gdrive-client-id" placeholder="xxxx.apps.googleusercontent.com" class="w-full h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-blue-500" onchange="saveGdrivePrefs()" />
+                <input type="text" id="gdrive-client-id" placeholder="xxxx.apps.googleusercontent.com" class="w-full h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-blue-500" oninput="saveGdrivePrefs({ fromInput: true })" onchange="saveGdrivePrefs({ fromUserBlur: true })" />
               </div>
               <div id="gdrive-native-auth-note" class="hidden p-2.5 rounded-lg bg-white/90 border border-blue-200/80 text-[11px] text-blue-900 leading-relaxed flex items-start gap-2">
                 <i data-lucide="shield-check" class="w-4 h-4 text-emerald-600 shrink-0 mt-0.5"></i>
@@ -3055,7 +3055,7 @@
               </div>
               <div>
                 <label class="font-semibold text-slate-700 block mb-1">PIN / Kata Sandi Enkripsi (Kunci Brankas):</label>
-                <input type="password" id="gdrive-encryption-pin" placeholder="Masukkan PIN/Password rahasia Anda" class="w-full h-9 border border-slate-300 rounded-lg px-3 bg-white font-semibold text-xs outline-none focus:ring-2 focus:ring-blue-500" onchange="saveGdrivePrefs()" />
+                <input type="password" id="gdrive-encryption-pin" placeholder="Masukkan PIN/Password rahasia Anda" class="w-full h-9 border border-slate-300 rounded-lg px-3 bg-white font-semibold text-xs outline-none focus:ring-2 focus:ring-blue-500" oninput="saveGdrivePrefs({ fromInput: true })" onchange="saveGdrivePrefs({ fromUserBlur: true })" />
               </div>
             </div>
 

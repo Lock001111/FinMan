@@ -277,7 +277,7 @@ public final class CloudWidgetSyncHelper {
                     cleanTx.put("categoryId", "transfer".equals(cleanType) ? "" : raw.optString("categoryId", ""));
                     cleanTx.put("subcategory", "transfer".equals(cleanType) ? "" : raw.optString("subcategory", ""));
                     JSONArray rawTags = raw.optJSONArray("tags");
-                    cleanTx.put("tags", rawTags != null ? rawTags : new JSONArray().put("Widget"));
+                    cleanTx.put("tags", rawTags != null ? rawTags : new JSONArray());
                     cleanTx.put("note", raw.optString("note", ""));
 
                     toPushTxs.add(cleanTx);

@@ -625,29 +625,68 @@
     };
   }
 
-  async function syncCloudConfigNow() {
+  async function restoreCloudConfigFromNative() {
+    if (!isAndroidNative()) return false;
+    const bridge = getPlugin('FinTrackWidgetBridge');
+    if (!bridge || typeof bridge.getCloudConfig !== 'function') return false;
+    try {
+      const manualLogout = localStorage.getItem('vf_gdrive_manual_logout') === 'true';
+      const explicitlyCleared = localStorage.getItem('vf_gdrive_pin_explicitly_cleared') === 'true';
+      const existingPin = (localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+      const existingEmail = (localStorage.getItem('vf_gdrive_owner_email') || '').trim().toLowerCase();
+      if (existingPin && existingEmail) return false;
+
+      const cfg = await bridge.getCloudConfig();
+      if (!cfg) return false;
+      let restored = false;
+      const nativePin = String(cfg.pin || '').trim();
+      const nativeEmail = String(cfg.email || '').trim().toLowerCase();
+
+      if (!existingPin && !manualLogout && !explicitlyCleared && nativePin) {
+        localStorage.setItem('vf_gdrive_pin_persistent', nativePin);
+        try { sessionStorage.setItem('vf_gdrive_pin', nativePin); } catch (_) {}
+        const pinEl = document.getElementById('gdrive-encryption-pin');
+        if (pinEl && !pinEl.value) pinEl.value = nativePin;
+        restored = true;
+      }
+      if (!existingEmail && !manualLogout && nativeEmail) {
+        localStorage.setItem('vf_gdrive_owner_email', nativeEmail);
+        restored = true;
+      }
+      if (restored && typeof loadGdrivePrefs === 'function') {
+        loadGdrivePrefs();
+      }
+      return restored;
+    } catch (err) {
+      console.warn('Gagal memulihkan konfigurasi cloud dari native:', err);
+      return false;
+    }
+  }
+
+  async function syncCloudConfigNow(options = {}) {
     if (!isAndroidNative()) return false;
     const bridge = getPlugin('FinTrackWidgetBridge');
     if (!bridge) return false;
     try {
-      const sessionActive = typeof isGdriveSessionActive === 'function'
-        ? isGdriveSessionActive()
-        : Boolean(localStorage.getItem('vf_gdrive_session_last_active'));
+      const explicitClear = Boolean(options && options.explicitClear);
       const pin = typeof getGdrivePin === 'function'
         ? getGdrivePin()
         : (localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
       const ownerEmail = typeof getGdriveOwnerEmail === 'function'
         ? getGdriveOwnerEmail()
         : (localStorage.getItem('vf_gdrive_owner_email') || '').trim().toLowerCase();
-      if (sessionActive && pin && typeof bridge.syncCloudConfig === 'function') {
+
+      if (explicitClear && typeof bridge.clearCloudConfig === 'function' && (!pin || localStorage.getItem('vf_gdrive_manual_logout') === 'true')) {
+        await bridge.clearCloudConfig();
+        return true;
+      }
+
+      if (pin && typeof bridge.syncCloudConfig === 'function') {
         const lastMod = parseInt(
           localStorage.getItem('vf_last_cloud_file_modified_at') || localStorage.getItem('vf_last_sync_timestamp') || '0',
           10
         ) || 0;
-        await bridge.syncCloudConfig({ pin, lastModifiedAt: lastMod, email: ownerEmail });
-        return true;
-      } else if (typeof bridge.clearCloudConfig === 'function') {
-        await bridge.clearCloudConfig();
+        await bridge.syncCloudConfig({ pin, lastModifiedAt: lastMod, email: ownerEmail, explicitClear: false });
         return true;
       }
     } catch (err) {
@@ -719,7 +758,7 @@
           toAccountId: cleanType === 'transfer' ? (raw.toAccountId ? String(raw.toAccountId) : null) : null,
           categoryId: cleanType === 'transfer' ? '' : String(raw.categoryId || ''),
           subcategory: cleanType === 'transfer' ? '' : String(raw.subcategory || ''),
-          tags: Array.isArray(raw.tags) ? raw.tags : ['Widget'],
+          tags: Array.isArray(raw.tags) ? raw.tags : [],
           note: String(raw.note || '')
         };
 
@@ -1149,11 +1188,12 @@
     } catch (_) {}
 
     const bridge = getPlugin('FinTrackWidgetBridge');
-    const [launchRes, importedCount] = await Promise.all([
+    const [launchRes, importedCount, restoredCloudCfg] = await Promise.all([
       bridge && typeof bridge.getLaunchTab === 'function'
         ? bridge.getLaunchTab().catch(() => null)
         : Promise.resolve(null),
       drainPendingWidgetTransactions({ skipRender: true, silent: true }).catch(() => 0),
+      restoreCloudConfigFromNative().catch(() => false),
       syncStatusBarTheme(),
       hideSplashIfReady()
     ]);
@@ -1163,6 +1203,9 @@
     }
     if (importedCount > 0 && typeof renderAll === 'function') {
       renderAll();
+    }
+    if (restoredCloudCfg && typeof triggerInitialCloudAutoSync === 'function') {
+      triggerInitialCloudAutoSync();
     }
 
     if (!nativeListenersInitialized) {
@@ -1257,6 +1300,7 @@
     saveAndShareExportFile,
     writeNativeAutoBackup,
     buildWidgetSnapshotPayload,
+    restoreCloudConfigFromNative,
     syncCloudConfigNow,
     syncWidgetSnapshotNow,
     scheduleWidgetSync,
