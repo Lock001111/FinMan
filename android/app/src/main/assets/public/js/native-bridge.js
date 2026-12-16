@@ -1048,6 +1048,252 @@
     return candidates[0];
   }
 
+  let apkDownloadState = {
+    status: 'idle',
+    isDownloading: false,
+    progressPct: 0,
+    downloadedBytes: 0,
+    totalBytes: -1,
+    speedBps: 0,
+    fileName: '',
+    filePath: '',
+    tag: '',
+    error: '',
+    canInstall: true
+  };
+
+  function formatApkBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '0 B';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function applyApkDownloadStatus(nextState) {
+    if (!nextState || typeof nextState !== 'object') return;
+    apkDownloadState = {
+      status: String(nextState.status || 'idle'),
+      isDownloading: Boolean(nextState.isDownloading),
+      progressPct: Math.max(0, Math.min(100, parseInt(nextState.progressPct, 10) || 0)),
+      downloadedBytes: Number(nextState.downloadedBytes) || 0,
+      totalBytes: Number(nextState.totalBytes ?? -1),
+      speedBps: Number(nextState.speedBps) || 0,
+      fileName: String(nextState.fileName || ''),
+      filePath: String(nextState.filePath || ''),
+      tag: String(nextState.tag || ''),
+      error: String(nextState.error || ''),
+      canInstall: nextState.canInstall !== false
+    };
+    renderApkDownloadUI();
+  }
+
+  function renderApkDownloadUI() {
+    const actionWrap = document.getElementById('android-apk-download-wrap');
+    if (!actionWrap) return;
+
+    const release = cachedLatestApkRelease;
+    if (!release || (!release.hasNewer && !apkDownloadState.isDownloading) || !release.downloadUrl) {
+      actionWrap.classList.add('hidden');
+      return;
+    }
+
+    actionWrap.classList.remove('hidden');
+
+    const fileTitleEl = document.getElementById('android-apk-file-title');
+    const sizeSubEl = document.getElementById('android-apk-size-subtitle');
+    const badgeEl = document.getElementById('android-apk-state-badge');
+    const progWrap = document.getElementById('android-apk-progress-wrap');
+    const progBar = document.getElementById('android-apk-progress-bar');
+    const progDetail = document.getElementById('android-apk-progress-detail');
+    const progPct = document.getElementById('android-apk-progress-pct');
+    const btnInApp = document.getElementById('btn-android-apk-inapp');
+    const lblInApp = document.getElementById('android-apk-download-label');
+    const btnCancel = document.getElementById('btn-android-apk-cancel');
+    const btnPerm = document.getElementById('btn-android-apk-perm');
+    const linkBrowser = document.getElementById('btn-android-apk-download');
+
+    if (fileTitleEl) fileTitleEl.textContent = release.apkName || `FinTrack-${release.tag}.apk`;
+    if (linkBrowser) {
+      linkBrowser.setAttribute('href', release.downloadUrl);
+      linkBrowser.setAttribute('download', release.apkName || 'FinTrack.apk');
+    }
+
+    const st = apkDownloadState.status;
+    const matchesCurrentTag = !apkDownloadState.tag || apkDownloadState.tag === release.tag;
+    const activeStatus = matchesCurrentTag ? st : 'idle';
+
+    if (activeStatus === 'downloading') {
+      if (badgeEl) {
+        badgeEl.textContent = 'Mengunduh';
+        badgeEl.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 shrink-0';
+      }
+      if (sizeSubEl) {
+        sizeSubEl.textContent = `Versi ${release.tag} • Mengunduh paket instalasi langsung di aplikasi...`;
+      }
+      if (progWrap) progWrap.classList.remove('hidden');
+      const pct = apkDownloadState.totalBytes > 0 ? apkDownloadState.progressPct : 0;
+      if (progBar) progBar.style.width = `${apkDownloadState.totalBytes > 0 ? pct : 35}%`;
+      if (progPct) progPct.textContent = apkDownloadState.totalBytes > 0 ? `${pct}%` : formatApkBytes(apkDownloadState.downloadedBytes);
+      if (progDetail) {
+        const downloadedTxt = formatApkBytes(apkDownloadState.downloadedBytes);
+        const totalTxt = apkDownloadState.totalBytes > 0 ? ` / ${formatApkBytes(apkDownloadState.totalBytes)}` : '';
+        const speedTxt = apkDownloadState.speedBps > 0 ? ` • ${formatApkBytes(apkDownloadState.speedBps)}/dtk` : '';
+        progDetail.textContent = `Terunduh ${downloadedTxt}${totalTxt}${speedTxt}`;
+      }
+      if (btnInApp) btnInApp.disabled = true;
+      if (lblInApp) lblInApp.textContent = apkDownloadState.totalBytes > 0 ? `Mengunduh (${pct}%)` : 'Mengunduh...';
+      if (btnCancel) btnCancel.classList.remove('hidden');
+      if (btnPerm) btnPerm.classList.add('hidden');
+    } else if (activeStatus === 'ready') {
+      if (badgeEl) {
+        badgeEl.textContent = 'Siap Dipasang';
+        badgeEl.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 shrink-0';
+      }
+      if (sizeSubEl) {
+        sizeSubEl.textContent = `Berhasil diunduh (${formatApkBytes(apkDownloadState.downloadedBytes || release.apkSize)}).` +
+          (apkDownloadState.canInstall ? ' Ketuk Pasang APK untuk memperbarui.' : ' Aktifkan izin "Pasang aplikasi tidak dikenal" bila diminta sistem.');
+      }
+      if (progWrap) progWrap.classList.remove('hidden');
+      if (progBar) progBar.style.width = '100%';
+      if (progPct) progPct.textContent = '100%';
+      if (progDetail) progDetail.textContent = `Berkas siap: ${apkDownloadState.fileName || release.apkName}`;
+      if (btnInApp) btnInApp.disabled = false;
+      if (lblInApp) lblInApp.textContent = 'Pasang APK Sekarang';
+      if (btnCancel) btnCancel.classList.add('hidden');
+      if (btnPerm) btnPerm.classList.toggle('hidden', apkDownloadState.canInstall);
+    } else if (activeStatus === 'error') {
+      if (badgeEl) {
+        badgeEl.textContent = 'Gagal Unduh';
+        badgeEl.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 shrink-0';
+      }
+      if (sizeSubEl) {
+        sizeSubEl.textContent = `Gagal mengunduh: ${apkDownloadState.error || 'Kesalahan jaringan'}`;
+      }
+      if (progWrap) progWrap.classList.add('hidden');
+      if (btnInApp) btnInApp.disabled = false;
+      if (lblInApp) lblInApp.textContent = 'Coba Unduh Lagi';
+      if (btnCancel) btnCancel.classList.add('hidden');
+      if (btnPerm) btnPerm.classList.add('hidden');
+    } else {
+      if (badgeEl) {
+        badgeEl.textContent = activeStatus === 'cancelled' ? 'Dibatalkan' : 'Tersedia';
+        badgeEl.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0';
+      }
+      if (sizeSubEl) {
+        const sizeNote = release.apkSize > 0 ? ` • Ukuran ${formatApkBytes(release.apkSize)}` : '';
+        sizeSubEl.textContent = `Rilis ${release.tag}${sizeNote} • Siap diunduh langsung di aplikasi`;
+      }
+      if (progWrap) progWrap.classList.add('hidden');
+      if (progBar) progBar.style.width = '0%';
+      if (btnInApp) btnInApp.disabled = false;
+      if (lblInApp) lblInApp.textContent = `Unduh & Pasang ${release.tag}`;
+      if (btnCancel) btnCancel.classList.add('hidden');
+      if (btnPerm) btnPerm.classList.add('hidden');
+    }
+  }
+
+  async function startInAppApkDownload() {
+    if (!isAndroidNative()) return false;
+    const release = cachedLatestApkRelease;
+    if (!release || !release.downloadUrl) {
+      if (typeof showAppAlert === 'function') {
+        showAppAlert('Silakan klik "Cek Update APK" terlebih dahulu.');
+      }
+      return false;
+    }
+
+    const bridge = getPlugin('FinTrackWidgetBridge');
+    const isApkDirect = /\.apk(\?|$)/i.test(release.downloadUrl);
+    if (!bridge || typeof bridge.downloadApk !== 'function' || !isApkDirect) {
+      const a = document.createElement('a');
+      a.href = release.downloadUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return true;
+    }
+
+    try {
+      const res = await bridge.downloadApk({
+        url: release.downloadUrl,
+        fileName: release.apkName || `FinTrack-${release.tag}.apk`,
+        tag: release.tag || '',
+        autoInstall: true
+      });
+      if (res && res.started === false && res.error) {
+        applyApkDownloadStatus({ ...apkDownloadState, status: 'error', isDownloading: false, error: res.error });
+        if (typeof showAppAlert === 'function') showAppAlert(res.error);
+        return false;
+      }
+      if (res) applyApkDownloadStatus(res);
+      return true;
+    } catch (err) {
+      const msg = err?.message || 'Gagal memulai unduhan APK.';
+      applyApkDownloadStatus({ ...apkDownloadState, status: 'error', isDownloading: false, error: msg });
+      if (typeof showAppAlert === 'function') showAppAlert(msg);
+      return false;
+    }
+  }
+
+  async function cancelInAppApkDownload() {
+    const bridge = getPlugin('FinTrackWidgetBridge');
+    if (bridge && typeof bridge.cancelApkDownload === 'function') {
+      try { await bridge.cancelApkDownload(); } catch (_) {}
+    }
+  }
+
+  async function installDownloadedApk() {
+    const bridge = getPlugin('FinTrackWidgetBridge');
+    if (!bridge || typeof bridge.installDownloadedApk !== 'function') return false;
+    try {
+      const res = await bridge.installDownloadedApk({ filePath: apkDownloadState.filePath || '' });
+      if (res) {
+        applyApkDownloadStatus({ ...apkDownloadState, canInstall: res.canInstall !== false });
+        if (!res.launched && res.error && typeof showAppAlert === 'function') {
+          showAppAlert(res.error);
+        }
+      }
+      return Boolean(res && res.launched);
+    } catch (err) {
+      if (typeof showAppAlert === 'function') {
+        showAppAlert(err?.message || 'Gagal membuka pemasang APK Android.');
+      }
+      return false;
+    }
+  }
+
+  async function openApkInstallPermissionSettings() {
+    const bridge = getPlugin('FinTrackWidgetBridge');
+    if (!bridge || typeof bridge.openInstallPermissionSettings !== 'function') return false;
+    try {
+      const res = await bridge.openInstallPermissionSettings();
+      return Boolean(res && res.opened);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function handleInAppApkAction() {
+    const release = cachedLatestApkRelease;
+    if (apkDownloadState.status === 'ready' && release && apkDownloadState.tag === release.tag) {
+      return installDownloadedApk();
+    }
+    return startInAppApkDownload();
+  }
+
+  async function refreshApkDownloadStatus() {
+    if (!isAndroidNative()) return;
+    const bridge = getPlugin('FinTrackWidgetBridge');
+    if (!bridge || typeof bridge.getApkDownloadStatus !== 'function') return;
+    try {
+      const st = await bridge.getApkDownloadStatus();
+      if (st) applyApkDownloadStatus(st);
+    } catch (_) {}
+  }
+
   async function checkAndroidApkUpdate(silent = true, options = {}) {
     if (!isAndroidNative()) return null;
     const bypassCooldown = Boolean(options && options.bypassCooldown);
@@ -1055,7 +1301,6 @@
     const liveVal = repoInp ? repoInp.value.trim() : '';
     let repo = liveVal ? setAndroidRepoSlug(liveVal) : getAndroidRepoSlug();
     const statusEl = document.getElementById('android-apk-update-status');
-    const actionWrap = document.getElementById('android-apk-download-wrap');
 
     if (!repo || !repo.includes('/')) {
       if (statusEl && !silent) {
@@ -1079,39 +1324,82 @@
     if (statusEl) statusEl.textContent = 'Memeriksa rilis APK terbaru di GitHub...';
 
     try {
-      const headers = {
-        Accept: 'application/vnd.github+json',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        Pragma: 'no-cache'
-      };
-      const cacheBust = `_nocache=${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       let newestFromList = null;
       let latestEndpointRelease = null;
+      let fallbackRelease = null;
+      let usedNativeCheck = false;
 
-      try {
-        const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=20&${cacheBust}`, {
-          headers,
-          cache: 'no-store'
-        });
-        if (listRes.ok) {
-          const listJson = await listRes.json();
-          newestFromList = pickNewestGitHubRelease(listJson);
-        } else if (listRes.status === 404) {
-          throw new Error('HTTP 404');
+      const bridge = getPlugin('FinTrackWidgetBridge');
+      if (bridge && typeof bridge.checkGitHubRelease === 'function') {
+        try {
+          const nativeRes = await bridge.checkGitHubRelease({ repo });
+          if (nativeRes) {
+            usedNativeCheck = true;
+            if (!nativeRes.success) {
+              throw new Error(nativeRes.error || 'Gagal memeriksa rilis GitHub.');
+            }
+            if (nativeRes.releasesJson) {
+              try {
+                const listParsed = JSON.parse(nativeRes.releasesJson);
+                newestFromList = pickNewestGitHubRelease(listParsed);
+              } catch (_) {}
+            }
+            if (nativeRes.latestJson) {
+              try {
+                latestEndpointRelease = JSON.parse(nativeRes.latestJson);
+              } catch (_) {}
+            }
+            if (nativeRes.fallbackReleaseJson) {
+              try {
+                fallbackRelease = JSON.parse(nativeRes.fallbackReleaseJson);
+              } catch (_) {}
+            }
+          }
+        } catch (nativeErr) {
+          if (usedNativeCheck) throw nativeErr;
         }
-      } catch (listErr) {
-        if (String(listErr?.message || '').includes('404')) throw listErr;
       }
 
-      try {
-        const latestRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest?${cacheBust}`, {
-          headers,
-          cache: 'no-store'
-        });
-        if (latestRes.ok) {
-          latestEndpointRelease = await latestRes.json();
+      if (!usedNativeCheck) {
+        // Fallback WebView fetch (tanpa header Cache-Control/Pragma agar tidak ditolak CORS preflight GitHub API)
+        const headers = { Accept: 'application/vnd.github+json' };
+        const cacheBust = `_nocache=${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        let lastErr = null;
+        let sawEmptyArray = false;
+
+        try {
+          const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=20&${cacheBust}`, { headers });
+          if (listRes.ok) {
+            const listJson = await listRes.json();
+            if (Array.isArray(listJson) && listJson.length === 0) sawEmptyArray = true;
+            newestFromList = pickNewestGitHubRelease(listJson);
+          } else {
+            lastErr = new Error(listRes.status === 404 ? `Repositori GitHub (${repo}) tidak ditemukan (HTTP 404).` : `HTTP ${listRes.status}`);
+            if (listRes.status === 404) throw lastErr;
+          }
+        } catch (listErr) {
+          if (String(listErr?.message || '').includes('404')) throw listErr;
+          lastErr = listErr;
         }
-      } catch (_) {}
+
+        try {
+          const latestRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest?${cacheBust}`, { headers });
+          if (latestRes.ok) {
+            latestEndpointRelease = await latestRes.json();
+          } else if (!lastErr && !(sawEmptyArray && latestRes.status === 404)) {
+            lastErr = new Error(`HTTP ${latestRes.status}`);
+          }
+        } catch (latestErr) {
+          if (!lastErr) lastErr = latestErr;
+        }
+
+        if (!newestFromList && !latestEndpointRelease) {
+          if (sawEmptyArray) {
+            throw new Error('Belum ada rilis yang dipublikasikan di repositori ini');
+          }
+          throw (lastErr || new Error('Gagal menghubungi GitHub Releases'));
+        }
+      }
 
       let data = null;
       if (newestFromList && latestEndpointRelease) {
@@ -1119,7 +1407,7 @@
           ? newestFromList
           : latestEndpointRelease;
       } else {
-        data = newestFromList || latestEndpointRelease;
+        data = newestFromList || latestEndpointRelease || fallbackRelease;
       }
 
       if (!data) {
@@ -1145,40 +1433,35 @@
         hasNewer,
         downloadUrl,
         htmlUrl: data.html_url || '',
-        apkName: apkAsset?.name || `FinTrack-${latestTag}.apk`
+        apkName: apkAsset?.name || `FinTrack-${latestTag}.apk`,
+        apkSize: Number(apkAsset?.size) || 0
       };
+
+      await refreshApkDownloadStatus();
 
       if (hasNewer && downloadUrl) {
         if (statusEl) {
           statusEl.textContent = `Versi baru tersedia: ${latestTag} (Terpasang: ${installedVer})`;
         }
-        if (actionWrap) {
-          actionWrap.classList.remove('hidden');
-          const linkBtn = document.getElementById('btn-android-apk-download');
-          if (linkBtn) {
-            linkBtn.setAttribute('href', downloadUrl);
-            linkBtn.setAttribute('download', cachedLatestApkRelease.apkName);
-          }
-          const lbl = document.getElementById('android-apk-download-label');
-          if (lbl) lbl.textContent = `Unduh ${cachedLatestApkRelease.apkName}`;
-        }
+        renderApkDownloadUI();
         if (typeof showAppToast === 'function') {
           showAppToast(
             `Pembaruan APK Tersedia (${latestTag})`,
-            `Versi baru ${cachedLatestApkRelease.apkName} siap dipasang langsung menimpa versi lama tanpa kehilangan data.`,
+            `Versi baru ${cachedLatestApkRelease.apkName} siap diunduh dan dipasang langsung tanpa kehilangan data.`,
             {
               tone: 'emerald',
               duration: 9000,
               dedupeKey: `apk-upd-${latestTag}`,
-              actionLabel: 'Unduh APK',
+              actionLabel: 'Unduh & Pasang',
               onAction: () => {
-                const a = document.createElement('a');
-                a.href = downloadUrl;
-                a.target = '_blank';
-                a.rel = 'noopener noreferrer';
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
+                if (typeof switchTab === 'function') switchTab('settings');
+                setTimeout(() => {
+                  const card = document.getElementById('setting-android-native-card');
+                  if (card && typeof card.scrollIntoView === 'function') {
+                    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }
+                  startInAppApkDownload();
+                }, 150);
               }
             }
           );
@@ -1187,7 +1470,7 @@
         if (statusEl) {
           statusEl.textContent = `Aplikasi sudah paling baru (${installedVer}${latestTag ? ' • Rilis GitHub: ' + latestTag : ''}).`;
         }
-        if (actionWrap) actionWrap.classList.add('hidden');
+        renderApkDownloadUI();
         if (!silent && typeof showAppToast === 'function') {
           showAppToast('Versi Sudah Terbaru', `FinTrack ${installedVer} sudah merupakan versi terbaru.`, { tone: 'emerald', duration: 3500 });
         }
@@ -1238,6 +1521,7 @@
           : 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 shrink-0';
       }
       if (btnNotif) btnNotif.classList.toggle('hidden', granted);
+      renderApkDownloadUI();
     } else {
       if (notifBadge) {
         notifBadge.textContent = 'Khusus APK Android';
@@ -1328,6 +1612,14 @@
     if (!nativeListenersInitialized) {
       nativeListenersInitialized = true;
 
+      if (bridge && typeof bridge.addListener === 'function') {
+        try {
+          bridge.addListener('apkDownloadProgress', (st) => {
+            applyApkDownloadStatus(st);
+          });
+        } catch (_) {}
+      }
+
       const App = getPlugin('App');
       if (App && typeof App.addListener === 'function') {
         App.addListener('backButton', () => {
@@ -1352,6 +1644,7 @@
             if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
             if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
             scheduleNotificationSync(400);
+            refreshApkDownloadStatus();
             if (isAutoApkUpdateCheckEnabled()) {
               checkAndroidApkUpdate(true);
             }
@@ -1398,6 +1691,7 @@
 
     scheduleWidgetSync(200);
     scheduleNotificationSync(800);
+    refreshApkDownloadStatus();
     setTimeout(() => {
       if (isAutoApkUpdateCheckEnabled()) {
         checkAndroidApkUpdate(true, { bypassCooldown: true });
@@ -1435,6 +1729,12 @@
     isAutoApkUpdateCheckEnabled,
     setAutoApkUpdateCheckEnabled,
     checkAndroidApkUpdate,
+    startInAppApkDownload,
+    cancelInAppApkDownload,
+    installDownloadedApk,
+    openApkInstallPermissionSettings,
+    handleInAppApkAction,
+    refreshApkDownloadStatus,
     renderAndroidNativeSettingsUI,
     requestAndroidNotificationPermissionUI
   };

@@ -3349,7 +3349,7 @@
                   APK baru ditandatangani keystore konsisten &amp; ID <code class="font-mono text-[10px]">com.fintrack.finance</code> agar langsung menimpa versi lama tanpa hapus data.
                 </p>
               </div>
-              <div class="space-y-2">
+              <div class="space-y-2.5">
                 <label for="android-github-repo-input" class="text-[11px] font-semibold text-slate-700 block">Repositori GitHub (format: owner/nama-repo):</label>
                 <div class="flex flex-col sm:flex-row gap-2">
                   <input type="text" id="android-github-repo-input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="contoh: username/fintrack-app" onchange="saveAndroidRepoSetting()" class="flex-1 h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-emerald-500" />
@@ -3357,20 +3357,48 @@
                     <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Cek Update APK
                   </button>
                 </div>
-                <label for="android-auto-check-update-chk" class="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
-                  <input type="checkbox" id="android-auto-check-update-chk" onchange="toggleAndroidAutoCheckUpdateSetting(this.checked)" class="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 h-4 w-4 cursor-pointer shrink-0" />
-                  <span class="text-[11px] font-medium text-slate-700 leading-snug">
+                <label for="android-auto-check-update-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="android-auto-check-update-chk" onchange="toggleAndroidAutoCheckUpdateSetting(this.checked)" class="m-0 h-4 w-4 rounded accent-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0" />
+                  <span class="text-[11px] font-semibold text-slate-700 leading-snug">
                     Cek pembaruan versi APK otomatis setiap aplikasi dibuka
                   </span>
                 </label>
-                <p id="android-apk-update-status" class="text-[11px] text-slate-500 font-medium">
+                <p id="android-apk-update-status" class="text-[11px] text-slate-500 font-medium leading-relaxed">
                   Isi nama repositori GitHub untuk memeriksa rilis APK terbaru langsung dari aplikasi.
                 </p>
-                <div id="android-apk-download-wrap" class="hidden pt-1">
-                  <a id="btn-android-apk-download" href="#" target="_blank" rel="noopener noreferrer" class="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
-                    <i data-lucide="download" class="w-3.5 h-3.5"></i>
-                    <span id="android-apk-download-label">Unduh APK Terbaru</span>
-                  </a>
+                <div id="android-apk-download-wrap" class="hidden p-3 rounded-xl bg-white border border-emerald-200/80 space-y-2.5 shadow-2xs">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                      <div id="android-apk-file-title" class="text-xs font-bold text-slate-900 truncate">FinTrack APK Terbaru</div>
+                      <div id="android-apk-size-subtitle" class="text-[10.5px] text-slate-500 font-medium">Siap diunduh &amp; dipasang</div>
+                    </div>
+                    <span id="android-apk-state-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">Tersedia</span>
+                  </div>
+                  <div id="android-apk-progress-wrap" class="hidden space-y-1.5">
+                    <div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                      <div id="android-apk-progress-bar" class="h-full w-0 bg-emerald-600 transition-all duration-150 rounded-full"></div>
+                    </div>
+                    <div class="flex items-center justify-between gap-2 text-[10.5px] font-medium text-slate-600 tabular-nums">
+                      <span id="android-apk-progress-detail">Menyiapkan unduhan...</span>
+                      <span id="android-apk-progress-pct" class="font-bold text-emerald-700 shrink-0">0%</span>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" id="btn-android-apk-inapp" onclick="NativeBridge?.handleInAppApkAction()" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+                      <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                      <span id="android-apk-download-label">Unduh &amp; Pasang APK</span>
+                    </button>
+                    <button type="button" id="btn-android-apk-cancel" onclick="NativeBridge?.cancelInAppApkDownload()" class="hidden h-9 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+                      <i data-lucide="x" class="w-3.5 h-3.5"></i> Batal
+                    </button>
+                    <button type="button" id="btn-android-apk-perm" onclick="NativeBridge?.openApkInstallPermissionSettings()" class="hidden h-9 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+                      <i data-lucide="shield-alert" class="w-3.5 h-3.5"></i> Izin Pasang APK
+                    </button>
+                    <a id="btn-android-apk-download" href="#" target="_blank" rel="noopener noreferrer" class="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+                      <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+                      <span>Browser</span>
+                    </a>
+                  </div>
                 </div>
               </div>
             </div>
