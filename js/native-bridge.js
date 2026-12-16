@@ -598,6 +598,40 @@
       tags: Array.isArray(tpl.tags) ? tpl.tags : []
     }));
 
+    const widgetBills = (typeof recurringBills !== 'undefined' && Array.isArray(recurringBills))
+      ? recurringBills.map(r => {
+          const resolved = typeof resolveRecurringCycleInfo === 'function'
+            ? resolveRecurringCycleInfo(r)
+            : { cycleType: r.cycleType || 'monthly', dueDay: r.dueDay || 1, validityDays: r.validityDays || 30, cycleInterval: r.cycleInterval || 1, dueMonth: r.dueMonth || 1 };
+          const dueDateStr = r.customDueDate || (typeof calcDueDateStr === 'function'
+            ? calcDueDateStr(r.lastPaidDate, resolved.validityDays, resolved.cycleType, resolved.dueDay, resolved.cycleInterval, resolved.dueMonth)
+            : (r.dueDate || ''));
+          return {
+            id: String(r.id),
+            name: String(r.name || ''),
+            amount: parseFloat(r.amount) || 0,
+            categoryId: String(r.categoryId || ''),
+            subcategory: String(r.subcategory || ''),
+            accountId: r.accountId ? String(r.accountId) : '',
+            dueDate: dueDateStr || '',
+            cycleType: resolved.cycleType || 'monthly',
+            lastPaidDate: r.lastPaidDate || ''
+          };
+        })
+      : [];
+
+    const widgetCustomParams = (typeof customParameters !== 'undefined' && Array.isArray(customParameters))
+      ? customParameters.map(cp => ({
+          id: String(cp.id || ''),
+          categoryId: String(cp.categoryId || ''),
+          subcategory: String(cp.subcategory || ''),
+          parameters: Array.isArray(cp.parameters) ? cp.parameters.map(p => {
+            if (typeof p === 'string') return { name: p, unit: '' };
+            return { name: String(p?.name || ''), unit: String(p?.unit || '') };
+          }) : []
+        }))
+      : [];
+
     const globalMask = typeof isGlobalPrivacyActive === 'function'
       ? isGlobalPrivacyActive()
       : Boolean(typeof uiPrefs !== 'undefined' && uiPrefs?.globalPrivacyMasked);
@@ -619,6 +653,8 @@
       transactions: monthTxs.slice(0, 40),
       quickTemplates: widgetTpls,
       topExpenseCategories,
+      recurringBills: widgetBills,
+      customParameters: widgetCustomParams,
       txPreferences: typeof txPreferences !== 'undefined' ? txPreferences : {},
       darkMode: Boolean(typeof uiPrefs !== 'undefined' && uiPrefs?.darkMode),
       privacyMasked: Boolean(globalMask || (typeof isNetWorthHidden !== 'undefined' && isNetWorthHidden)),
@@ -736,6 +772,7 @@
 
       const ackIds = [];
       let addedCount = 0;
+      let recurringUpdatedCount = 0;
 
       for (const raw of pending) {
         if (!raw || !raw.id) continue;
@@ -767,6 +804,40 @@
         existingIds.add(txId);
         existingWidgetIds.add(wId);
         addedCount++;
+
+        // Integrasi Tagihan/Reminder: Majukan jadwal tagihan jika ditandai atau cocok
+        if (cleanType === 'expense' && typeof recurringBills !== 'undefined' && Array.isArray(recurringBills)) {
+          let matchedBill = null;
+          if (raw.payingRecurringBillId) {
+            matchedBill = recurringBills.find(b => String(b.id) === String(raw.payingRecurringBillId));
+          }
+          if (!matchedBill && txObj.categoryId) {
+            const todayD = new Date();
+            todayD.setHours(0, 0, 0, 0);
+            const normSub = String(txObj.subcategory || '').trim().toLowerCase();
+            const candidates = recurringBills.filter(r => {
+              if (String(r.categoryId) !== String(txObj.categoryId)) return false;
+              if (String(r.subcategory || '').trim().toLowerCase() !== normSub) return false;
+              if (Math.abs((parseFloat(r.amount) || 0) - amount) >= 0.01) return false;
+              const resolved = typeof resolveRecurringCycleInfo === 'function' ? resolveRecurringCycleInfo(r) : { cycleType: r.cycleType || 'monthly', dueDay: r.dueDay || 1 };
+              const dueDateStr = r.customDueDate || (typeof calcDueDateStr === 'function'
+                ? calcDueDateStr(r.lastPaidDate, resolved.validityDays, resolved.cycleType, resolved.dueDay, resolved.cycleInterval, resolved.dueMonth)
+                : (r.dueDate || ''));
+              if (!dueDateStr) return false;
+              const dDate = typeof parseLocalDate === 'function' ? parseLocalDate(dueDateStr) : new Date(dueDateStr);
+              const diffDays = Math.round((dDate.getTime() - todayD.getTime()) / 86400000);
+              return diffDays <= 7;
+            });
+            if (candidates.length === 1) {
+              matchedBill = candidates[0];
+            }
+          }
+
+          if (matchedBill && typeof advanceRecurringBillSchedule === 'function') {
+            advanceRecurringBillSchedule(matchedBill, txObj.date, amount, txObj.accountId);
+            recurringUpdatedCount++;
+          }
+        }
       }
 
       if (ackIds.length > 0) {
@@ -777,10 +848,13 @@
         if (typeof persistState === 'function') persistState(true);
         if (!options.skipRender && typeof renderAll === 'function') renderAll();
         if (!options.silent && typeof showAppToast === 'function') {
+          const detail = recurringUpdatedCount > 0
+            ? `${addedCount} transaksi widget disinkronkan & ${recurringUpdatedCount} jadwal tagihan berhasil diperbarui.`
+            : 'Transaksi dari tombol + Catat widget telah disinkronkan ke riwayat FinTrack.';
           showAppToast(
             `${addedCount} Transaksi Widget Masuk`,
-            'Transaksi dari tombol + Catat widget telah disinkronkan ke riwayat FinTrack.',
-            { tone: 'emerald', duration: 4000, dedupeKey: 'widget-drain' }
+            detail,
+            { tone: 'emerald', duration: 4500, dedupeKey: 'widget-drain' }
           );
         }
       }
@@ -926,20 +1000,17 @@
   }
 
   async function resolveInstalledAndroidVersion() {
-    let installedVer = typeof APP_VERSION !== 'undefined' ? String(APP_VERSION).trim() : 'v1.5.0';
     try {
       const App = getPlugin('App');
       if (App && typeof App.getInfo === 'function') {
         const info = await App.getInfo();
         const nativeVer = String(info?.version || '').trim();
         if (nativeVer && parseApkSemver(nativeVer)) {
-          const normalizedNative = nativeVer.startsWith('v') ? nativeVer : `v${nativeVer}`;
-          if (!parseApkSemver(installedVer) || isCandidateReleaseNewer(normalizedNative, installedVer)) {
-            installedVer = normalizedNative;
-          }
+          return nativeVer.startsWith('v') ? nativeVer : `v${nativeVer}`;
         }
       }
     } catch (_) {}
+    let installedVer = typeof APP_VERSION !== 'undefined' ? String(APP_VERSION).trim() : 'v1.5.0';
     return installedVer.startsWith('v') ? installedVer : `v${installedVer}`;
   }
 
@@ -980,7 +1051,9 @@
   async function checkAndroidApkUpdate(silent = true, options = {}) {
     if (!isAndroidNative()) return null;
     const bypassCooldown = Boolean(options && options.bypassCooldown);
-    const repo = getAndroidRepoSlug();
+    const repoInp = document.getElementById('android-github-repo-input');
+    const liveVal = repoInp ? repoInp.value.trim() : '';
+    let repo = liveVal ? setAndroidRepoSlug(liveVal) : getAndroidRepoSlug();
     const statusEl = document.getElementById('android-apk-update-status');
     const actionWrap = document.getElementById('android-apk-download-wrap');
 
@@ -1006,9 +1079,14 @@
     if (statusEl) statusEl.textContent = 'Memeriksa rilis APK terbaru di GitHub...';
 
     try {
-      const headers = { Accept: 'application/vnd.github+json' };
-      const cacheBust = `t=${Date.now()}`;
-      let data = null;
+      const headers = {
+        Accept: 'application/vnd.github+json',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        Pragma: 'no-cache'
+      };
+      const cacheBust = `_nocache=${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      let newestFromList = null;
+      let latestEndpointRelease = null;
 
       try {
         const listRes = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=20&${cacheBust}`, {
@@ -1017,7 +1095,7 @@
         });
         if (listRes.ok) {
           const listJson = await listRes.json();
-          data = pickNewestGitHubRelease(listJson);
+          newestFromList = pickNewestGitHubRelease(listJson);
         } else if (listRes.status === 404) {
           throw new Error('HTTP 404');
         }
@@ -1025,26 +1103,32 @@
         if (String(listErr?.message || '').includes('404')) throw listErr;
       }
 
-      if (!data) {
+      try {
         const latestRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest?${cacheBust}`, {
           headers,
           cache: 'no-store'
         });
-        if (!latestRes.ok) {
-          throw new Error(`HTTP ${latestRes.status}`);
+        if (latestRes.ok) {
+          latestEndpointRelease = await latestRes.json();
         }
-        data = await latestRes.json();
+      } catch (_) {}
+
+      let data = null;
+      if (newestFromList && latestEndpointRelease) {
+        data = isCandidateReleaseNewer(newestFromList.tag_name, latestEndpointRelease.tag_name)
+          ? newestFromList
+          : latestEndpointRelease;
+      } else {
+        data = newestFromList || latestEndpointRelease;
+      }
+
+      if (!data) {
+        throw new Error('Belum ada rilis yang dipublikasikan di repositori ini');
       }
 
       const canonicalMatch = String(data.html_url || '').match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)\//i);
-      if (canonicalMatch && canonicalMatch[1] && canonicalMatch[1] !== repo) {
-        try {
-          localStorage.setItem(DEFAULT_GITHUB_REPO_KEY, canonicalMatch[1]);
-          const repoInp = document.getElementById('android-github-repo-input');
-          if (repoInp && document.activeElement !== repoInp) {
-            repoInp.value = canonicalMatch[1];
-          }
-        } catch (_) {}
+      if (canonicalMatch && canonicalMatch[1] && canonicalMatch[1].toLowerCase() === repo.toLowerCase() && canonicalMatch[1] !== repo) {
+        setAndroidRepoSlug(canonicalMatch[1]);
       }
 
       const latestTag = String(data.tag_name || '').trim();
@@ -1105,7 +1189,7 @@
         }
         if (actionWrap) actionWrap.classList.add('hidden');
         if (!silent && typeof showAppToast === 'function') {
-          showAppToast('Versi Sudah Terbaru', `Anda menggunakan FinTrack ${installedVer}.`, { tone: 'emerald', duration: 3500 });
+          showAppToast('Versi Sudah Terbaru', `FinTrack ${installedVer} sudah merupakan versi terbaru.`, { tone: 'emerald', duration: 3500 });
         }
       }
       return cachedLatestApkRelease;
@@ -1358,8 +1442,10 @@
   if (typeof global.saveAndroidRepoSetting !== 'function') {
     global.saveAndroidRepoSetting = function () {
       const inp = document.getElementById('android-github-repo-input');
-      if (!inp) return;
-      setAndroidRepoSlug(inp.value);
+      const val = inp ? inp.value.trim() : '';
+      if (val) {
+        setAndroidRepoSlug(val);
+      }
     };
   }
   if (typeof global.toggleAndroidAutoCheckUpdateSetting !== 'function') {

@@ -432,6 +432,141 @@
     }
     .btn-save:active { background: var(--emerald-700); transform: scale(0.99); }
 
+    /* Custom Parameters & Recurring Bill Match Cards */
+    .qa-card-box {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-strong);
+      border-radius: 13px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      animation: fadeIn 0.15s ease-out;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(-3px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .recurring-match-box {
+      background: rgba(16, 185, 129, 0.08);
+      border: 1.5px solid var(--emerald-200);
+      border-radius: 13px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      animation: fadeIn 0.15s ease-out;
+    }
+    html.dark .recurring-match-box {
+      background: rgba(5, 150, 105, 0.16);
+      border-color: rgba(16, 185, 129, 0.35);
+    }
+    .qa-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .qa-card-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 800;
+      color: var(--text-primary);
+      min-width: 0;
+    }
+    .qa-badge-pill {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--emerald-100);
+      color: var(--emerald-800);
+      flex-shrink: 0;
+    }
+    html.dark .qa-badge-pill {
+      background: rgba(16, 185, 129, 0.25);
+      color: #6ee7b7;
+    }
+    .qa-badge-pill.warning {
+      background: var(--rose-50);
+      color: var(--rose-700);
+    }
+    html.dark .qa-badge-pill.warning {
+      background: rgba(244, 63, 94, 0.22);
+      color: #fda4af;
+    }
+    .qa-chk-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--emerald-700);
+      cursor: pointer;
+      user-select: none;
+      margin-top: 2px;
+    }
+    html.dark .qa-chk-label {
+      color: #6ee7b7;
+    }
+    .qa-chk-input {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--emerald-600);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .qa-param-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .qa-param-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .qa-param-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .qa-param-input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .qa-param-input {
+      width: 100%;
+      height: 36px;
+      border: 1px solid var(--border-strong);
+      border-radius: 9px;
+      padding: 0 10px;
+      background: var(--bg-input);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 600;
+      outline: none;
+      transition: border-color 0.12s ease, box-shadow 0.12s ease;
+    }
+    .qa-param-input:focus {
+      border-color: var(--emerald-600);
+      box-shadow: 0 0 0 2.5px rgba(5, 150, 105, 0.18);
+    }
+    .qa-param-unit {
+      position: absolute;
+      right: 10px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+
     /* Webapp Parity Floating Bottom-Sheet Numpad */
     .numpad-sheet {
       position: fixed;
@@ -646,6 +781,39 @@
             </div>
             <div id="subcat-chips" class="subcat-chips"></div>
           </div>
+        </div>
+
+        <!-- Parameter Kustom Dinamis (jika subkategori memiliki custom parameters) -->
+        <div id="qa-custom-params-card" class="qa-card-box hidden">
+          <div class="qa-card-head">
+            <div class="qa-card-title-wrap">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="color:var(--emerald-600)">
+                <path d="M12 20v-6M6 20V10M18 20V4"/>
+              </svg>
+              <span>Parameter Kustom: <span id="qa-params-subname" style="font-weight:700"></span></span>
+            </div>
+            <span class="qa-badge-pill">Kustom</span>
+          </div>
+          <div id="qa-custom-params-fields" class="qa-param-grid"></div>
+        </div>
+
+        <!-- Deteksi Tagihan / Reminder Berulang Otomatis (Option 1) -->
+        <div id="qa-recurring-bill-card" class="recurring-match-box hidden">
+          <div class="qa-card-head">
+            <div class="qa-card-title-wrap">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="color:var(--emerald-600)">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+                <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+              </svg>
+              <span>Tagihan Cocok: <span id="qa-recurring-bill-name" style="font-weight:800"></span></span>
+            </div>
+            <span id="qa-recurring-due-badge" class="qa-badge-pill">Jatuh Tempo</span>
+          </div>
+          <div id="qa-recurring-bill-detail" style="font-size:11px; color:var(--text-secondary); line-height:1.35;"></div>
+          <label class="qa-chk-label" for="qa-pay-recurring-chk">
+            <input type="checkbox" id="qa-pay-recurring-chk" class="qa-chk-input" checked />
+            <span>Tandai tagihan ini terbayar &amp; majukan tempo</span>
+          </label>
         </div>
 
         <!-- Catatan -->
@@ -909,6 +1077,9 @@
         if (cnt === targetIdx) { newPos = i + 1; break; }
       }
       try { activeNumpadTarget.setSelectionRange(newPos, newPos); } catch (_) {}
+      if (activeNumpadTarget.id === 'amount-input') {
+        renderQuickAddRecurringMatch();
+      }
     }
 
     function npBackspace() {
@@ -941,12 +1112,18 @@
         if (cnt === targetIdx) { newPos = i + 1; break; }
       }
       try { activeNumpadTarget.setSelectionRange(newPos, newPos); } catch (_) {}
+      if (activeNumpadTarget.id === 'amount-input') {
+        renderQuickAddRecurringMatch();
+      }
     }
 
     function npClear() {
       if (!activeNumpadTarget) return;
       activeNumpadTarget.value = '';
       try { activeNumpadTarget.setSelectionRange(0, 0); } catch (_) {}
+      if (activeNumpadTarget.id === 'amount-input') {
+        renderQuickAddRecurringMatch();
+      }
     }
 
     function requestNativeSoftKeyboard() {
@@ -1293,6 +1470,7 @@
         selectedSubcategory = String(val || '');
         syncComboDisplay('subcat');
         renderSubcategoryChips();
+        updateQuickAddRecurringAndParams();
         if (shouldAdvance) {
           focusNoteInput();
         }
@@ -1417,6 +1595,173 @@
       }, 150);
     }
 
+    // ==================== RECURRING BILLS & CUSTOM PARAMETERS ====================
+    let activeMatchedBill = null;
+
+    function findMatchingRecurringBill() {
+      if (currentType !== 'expense' || !selectedCategoryId) return null;
+      const amt = parseDots(document.getElementById('amount-input')?.value);
+      if (amt <= 0) return null;
+
+      const bills = Array.isArray(snapshot.recurringBills) ? snapshot.recurringBills : [];
+      if (bills.length === 0) return null;
+
+      const normSub = String(selectedSubcategory || '').trim().toLowerCase();
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      const matches = bills.filter(b => {
+        if (String(b.categoryId) !== String(selectedCategoryId)) return false;
+        const bSub = String(b.subcategory || '').trim().toLowerCase();
+        if (bSub !== normSub) return false;
+        const bAmt = parseFloat(b.amount) || 0;
+        if (Math.abs(bAmt - amt) >= 0.01) return false;
+
+        if (b.dueDate) {
+          const parts = String(b.dueDate).slice(0, 10).split('-');
+          if (parts.length === 3) {
+            const dueD = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+            dueD.setHours(0, 0, 0, 0);
+            const diffDays = Math.round((dueD.getTime() - today.getTime()) / 86400000);
+            return diffDays <= 7;
+          }
+        }
+        return true;
+      });
+
+      return matches.length > 0 ? matches[0] : null;
+    }
+
+    function renderQuickAddRecurringMatch() {
+      const card = document.getElementById('qa-recurring-bill-card');
+      const nameEl = document.getElementById('qa-recurring-bill-name');
+      const badgeEl = document.getElementById('qa-recurring-due-badge');
+      const detailEl = document.getElementById('qa-recurring-bill-detail');
+      const chk = document.getElementById('qa-pay-recurring-chk');
+      if (!card) return;
+
+      const bill = findMatchingRecurringBill();
+      activeMatchedBill = bill;
+
+      if (!bill) {
+        card.classList.add('hidden');
+        return;
+      }
+
+      card.classList.remove('hidden');
+      if (nameEl) nameEl.textContent = bill.name || 'Tagihan Rutin';
+
+      let diffDays = null;
+      let dueFormatted = bill.dueDate || '';
+      if (bill.dueDate) {
+        const parts = String(bill.dueDate).slice(0, 10).split('-');
+        if (parts.length === 3) {
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          const dueD = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+          dueD.setHours(0, 0, 0, 0);
+          diffDays = Math.round((dueD.getTime() - today.getTime()) / 86400000);
+          try {
+            dueFormatted = dueD.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+          } catch (_) {}
+        }
+      }
+
+      let badgeText = 'Jatuh Tempo';
+      let isWarning = false;
+      if (diffDays !== null) {
+        if (diffDays < 0) {
+          badgeText = `Lewat ${Math.abs(diffDays)} Hari`;
+          isWarning = true;
+        } else if (diffDays === 0) {
+          badgeText = 'Jatuh Tempo Hari Ini';
+        } else if (diffDays === 1) {
+          badgeText = 'Jatuh Tempo Besok';
+        } else {
+          badgeText = `Tempo: ${dueFormatted}`;
+        }
+      }
+
+      if (badgeEl) {
+        badgeEl.textContent = badgeText;
+        badgeEl.className = 'qa-badge-pill' + (isWarning ? ' warning' : '');
+      }
+
+      if (detailEl) {
+        const cycleLabel = bill.cycleType === 'once' ? '1x Bayar' : (bill.cycleType === 'monthly' ? 'Bulanan' : (bill.cycleType || 'Rutin'));
+        detailEl.textContent = `Nominal pas: Rp ${formatDots(bill.amount)} • Siklus: ${cycleLabel}${dueFormatted ? ' • ' + dueFormatted : ''}`;
+      }
+
+      if (chk) {
+        chk.checked = true;
+      }
+    }
+
+    function findMatchingCustomParamSpec() {
+      if (currentType === 'transfer' || !selectedCategoryId || !selectedSubcategory) return null;
+      const configs = Array.isArray(snapshot.customParameters) ? snapshot.customParameters : [];
+      const cleanCat = String(selectedCategoryId).trim();
+      const cleanSub = String(selectedSubcategory).trim().toLowerCase();
+      const config = configs.find(cp =>
+        String(cp.categoryId) === cleanCat &&
+        String(cp.subcategory || '').trim().toLowerCase() === cleanSub
+      );
+      return (config && Array.isArray(config.parameters) && config.parameters.length > 0) ? config : null;
+    }
+
+    function renderQuickAddCustomParams() {
+      const card = document.getElementById('qa-custom-params-card');
+      const subnameEl = document.getElementById('qa-params-subname');
+      const fieldsEl = document.getElementById('qa-custom-params-fields');
+      if (!card || !fieldsEl) return;
+
+      const config = findMatchingCustomParamSpec();
+      if (!config) {
+        card.classList.add('hidden');
+        fieldsEl.innerHTML = '';
+        return;
+      }
+
+      card.classList.remove('hidden');
+      if (subnameEl) subnameEl.textContent = config.subcategory || selectedSubcategory;
+
+      const existingVals = {};
+      fieldsEl.querySelectorAll('.qa-param-input').forEach(inp => {
+        const k = (inp.getAttribute('data-param-name') || '').trim().toLowerCase();
+        if (k && inp.value) existingVals[k] = inp.value;
+      });
+
+      fieldsEl.innerHTML = config.parameters.map(p => {
+        const pName = typeof p === 'string' ? p : (p.name || '');
+        const pUnit = typeof p === 'string' ? '' : (p.unit || '');
+        const key = pName.trim().toLowerCase();
+        const val = existingVals[key] || '';
+        return `
+          <div class="qa-param-row">
+            <label class="qa-param-label">
+              <span>${escapeHtml(pName)}</span>
+              ${pUnit ? `<span style="font-size:10px; opacity:0.85">(${escapeHtml(pUnit)})</span>` : ''}
+            </label>
+            <div class="qa-param-input-wrap">
+              <input type="text"
+                class="qa-param-input"
+                data-param-name="${escapeHtml(pName)}"
+                data-param-unit="${escapeHtml(pUnit)}"
+                value="${escapeHtml(val)}"
+                placeholder="Isi ${escapeHtml(pName)}..."
+                autocomplete="off" />
+              ${pUnit ? `<span class="qa-param-unit">${escapeHtml(pUnit)}</span>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function updateQuickAddRecurringAndParams() {
+      renderQuickAddCustomParams();
+      renderQuickAddRecurringMatch();
+    }
+
     // ==================== CATEGORY, SUBCATEGORY & TYPE ====================
     function setAccountSelection(accId) {
       const accs = getActiveAccounts();
@@ -1449,6 +1794,7 @@
       selectedSubcategory = resolvedSub;
       syncComboDisplay('subcat');
       renderSubcategoryChips();
+      updateQuickAddRecurringAndParams();
     }
 
     function renderSubcategoryChips() {
@@ -1486,6 +1832,7 @@
       selectedSubcategory = (selectedSubcategory.toLowerCase() === sub.toLowerCase()) ? '' : sub;
       syncComboDisplay('subcat');
       renderSubcategoryChips();
+      updateQuickAddRecurringAndParams();
       if (selectedSubcategory && qaAutoAdvanceActive) {
         focusNoteInput();
       }
@@ -1514,6 +1861,7 @@
         renderTagsPreview();
         applyDefaultPreferencesForType(currentType);
       }
+      updateQuickAddRecurringAndParams();
     }
 
     function applyDefaultPreferencesForType(type) {
@@ -1621,6 +1969,7 @@
       if (noteInp) {
         noteInp.value = String(tpl.note || tpl.name || '');
       }
+      updateQuickAddRecurringAndParams();
     }
 
     // ==================== SUBMIT & CLOSE ====================
@@ -1678,7 +2027,38 @@
       const toAccObj = currentType === 'transfer' ? accs.find(a => String(a.id) === selectedToAccountId) : null;
       const catObj = currentType !== 'transfer' ? cats.find(c => String(c.id) === selectedCategoryId) : null;
       const adminFee = currentType === 'transfer' ? parseDots(document.getElementById('admin-fee-input')?.value) : 0;
-      const note = (document.getElementById('tx-note-input')?.value || '').trim();
+      
+      // Kumpulkan nilai parameter kustom jika ada
+      const paramLines = [];
+      if (currentType !== 'transfer') {
+        const paramInputs = document.querySelectorAll('#qa-custom-params-fields .qa-param-input');
+        const seenParamKeys = new Set();
+        paramInputs.forEach(inp => {
+          const pName = (inp.getAttribute('data-param-name') || '').trim();
+          const pUnit = (inp.getAttribute('data-param-unit') || '').trim();
+          const pVal = inp.value.trim();
+          const key = pName.toLowerCase();
+          if (pName && pVal && !seenParamKeys.has(key)) {
+            seenParamKeys.add(key);
+            paramLines.push(`• ${pName}: ${pVal}${pUnit ? ' ' + pUnit : ''}`);
+          }
+        });
+      }
+
+      const rawNote = (document.getElementById('tx-note-input')?.value || '').trim();
+      let finalNote = rawNote;
+      if (paramLines.length > 0) {
+        finalNote = rawNote ? `${rawNote}\n${paramLines.join('\n')}` : paramLines.join('\n');
+      }
+
+      // Periksa apakah tagihan matching dipilih untuk dibayar
+      let payingBillId = '';
+      let payingBillName = '';
+      const payChk = document.getElementById('qa-pay-recurring-chk');
+      if (currentType === 'expense' && payChk && payChk.checked && activeMatchedBill) {
+        payingBillId = String(activeMatchedBill.id);
+        payingBillName = String(activeMatchedBill.name || '');
+      }
 
       const mergedTags = [];
       activeTemplateTags.forEach(t => {
@@ -1706,7 +2086,9 @@
         categoryName: currentType === 'transfer' ? 'Transfer' : (catObj ? catObj.name : 'Kategori'),
         subcategory: currentType === 'transfer' ? '' : selectedSubcategory,
         tags: mergedTags,
-        note: note
+        note: finalNote,
+        payingRecurringBillId: payingBillId || null,
+        payingRecurringBillName: payingBillName || null
       };
 
       if (window.AndroidQuickAdd && typeof window.AndroidQuickAdd.saveTransaction === 'function') {

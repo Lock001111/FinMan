@@ -346,6 +346,34 @@ public final class WidgetDataStore {
                 }
                 snap.put("topExpenseCategories", sortedCats);
             }
+
+            // Update recurringBills in snapshot if paid
+            String payingBillId = txObj.optString("payingRecurringBillId", "");
+            JSONArray bills = snap.optJSONArray("recurringBills");
+            if (bills != null && bills.length() > 0 && "expense".equals(type)) {
+                JSONArray nextBills = new JSONArray();
+                for (int i = 0; i < bills.length(); i++) {
+                    JSONObject b = bills.optJSONObject(i);
+                    if (b == null) continue;
+                    boolean isMatch = !payingBillId.isEmpty() && payingBillId.equals(b.optString("id", ""));
+                    if (!isMatch && payingBillId.isEmpty() && catId != null && !catId.isEmpty()) {
+                        String bCat = b.optString("categoryId", "");
+                        String bSub = b.optString("subcategory", "").trim();
+                        double bAmt = b.optDouble("amount", 0d);
+                        if (catId.equals(bCat) && subcat.trim().equalsIgnoreCase(bSub) && Math.abs(bAmt - amount) < 0.01) {
+                            isMatch = true;
+                        }
+                    }
+                    if (isMatch) {
+                        if ("once".equals(b.optString("cycleType", ""))) {
+                            continue;
+                        }
+                        b.put("lastPaidDate", txDate);
+                    }
+                    nextBills.put(b);
+                }
+                snap.put("recurringBills", nextBills);
+            }
         } catch (Exception ignored) {}
     }
 
