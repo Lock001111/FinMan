@@ -11,6 +11,6 @@
     <string name="widget_tx_desc">Daftar transaksi terbaru pada siklus bulan berjalan beserta tombol + Catat transaksi instan.</string>
     <string name="widget_analysis_name">FinTrack Analisa Transaksi</string>
     <string name="widget_analysis_desc">Rasio pengeluaran, rata-rata harian, top kategori bulan ini, dan tombol + Catat cepat.</string>
-    <string name="widget_quick_add_name">FinTrack Catat Cepat (1x1)</string>
-    <string name="widget_quick_add_desc">Tombol pintas 1x1 untuk langsung membuka pop-up catat transaksi cepat.</string>
+    <string name="widget_quick_add_name">FinTrack Catat Cepat (2x1)</string>
+    <string name="widget_quick_add_desc">Tombol pintas 2x1 dengan nama FinTrack untuk langsung membuka pop-up catat transaksi cepat.</string>
 </resources>

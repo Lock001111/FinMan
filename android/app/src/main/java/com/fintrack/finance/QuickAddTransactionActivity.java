@@ -109,6 +109,12 @@ public class QuickAddTransactionActivity extends AppCompatActivity {
                             toAccName,
                             catName
                     );
+                    NativeNotificationHelper.checkAndNotifyBudgetThreshold(
+                            QuickAddTransactionActivity.this,
+                            WidgetDataStore.loadSnapshot(QuickAddTransactionActivity.this),
+                            txObj,
+                            catName
+                    );
                     CloudSyncWorker.triggerImmediateSync(getApplicationContext(), true);
                     Toast.makeText(getApplicationContext(), "Transaksi dicatat ke FinTrack", Toast.LENGTH_SHORT).show();
                     closeHeadless();

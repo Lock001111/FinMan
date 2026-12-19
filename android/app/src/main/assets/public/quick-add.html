@@ -650,6 +650,18 @@
       box-shadow: 0 4px 12px rgba(5, 150, 105, 0.3);
     }
     .np-key.done:active { background: var(--emerald-700); }
+
+    /* Utility classes replacing inline styles */
+    .qa-icon-shrink { flex-shrink: 0; }
+    .qa-icon-emerald { color: var(--emerald-600); flex-shrink: 0; }
+    .qa-stack-lg { display: flex; flex-direction: column; gap: 12px; }
+    .qa-stack-md { display: flex; flex-direction: column; gap: 10px; }
+    .qa-param-subname { font-weight: 700; }
+    .qa-bill-name { font-weight: 800; }
+    .qa-bill-detail { font-size: 11px; color: var(--text-secondary); line-height: 1.35; }
+    .numpad-title-row { display: flex; align-items: center; gap: 8px; }
+    .combo-label-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .qa-param-unit-hint { font-size: 10px; opacity: 0.85; }
   </style>
 </head>
 <body>
@@ -680,7 +692,7 @@
       <div id="modal-body-scroll" class="modal-body">
         <!-- Inline Error Banner (Zero window.alert) -->
         <div id="qa-error-banner" class="error-banner hidden" role="alert">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="qa-icon-shrink">
             <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
           </svg>
           <span id="qa-error-text"></span>
@@ -728,7 +740,7 @@
         </div>
 
         <!-- Rekening Tujuan & Biaya Admin (Transfer Only) -->
-        <div id="transfer-target-wrap" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+        <div id="transfer-target-wrap" class="qa-stack-lg hidden">
           <div class="field-group">
             <label class="field-label" for="to-acc-search-input">Rekening Tujuan Transfer</label>
             <div class="combo-wrap" id="wrap-toAcc">
@@ -753,7 +765,7 @@
         </div>
 
         <!-- Kategori & Subkategori (Infield Search + Enter Auto-Advance) -->
-        <div id="cat-subcat-wrap" style="display:flex; flex-direction:column; gap:10px;">
+        <div id="cat-subcat-wrap" class="qa-stack-md">
           <div class="field-group">
             <label class="field-label" for="cat-search-input">Kategori</label>
             <div class="combo-wrap" id="wrap-cat">
@@ -787,10 +799,10 @@
         <div id="qa-custom-params-card" class="qa-card-box hidden">
           <div class="qa-card-head">
             <div class="qa-card-title-wrap">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="color:var(--emerald-600)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" class="qa-icon-emerald">
                 <path d="M12 20v-6M6 20V10M18 20V4"/>
               </svg>
-              <span>Parameter Kustom: <span id="qa-params-subname" style="font-weight:700"></span></span>
+              <span>Parameter Kustom: <span id="qa-params-subname" class="qa-param-subname"></span></span>
             </div>
             <span class="qa-badge-pill">Kustom</span>
           </div>
@@ -801,15 +813,15 @@
         <div id="qa-recurring-bill-card" class="recurring-match-box hidden">
           <div class="qa-card-head">
             <div class="qa-card-title-wrap">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="color:var(--emerald-600)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" class="qa-icon-emerald">
                 <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
                 <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
               </svg>
-              <span>Tagihan Cocok: <span id="qa-recurring-bill-name" style="font-weight:800"></span></span>
+              <span>Tagihan Cocok: <span id="qa-recurring-bill-name" class="qa-bill-name"></span></span>
             </div>
             <span id="qa-recurring-due-badge" class="qa-badge-pill">Jatuh Tempo</span>
           </div>
-          <div id="qa-recurring-bill-detail" style="font-size:11px; color:var(--text-secondary); line-height:1.35;"></div>
+          <div id="qa-recurring-bill-detail" class="qa-bill-detail"></div>
           <label class="qa-chk-label" for="qa-pay-recurring-chk">
             <input type="checkbox" id="qa-pay-recurring-chk" class="qa-chk-input" checked />
             <span>Tandai tagihan ini terbayar &amp; majukan tempo</span>
@@ -844,7 +856,7 @@
   <!-- Webapp Parity In-App Numpad Bottom Sheet -->
   <div id="qa-inapp-numpad" class="numpad-sheet hidden">
     <div class="numpad-topbar">
-      <div style="display:flex; align-items:center; gap:8px;">
+      <div class="numpad-title-row">
         <button type="button" onclick="closeNumpad(true)" class="numpad-close-btn">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
           <span>Tutup</span>
@@ -1409,13 +1421,12 @@
       dd.innerHTML = items.map((it, idx) => {
         const isSel = it.value === currentVal;
         const isHi = idx === comboState[field].activeIdx;
-        const encVal = encodeURIComponent(it.value);
         return `
-          <button type="button" data-cidx="${idx}"
+          <button type="button" data-cidx="${idx}" data-val="${escapeHtml(it.value)}"
             onpointerdown="event.preventDefault()"
-            onclick="selectComboOption('${field}', decodeURIComponent('${encVal}'), true)"
+            onclick="selectComboOption('${field}', this.getAttribute('data-val'), true)"
             class="combo-item ${isHi ? 'highlighted' : (isSel ? 'selected' : '')}">
-            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(it.label)}</span>
+            <span class="combo-label-ellipsis">${escapeHtml(it.label)}</span>
             ${it.sub ? `<span class="combo-sub">${escapeHtml(it.sub)}</span>` : ''}
           </button>
         `;
@@ -1740,7 +1751,7 @@
           <div class="qa-param-row">
             <label class="qa-param-label">
               <span>${escapeHtml(pName)}</span>
-              ${pUnit ? `<span style="font-size:10px; opacity:0.85">(${escapeHtml(pUnit)})</span>` : ''}
+              ${pUnit ? `<span class="qa-param-unit-hint">(${escapeHtml(pUnit)})</span>` : ''}
             </label>
             <div class="qa-param-input-wrap">
               <input type="text"

@@ -1412,7 +1412,8 @@ function getAccountCurrentBalance(accId) {
   const acc = accounts.find(a => a.id === accId);
   let bal = acc ? (parseFloat(acc.initialBalance) || 0) : 0;
   if (typeof transactions === 'undefined' || !Array.isArray(transactions)) return bal;
-  transactions.forEach(tx => {
+  const effTxs = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions;
+  effTxs.forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
     if (tx.type === 'income' && tx.accountId === accId) bal += amt;

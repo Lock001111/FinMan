@@ -186,7 +186,7 @@ function renderSourceTrendChart() {
       const cutoffDate = p.range.endDate;
       let bal = parseFloat(acc.initialBalance) || 0;
 
-      transactions.forEach(tx => {
+      (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
         if (!tx.date) return;
         const txDate = String(tx.date).slice(0, 10);
         if (txDate <= cutoffDate) {
@@ -394,7 +394,7 @@ function renderCashflowTrendChart() {
 
     let inc = 0;
     let exp = 0;
-    transactions.forEach(tx => {
+    (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
       if (!tx || !tx.date) return;
       if (accFilter !== 'ALL' && tx.accountId !== accFilter) return;
       if (!txMatchesPeriod(tx.date, p.key, paydaySpec)) return;
@@ -527,7 +527,7 @@ function renderCashflowTrendChart() {
         const range = getMonthPeriodMeta(mKey, paydaySpec);
         if (range.startDate > todayStr) continue;
         let mInc = 0, mExp = 0;
-        transactions.forEach(tx => {
+        (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
           if (!tx || !tx.date) return;
           if (accFilter !== 'ALL' && tx.accountId !== accFilter) return;
           if (!txMatchesPeriod(tx.date, mKey, paydaySpec)) return;
@@ -740,7 +740,7 @@ function updateTrendTagDropdown() {
   const prevTag = curTagInput ? curTagInput.value : 'ALL';
   const tagMap = new Map();
 
-  transactions.forEach(tx => {
+  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
     if (!tx || tx.type !== 'expense' || !Array.isArray(tx.tags) || tx.tags.length === 0) return;
     if (catFilter !== 'ALL') {
       const entries = typeof getTxCategoryEntries === 'function' ? getTxCategoryEntries(tx) : [{ categoryId: tx.categoryId }];
@@ -1187,7 +1187,7 @@ function renderStandardTrendsChart() {
       });
     });
 
-    transactions.forEach(tx => {
+    (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
       if (tx.type !== 'expense') return;
       if (accFilter !== 'ALL' && tx.accountId !== accFilter) return;
       getTxCategoryEntries(tx).forEach(en => {
@@ -1206,7 +1206,7 @@ function renderStandardTrendsChart() {
   } else {
     entityNoun = 'Tag';
     const tagMap = new Map();
-    transactions.forEach(tx => {
+    (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
       if (!tx || tx.type !== 'expense' || !Array.isArray(tx.tags) || tx.tags.length === 0) return;
       if (accFilter !== 'ALL' && tx.accountId !== accFilter) return;
       if (catFilter !== 'ALL') {
@@ -1231,7 +1231,7 @@ function renderStandardTrendsChart() {
   // =========================================================================
   // 3. HITUNG NILAI MENTAH PER SLOT & PEMBATASAN TOP 5 + LAINNYA
   // =========================================================================
-  const relevantTxs = transactions.filter(tx => {
+  const relevantTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).filter(tx => {
     if (!tx || tx.type !== 'expense' || !tx.date) return false;
     if (accFilter !== 'ALL' && tx.accountId !== accFilter) return false;
     return true;
@@ -1737,7 +1737,7 @@ function renderComparisonChart() {
     items = categories.filter(c => c.type === 'expense').map(c => ({ id: c.id, name: c.name }));
   } else if (compareEntity === 'tag') {
     const tagMap = new Map();
-    transactions.forEach(t => {
+    (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(t => {
       if (t.type !== 'expense' || !Array.isArray(t.tags)) return;
       if (accFilter !== 'ALL' && t.accountId !== accFilter) return;
       t.tags.forEach(rawTag => {
@@ -1751,7 +1751,7 @@ function renderComparisonChart() {
   } else {
     const subSet = new Set();
     categories.filter(c => c.type === 'expense').forEach(c => (c.subcategories || []).forEach(s => subSet.add(s)));
-    transactions.forEach(t => {
+    (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(t => {
       if (t.type !== 'expense') return;
       if (accFilter !== 'ALL' && t.accountId !== accFilter) return;
       getTxCategoryEntries(t).forEach(en => {
@@ -1772,7 +1772,7 @@ function renderComparisonChart() {
     let sum1 = 0;
     let sum2 = 0;
 
-    transactions.forEach(tx => {
+    (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
       if (tx.type === 'expense' && tx.date) {
         if (accFilter !== 'ALL' && tx.accountId !== accFilter) return;
         const matchesP1 = p1Key && txMatchesPeriod(tx.date, p1Key, paydaySpec);
@@ -2038,7 +2038,7 @@ function updateTrendSubcategoryDropdown() {
     });
   });
 
-  transactions.forEach(tx => {
+  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
     if (tx.type !== 'expense') return;
     getTxCategoryEntries(tx).forEach(en => {
       const sub = (en.subcategory || '').trim();
@@ -2284,7 +2284,7 @@ function renderClassTrendChart() {
       return;
     }
 
-    transactions.forEach(tx => {
+    (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
       if (!tx || !tx.date) return;
       if (!txMatchesPeriod(tx.date, p.key, paydaySpec)) return;
 
@@ -2472,7 +2472,7 @@ function extractCustomParamSeriesData() {
   const seriesMap = new Map();
   const cpConfigs = (typeof customParameters !== 'undefined' && Array.isArray(customParameters)) ? customParameters : [];
 
-  transactions.forEach(tx => {
+  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
     if (!tx || tx.type !== 'expense' || !tx.note || !tx.date) return;
     const txLines = String(tx.note).split(/\r?\n/);
     const parsedParams = [];

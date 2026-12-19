@@ -27,6 +27,9 @@ function buildBackupPayload() {
       deletedTransactions: deletedTransactions,
       reconcileLogs: reconcileLogs,
       txEditLogs: typeof txEditLogs !== 'undefined' ? txEditLogs : [],
+      exclusionConfig: typeof normalizeExclusionConfig === 'function'
+        ? normalizeExclusionConfig(typeof exclusionConfig !== 'undefined' ? exclusionConfig : null)
+        : (typeof exclusionConfig !== 'undefined' ? exclusionConfig : undefined),
       uiPrefs: uiPrefs,
       appLockConfig: typeof normalizeAppLockConfig === 'function'
         ? normalizeAppLockConfig(typeof appLockConfig !== 'undefined' ? appLockConfig : null)
@@ -266,6 +269,11 @@ function executeRestore() {
   }
   if (pendingRestoreData.data.uiPrefs !== undefined) {
     uiPrefs = normalizeUiPrefs(pendingRestoreData.data.uiPrefs);
+  }
+  if (pendingRestoreData.data.exclusionConfig !== undefined && typeof exclusionConfig !== 'undefined') {
+    exclusionConfig = typeof normalizeExclusionConfig === 'function'
+      ? normalizeExclusionConfig(pendingRestoreData.data.exclusionConfig)
+      : pendingRestoreData.data.exclusionConfig;
   }
   if (pendingRestoreData.data.appLockConfig !== undefined && typeof appLockConfig !== 'undefined') {
     appLockConfig = typeof normalizeAppLockConfig === 'function'

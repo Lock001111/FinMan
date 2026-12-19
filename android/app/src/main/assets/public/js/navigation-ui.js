@@ -434,6 +434,9 @@ function switchTab(tabName, isBackNavigation = false) {
   }
   if (tabName === 'settings') {
     renderSettings();
+    if (typeof applySettingExclusionsCollapseUI === 'function') applySettingExclusionsCollapseUI();
+    if (typeof renderGlobalExclusionSettingsUI === 'function') renderGlobalExclusionSettingsUI();
+    if (typeof applySettingsLayout === 'function') applySettingsLayout();
     if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
     if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
     if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();

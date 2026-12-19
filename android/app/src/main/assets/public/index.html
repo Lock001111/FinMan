@@ -22,9 +22,9 @@
     tailwind.config = { darkMode: 'class' };
   </script>
   <!-- Chart.js -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js"></script>
   <!-- Lucide Icons -->
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/lucide@1.94.0/dist/umd/lucide.min.js"></script>
   <!-- SheetJS, jsPDF & PDF.js dimuat malas (on-demand) via ensureXlsxLoaded/ensureJsPdfLoaded/ensurePdfJsLoaded agar startup cepat -->
   <!-- Google Identity Services (OAuth2) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -1350,6 +1350,24 @@
             </button>
           </div>
         </div>
+
+      </div>
+
+      <!-- Dedicated Pengecualian Analisa Container -->
+      <div id="ana-excl-container" class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+          <label for="ana-local-excl-toggle" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 hover:bg-indigo-50/60 hover:border-indigo-200 cursor-pointer select-none transition">
+            <input type="checkbox" id="ana-local-excl-toggle" onchange="toggleAnalysisLocalExclusionEnabled(this.checked)" class="h-4 w-4 accent-indigo-600 rounded" />
+            <span class="text-xs font-bold text-slate-700">Pengecualian Analisa</span>
+          </label>
+          <button type="button" onclick="openAnalysisExclusionModal()" class="h-8 sm:h-9 px-3 text-xs font-bold rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+            <i data-lucide="filter-x" class="w-4 h-4"></i>
+            <span>Atur</span>
+            <span id="ana-local-excl-count-badge" class="hidden min-w-[26px] h-[18px] px-1.5 rounded-full bg-slate-200 text-slate-500 border border-slate-300 text-[10px] font-extrabold inline-flex items-center justify-center">0/0</span>
+          </button>
+        </div>
+
+        <div id="ana-excl-impact-banner" class="hidden p-3 rounded-xl bg-indigo-50/80 border border-indigo-200/80"></div>
       </div>
 
       <!-- Financial Health Cards -->
@@ -1393,9 +1411,9 @@
         </h3>
         
         <div class="w-full bg-slate-100 h-4 rounded-full overflow-hidden flex">
-          <div id="bar-fixed" class="bg-indigo-500 h-full transition-all duration-300" style="width: 0%" data-tooltip="Biaya Tetap"></div>
-          <div id="bar-periodic" class="bg-amber-500 h-full transition-all duration-300" style="width: 0%" data-tooltip="Biaya Berkala"></div>
-          <div id="bar-dynamic" class="bg-rose-500 h-full transition-all duration-300" style="width: 0%" data-tooltip="Biaya Dinamis"></div>
+          <div id="bar-fixed" class="bg-indigo-500 h-full w-0 transition-all duration-300" data-tooltip="Biaya Tetap"></div>
+          <div id="bar-periodic" class="bg-amber-500 h-full w-0 transition-all duration-300" data-tooltip="Biaya Berkala"></div>
+          <div id="bar-dynamic" class="bg-rose-500 h-full w-0 transition-all duration-300" data-tooltip="Biaya Dinamis"></div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
@@ -1633,7 +1651,7 @@
         </div>
 
         <div class="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
-          <div id="emg-fund-progress" class="bg-indigo-600 h-full transition-all duration-500" style="width: 0%"></div>
+          <div id="emg-fund-progress" class="bg-indigo-600 h-full w-0 transition-all duration-500"></div>
         </div>
 
         <div id="ana-upcoming-bills-note" class="hidden text-xs p-3 rounded-xl border border-amber-200 bg-amber-50/70 text-amber-900 flex flex-wrap items-center justify-between gap-2"></div>
@@ -2368,9 +2386,24 @@
 
     <!-- ==================== TAB 6: SETTINGS ==================== -->
     <div id="view-settings" class="hidden space-y-6">
+      <div class="bg-white px-4 py-3 sm:px-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
+        <div class="min-w-0">
+          <h2 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="settings" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+            <span>Pengaturan Aplikasi</span>
+          </h2>
+          <p class="text-[11px] text-slate-500 mt-0.5">Nomor urut mengikuti posisi tampilan dari atas ke bawah. Atur urutan kartu sesuai kebutuhan Anda.</p>
+        </div>
+        <button type="button" onclick="openSettingsLayoutModal()" class="h-9 px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
+          <i data-lucide="layout-grid" class="w-4 h-4"></i>
+          <span>Atur Tata Letak</span>
+        </button>
+      </div>
+
+      <div id="settings-sections-root" class="flex flex-col gap-6">
       
       <!-- 1. MANAGE MONEY SOURCES -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div data-setting-card="accounts" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div id="header-account-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleSettingAccountCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-xl group-hover:bg-emerald-100 transition-colors duration-200 shrink-0">
@@ -2378,7 +2411,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">Rekening & Sumber Dana</h3>
+                <h3 data-base-title="Rekening &amp; Sumber Dana" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">1. Rekening &amp; Sumber Dana</h3>
                 <span id="badge-acc-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Akun</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Kelola rekening bank, e-wallet, dan dompet tunai Anda.</p>
@@ -2467,7 +2500,7 @@
       </div>
 
       <!-- 2. MANAGE CATEGORIES & SUBCATEGORIES -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div data-setting-card="categories" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div id="header-category-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleSettingCategoryCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-indigo-50 text-indigo-700 border border-indigo-200/70 rounded-xl group-hover:bg-indigo-100 transition-colors duration-200 shrink-0">
@@ -2475,7 +2508,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-indigo-700 transition-colors">Kategori & Subkategori Kustom</h3>
+                <h3 data-base-title="Kategori &amp; Subkategori Kustom" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-indigo-700 transition-colors">2. Kategori &amp; Subkategori Kustom</h3>
                 <span id="badge-cat-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Kategori</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Kelola kategori pemasukan & pengeluaran.</p>
@@ -2561,7 +2594,7 @@
       </div>
 
       <!-- 3. PENGINGAT TAGIHAN & SIKLUS BERULANG -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div data-setting-card="recurring" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div id="header-recurring-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleRecurringCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-amber-50 text-amber-700 border border-amber-200/70 rounded-xl group-hover:bg-amber-100 transition-colors duration-200 shrink-0">
@@ -2569,7 +2602,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-amber-700 transition-colors">Pengingat Tagihan (Reminder)</h3>
+                <h3 data-base-title="Pengingat Tagihan (Reminder)" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-amber-700 transition-colors">3. Pengingat Tagihan (Reminder)</h3>
                 <span id="badge-rec-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Reminder</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Pengingat tagihan 1 kali, siklus hari, bulanan, atau tahunan.</p>
@@ -2645,7 +2678,7 @@
       </div>
 
       <!-- 4. PARAMETER KUSTOM PANDUAN CATATAN -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm">
+      <div data-setting-card="custom_params" class="bg-white rounded-2xl border border-slate-200 shadow-sm">
         <div id="header-param-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleCustomParamCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-sky-50 text-sky-700 border border-sky-200/70 rounded-xl group-hover:bg-sky-100 transition-colors duration-200 shrink-0">
@@ -2653,7 +2686,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-sky-700 transition-colors">Parameter Kustom (Panduan Catatan)</h3>
+                <h3 data-base-title="Parameter Kustom (Panduan Catatan)" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-sky-700 transition-colors">4. Parameter Kustom (Panduan Catatan)</h3>
                 <span id="badge-param-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Parameter</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Atur panduan penulisan catatan per subkategori.</p>
@@ -2714,7 +2747,7 @@
       </div>
 
       <!-- 4B. TARGET TABUNGAN (SAVINGS GOALS) -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div data-setting-card="goals" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div id="header-goals-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleSettingGoalsCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-blue-50 text-blue-700 border border-blue-200/70 rounded-xl group-hover:bg-blue-100 transition-colors duration-200 shrink-0">
@@ -2722,7 +2755,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-blue-700 transition-colors">Target Tabungan (Sinking Funds)</h3>
+                <h3 data-base-title="Target Tabungan (Sinking Funds)" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-blue-700 transition-colors">5. Target Tabungan (Sinking Funds)</h3>
                 <span id="badge-goals-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Target</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Rencanakan target tabungan dengan estimasi setoran bulanan.</p>
@@ -2746,7 +2779,7 @@
       </div>
 
       <!-- 4C. ASET INVESTASI & NON-LIKUID -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div data-setting-card="investments" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div id="header-inv-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleSettingInvestmentsCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-violet-50 text-violet-700 border border-violet-200/70 rounded-xl group-hover:bg-violet-100 transition-colors duration-200 shrink-0">
@@ -2754,7 +2787,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-violet-700 transition-colors">Aset Investasi & Non-Likuid</h3>
+                <h3 data-base-title="Aset Investasi &amp; Non-Likuid" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-violet-700 transition-colors">6. Aset Investasi &amp; Non-Likuid</h3>
                 <span id="badge-inv-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Aset</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Lacak Emas, Reksa Dana, Saham, Deposito, Crypto, dan Properti terpisah dari kas harian.</p>
@@ -2786,7 +2819,7 @@
       </div>
 
       <!-- 4D. TEMPLATE TRANSAKSI CEPAT -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div data-setting-card="templates" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div id="header-tpl-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleSettingTemplatesCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-orange-50 text-orange-700 border border-orange-200/70 rounded-xl group-hover:bg-orange-100 transition-colors duration-200 shrink-0">
@@ -2794,7 +2827,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-orange-700 transition-colors">Template Transaksi Cepat</h3>
+                <h3 data-base-title="Template Transaksi Cepat" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-orange-700 transition-colors">7. Template Transaksi Cepat</h3>
                 <span id="badge-tpl-count-header" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">0 Template</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Simpan transaksi rutin dan atur pop-up parameter kustom per masing-masing template.</p>
@@ -2824,14 +2857,14 @@
       </div>
 
       <!-- 5. PREFERENSI FORM TRANSAKSI BARU (IKON SERAGAM & COLLAPSIBLE) -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm">
+      <div data-setting-card="tx_prefs" class="bg-white rounded-2xl border border-slate-200 shadow-sm">
         <div id="header-txpref-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleSettingTxPrefCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-teal-50 text-teal-700 border border-teal-200/70 rounded-xl group-hover:bg-teal-100 transition-colors duration-200 shrink-0">
               <i data-lucide="sparkles" class="w-5 h-5"></i>
             </div>
             <div class="min-w-0 flex-1">
-              <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-teal-700 transition-colors">Preferensi Default Form Transaksi Baru</h3>
+              <h3 data-base-title="Preferensi Default Form Transaksi Baru" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-teal-700 transition-colors">8. Preferensi Default Form Transaksi Baru</h3>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Pilih rekening dan kategori default untuk Pengeluaran, Pemasukan, serta rekening asal &amp; tujuan Transfer.</p>
             </div>
           </div>
@@ -2894,14 +2927,14 @@
       </div>
 
       <!-- 5B. JADWAL GAJIAN / SIKLUS TUTUP BUKU KUSTOM (COLLAPSIBLE) -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div data-setting-card="payday" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div id="header-payday-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleSettingPaydayCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-xl group-hover:bg-emerald-100 transition-colors duration-200 shrink-0">
               <i data-lucide="calendar-clock" class="w-5 h-5"></i>
             </div>
             <div class="min-w-0 flex-1">
-              <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">Jadwal Gajian & Siklus Tutup Buku Kustom</h3>
+              <h3 data-base-title="Jadwal Gajian &amp; Siklus Tutup Buku Kustom" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">9. Jadwal Gajian &amp; Siklus Tutup Buku Kustom</h3>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Atur tanggal tetap atau H-N sebelum akhir bulan untuk Dashboard, Anggaran, dan Analisa.</p>
             </div>
           </div>
@@ -2926,8 +2959,55 @@
         </div>
       </div>
 
+      <!-- 5C. PENGECUALIAN TRANSAKSI (GLOBAL) -->
+      <div data-setting-card="exclusions" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div id="header-exclusions-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingExclusionsCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+            <div class="p-2.5 bg-amber-50 text-amber-700 border border-amber-200/70 rounded-xl group-hover:bg-amber-100 transition-colors duration-200 shrink-0">
+              <i data-lucide="filter-x" class="w-5 h-5"></i>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 data-base-title="Pengecualian Transaksi (Global)" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-amber-700 transition-colors">10. Pengecualian Transaksi (Global)</h3>
+                <span id="set-excl-status-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 whitespace-nowrap shrink-0">Siap • 0 Aturan</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5 truncate">Keluarkan kategori, subkategori, atau transaksi tertentu dari saldo, kekayaan bersih, anggaran, tren &amp; analisa.</p>
+            </div>
+          </div>
+
+          <button type="button" onclick="toggleSettingExclusionsCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-amber-700 hover:bg-amber-50 hover:border-amber-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-exclusions-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <label for="set-excl-enabled-toggle" class="h-9 px-3 rounded-xl bg-white border border-slate-200 inline-flex items-center gap-2 cursor-pointer select-none shadow-2xs">
+              <input type="checkbox" id="set-excl-enabled-toggle" onchange="toggleGlobalExclusionEnabled(this.checked)" class="h-4 w-4 accent-amber-600 rounded" />
+              <span class="text-xs font-bold text-slate-700 whitespace-nowrap">Aktifkan Global</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="setting-exclusions-body" class="p-4 sm:p-6 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-amber-50/60 border border-amber-200/70 text-xs">
+            <span id="set-excl-summary-text" class="text-amber-950 font-medium min-w-0 flex-1">Belum ada kategori, subkategori, atau transaksi yang dikecualikan.</span>
+            <div class="flex items-center gap-2 shrink-0 flex-wrap">
+              <span id="set-excl-count-pill" class="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white border border-amber-200 text-amber-800 whitespace-nowrap">0 Kat • 0 Sub • 0 Tx</span>
+              <button type="button" onclick="openExclusionPickerModal('global')" class="h-8 px-3 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                <span>Tambah</span>
+              </button>
+              <button type="button" id="set-excl-clear-all-btn" onclick="clearAllExclusionRules('global')" data-tooltip="Hapus semua pengecualian" aria-label="Hapus semua pengecualian" class="hidden w-8 h-8 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 inline-flex items-center justify-center shrink-0 transition">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </div>
+
+          <div id="set-excl-selected-list" class="space-y-2 max-h-96 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+
       <!-- 6. KUNCI LAYAR PIN APPLOCK (IKON SERAGAM & COLLAPSIBLE) -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div data-setting-card="applock" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div id="header-applock-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleSettingAppLockCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-rose-50 text-rose-700 border border-rose-200/70 rounded-xl group-hover:bg-rose-100 transition-colors duration-200 shrink-0">
@@ -2935,7 +3015,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-rose-700 transition-colors">Kunci Layar Aplikasi (PIN AppLock)</h3>
+                <h3 data-base-title="Kunci Layar Aplikasi (PIN AppLock)" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-rose-700 transition-colors">11. Kunci Layar Aplikasi (PIN AppLock)</h3>
                 <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0" id="applock-status-badge">Nonaktif</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Kunci otomatis aplikasi saat ditinggal agar data aman dari orang lain.</p>
@@ -2984,7 +3064,7 @@
       </div>
 
       <!-- 7. BACKUP & RESTORE SECTION -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div data-setting-card="backup" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div id="header-backup-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleSettingBackupCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-cyan-50 text-cyan-700 border border-cyan-200/70 rounded-xl group-hover:bg-cyan-100 transition-colors duration-200 shrink-0">
@@ -2992,7 +3072,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-cyan-700 transition-colors">Cadangan & Pemulihan Data (Backup & Restore)</h3>
+                <h3 data-base-title="Cadangan &amp; Pemulihan Data (Backup &amp; Restore)" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-cyan-700 transition-colors">12. Cadangan &amp; Pemulihan Data (Backup &amp; Restore)</h3>
                 <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">Cloud & Lokal</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Cadangkan seluruh transaksi, akun, kategori, dan pengingat ke Google Drive.</p>
@@ -3214,7 +3294,7 @@
       </div>
 
       <!-- 8. BUKU PANDUAN APLIKASI (MANUAL BOOK) -->
-      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div data-setting-card="manual" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div id="header-manual-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleSettingManualCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-xl group-hover:bg-emerald-100 transition-colors duration-200 shrink-0">
@@ -3222,7 +3302,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">Buku Panduan Aplikasi (Manual Book)</h3>
+                <h3 data-base-title="Buku Panduan Aplikasi (Manual Book)" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">13. Buku Panduan Aplikasi (Manual Book)</h3>
                 <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 whitespace-nowrap shrink-0">Visual &amp; PDF</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Panduan bergambar lengkap tiap menu, pop-up &amp; tombol, tur layar langsung, dan ekspor PDF otomatis terbaru.</p>
@@ -3289,7 +3369,7 @@
       </div>
 
       <!-- 9. APLIKASI ANDROID NATIVE, WIDGET & PEMBARUAN APK -->
-      <div id="setting-android-native-card" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+      <div id="setting-android-native-card" data-setting-card="android_native" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div id="header-android-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
           <div onclick="toggleSettingAndroidCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
             <div class="p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-xl group-hover:bg-emerald-100 transition-colors duration-200 shrink-0">
@@ -3297,7 +3377,7 @@
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">Aplikasi Android Native, Widget &amp; Pembaruan APK</h3>
+                <h3 data-base-title="Aplikasi Android Native, Widget &amp; Pembaruan APK" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">14. Aplikasi Android Native, Widget &amp; Pembaruan APK</h3>
                 <span id="android-native-env-badge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0">Mode Browser / Web PWA</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5 truncate">Kontrol izin notifikasi real-time Android, sinkronisasi Widget Layar Utama &amp; pembaruan APK otomatis dari GitHub Releases.</p>
@@ -3406,6 +3486,7 @@
         </div>
       </div>
 
+      </div>
     </div>
   </main>
 
@@ -3421,7 +3502,7 @@
     </button>
     <div class="flex items-center gap-1.5 bg-slate-100/80 px-2.5 py-1 rounded-full border border-slate-200">
       <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-      <span id="app-installed-version">v1.5.6</span>
+      <span id="app-installed-version">v1.5.8</span>
     </div>
   </footer>
 
@@ -4407,6 +4488,31 @@
 
       <!-- Pilihan Tindakan & Tombol Batal -->
       <div class="shrink-0 pt-2 space-y-2 border-t border-slate-100">
+        <div id="conflict-smart-merge-box" class="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-2.5 space-y-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
+                <i data-lucide="git-merge" class="w-3.5 h-3.5 text-indigo-600 shrink-0"></i>
+                <span>Gabung Cerdas (Disarankan)</span>
+              </div>
+              <p id="conflict-smart-merge-summary" class="text-[10px] text-indigo-800/90 leading-snug mt-0.5">
+                Menyimpan transaksi &amp; catatan unik dari kedua perangkat tanpa menghapus data salah satu sisi.
+              </p>
+            </div>
+            <button type="button" id="btn-conflict-smart-merge" onclick="resolveConflictSmartMerge()" class="shrink-0 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded-xl shadow-xs transition whitespace-nowrap">
+              Gabung &amp; Simpan
+            </button>
+          </div>
+          <div id="conflict-tiebreaker-wrap" class="hidden flex items-center justify-between gap-2 pt-1.5 border-t border-indigo-200/70">
+            <label for="conflict-merge-policy" class="text-[10px] font-semibold text-indigo-900">Jika item sama diubah di kedua sisi:</label>
+            <select id="conflict-merge-policy" onchange="onConflictMergePolicyChange()" class="text-[10px] font-bold bg-white border border-indigo-200 rounded-lg px-2 py-1 text-indigo-900 outline-none focus:ring-2 focus:ring-indigo-400/30">
+              <option value="latest">Ambil yang terbaru (otomatis)</option>
+              <option value="local">Utamakan data HP ini (Lokal)</option>
+              <option value="cloud">Utamakan data Cloud (Drive)</option>
+            </select>
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <button type="button" onclick="resolveConflictKeepLocal()" class="w-full text-left p-2.5 border-2 border-emerald-500 bg-emerald-50 hover:bg-emerald-100 rounded-xl transition flex justify-between items-center shadow-xs">
             <div>
@@ -5340,7 +5446,7 @@
   </div>
 
   <!-- TOAST NOTIFIKASI SUKSES PASCA REFRESH -->
-  <div id="toast-update-success" class="fixed top-5 left-1/2 -translate-x-1/2 z-[150] hidden bg-slate-900/95 text-white px-4 py-2.5 rounded-2xl shadow-xl border border-slate-700/80 flex items-center gap-2.5 text-xs backdrop-blur-md transition-all">
+  <div id="toast-update-success" class="fixed top-5 left-1/2 -translate-x-1/2 z-[230] hidden bg-slate-900/95 text-white px-4 py-2.5 rounded-2xl shadow-xl border border-slate-700/80 flex items-center gap-2.5 text-xs backdrop-blur-md transition-all">
     <div class="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></div>
     <span id="toast-update-text">FinTrack berhasil diperbarui ke versi terbaru!</span>
   </div>
@@ -5401,7 +5507,7 @@
   </div>
 
   <!-- LAYAR KUNCI APLIKASI (APP LOCK OVERLAY) -->
-  <div id="app-lock-overlay" class="fixed inset-0 bg-slate-900/95 backdrop-blur-md z-[200] hidden flex items-center justify-center p-4">
+  <div id="app-lock-overlay" class="fixed inset-0 bg-slate-900/95 backdrop-blur-md z-[215] hidden flex items-center justify-center p-4">
     <div class="bg-white rounded-3xl max-w-xs w-full p-6 shadow-2xl text-center space-y-5 border border-slate-100">
       <div class="w-14 h-14 bg-emerald-100 text-emerald-700 rounded-2xl flex items-center justify-center mx-auto shadow-inner">
         <i data-lucide="shield-check" class="w-7 h-7"></i>
@@ -5414,7 +5520,8 @@
 
       <div class="space-y-3">
         <input type="password" id="applock-input-pin" maxlength="6" placeholder="• • • • • •" class="w-full text-center tracking-[0.4em] font-mono text-2xl py-2 px-3 border-2 border-emerald-500 rounded-xl outline-none focus:ring-4 focus:ring-emerald-500/20" onkeyup="if(event.key==='Enter') verifyUnlockPin()" />
-        <button onclick="verifyUnlockPin()" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm shadow-md shadow-emerald-600/20 transition">
+        <p id="applock-error-msg" class="hidden text-[11px] font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 leading-snug"></p>
+        <button id="applock-unlock-btn" onclick="verifyUnlockPin()" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-sm shadow-md shadow-emerald-600/20 transition disabled:opacity-50 disabled:cursor-not-allowed">
           Buka Kunci
         </button>
       </div>
@@ -5428,7 +5535,7 @@
   </div>
 
   <!-- MODAL BUAT PIN BARU SETELAH VERIFIKASI GOOGLE -->
-  <div id="applock-reset-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[205] hidden flex items-center justify-center p-4">
+  <div id="applock-reset-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[220] hidden flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center">
       <div class="w-12 h-12 bg-blue-100 text-blue-700 rounded-xl flex items-center justify-center mx-auto">
         <i data-lucide="unlock" class="w-6 h-6"></i>
@@ -5528,13 +5635,13 @@
   </div>
 
   <!-- FLOATING TOOLTIP GLOBAL (RESPONSIF PC & HP, ANTI-TERPOTONG OVERFLOW) -->
-  <div id="app-tooltip" role="tooltip" class="hidden fixed z-[230] pointer-events-none max-w-[230px] px-2.5 py-1.5 rounded-lg bg-slate-900/95 text-white text-[11px] font-medium leading-snug shadow-lg border border-slate-700/60 transition-opacity duration-150"></div>
+  <div id="app-tooltip" role="tooltip" class="hidden fixed z-[240] pointer-events-none max-w-[230px] px-2.5 py-1.5 rounded-lg bg-slate-900/95 text-white text-[11px] font-medium leading-snug shadow-lg border border-slate-700/60 transition-opacity duration-150"></div>
 
   <!-- STACK TOAST NOTIFIKASI IN-APP (PENGINGAT & STATUS) -->
-  <div id="app-toast-stack" class="fixed top-4 right-4 z-[220] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"></div>
+  <div id="app-toast-stack" class="fixed top-4 right-4 z-[230] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"></div>
 
   <!-- MODAL DIALOG IN-APP TERPADU (PENGGANTI ALERT / CONFIRM / PROMPT AMAN IFRAME & PWA) -->
-  <div id="app-dialog-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[210] hidden flex items-center justify-center p-4">
+  <div id="app-dialog-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[225] hidden flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4 border border-slate-100">
       <div class="flex items-start gap-3">
         <div id="app-dialog-icon-wrap" class="p-2 bg-emerald-50 text-emerald-600 rounded-xl shrink-0">
@@ -5606,6 +5713,141 @@
       <div class="flex items-center justify-between pt-3 border-t border-slate-100 shrink-0">
         <button type="button" onclick="resetDashboardLayout()" class="px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition">Reset Default</button>
         <button type="button" onclick="closeModal('dashboard-layout-modal')" class="px-4 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition">Selesai</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL KUSTOMISASI TATA LETAK PENGATURAN ==================== -->
+  <div id="settings-layout-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-[70] hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4 border border-slate-100 max-h-[90vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
+        <div class="flex items-center gap-2">
+          <div class="p-2 bg-emerald-50 text-emerald-600 rounded-xl"><i data-lucide="layout-grid" class="w-5 h-5"></i></div>
+          <div>
+            <h3 class="text-base font-bold text-slate-900">Atur Tata Letak Pengaturan</h3>
+            <p class="text-xs text-slate-500">Ubah urutan menu Pengaturan. Nomor tetap berurutan dari atas.</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeModal('settings-layout-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition shrink-0">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div id="settings-layout-list" class="flex-1 overflow-y-auto space-y-2 pr-1 text-xs"></div>
+
+      <div class="flex items-center justify-between pt-3 border-t border-slate-100 shrink-0">
+        <button type="button" onclick="resetSettingsLayout()" class="px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition">Reset Default</button>
+        <button type="button" onclick="closeModal('settings-layout-modal')" class="px-4 py-2 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl transition">Selesai</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL PENGECUALIAN ANALISA (DAFTAR TERPILIH) ==================== -->
+  <div id="analysis-exclusion-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-[75] hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-4 sm:p-6 shadow-2xl space-y-4 border border-slate-100 max-h-[90vh] flex flex-col">
+      <div class="flex items-start justify-between gap-2 border-b border-slate-100 pb-3 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="p-2 bg-indigo-50 text-indigo-600 rounded-xl shrink-0"><i data-lucide="flask-conical" class="w-5 h-5"></i></div>
+          <div class="min-w-0">
+            <h3 class="text-sm sm:text-base font-bold text-slate-900">Pengecualian Analisa</h3>
+            <p class="text-[11px] text-slate-500">Hanya berlaku di tab Analisa (Bulanan &amp; Tahunan), tidak mengubah saldo maupun laporan lain.</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeModal('analysis-exclusion-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition shrink-0">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200/70 text-xs shrink-0">
+        <span class="text-indigo-900 font-medium min-w-0 flex-1">Bertumpuk dengan Pengecualian Global jika keduanya aktif.</span>
+        <div class="flex items-center gap-2 shrink-0 flex-wrap">
+          <span id="ana-excl-count-pill" class="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-800 whitespace-nowrap">0 Kat • 0 Sub • 0 Tx</span>
+          <button type="button" onclick="openExclusionPickerModal('local')" class="h-8 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+            <span>Tambah</span>
+          </button>
+          <button type="button" id="ana-excl-clear-all-btn" onclick="clearAllExclusionRules('local')" data-tooltip="Hapus semua pengecualian" aria-label="Hapus semua pengecualian" class="hidden w-8 h-8 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 inline-flex items-center justify-center shrink-0 transition">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto min-h-0 pr-1">
+        <div id="ana-excl-selected-list" class="space-y-2"></div>
+      </div>
+
+      <div class="flex items-center justify-end pt-3 border-t border-slate-100 shrink-0">
+        <button type="button" onclick="closeModal('analysis-exclusion-modal')" class="px-4 py-2 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl transition">Selesai</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL PEMILIH PENGECUALIAN (GLOBAL & ANALISA) ==================== -->
+  <div id="exclusion-picker-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-[80] hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-4 sm:p-6 shadow-2xl space-y-4 border border-slate-100 max-h-[92vh] flex flex-col">
+      <div class="flex items-start justify-between gap-2 border-b border-slate-100 pb-3 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div id="excl-picker-icon-wrap" class="p-2 rounded-xl shrink-0 bg-amber-50 text-amber-600">
+            <i data-lucide="filter-x" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0">
+            <h3 id="excl-picker-title" class="text-sm sm:text-base font-bold text-slate-900">Tambah Pengecualian</h3>
+            <p id="excl-picker-subtitle" class="text-[11px] text-slate-500">Centang kategori, subkategori, atau transaksi yang ingin dikecualikan.</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeModal('exclusion-picker-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition shrink-0">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div class="flex-1 min-w-[220px] flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/70 gap-1">
+          <button type="button" id="excl-picker-tab-cat" onclick="switchExclusionPickerTab('cat')" class="flex-1 py-1.5 px-3 text-xs font-bold rounded-lg transition bg-amber-600 text-white shadow-xs">Per Kategori / Subkategori</button>
+          <button type="button" id="excl-picker-tab-tx" onclick="switchExclusionPickerTab('tx')" class="flex-1 py-1.5 px-3 text-xs font-bold rounded-lg transition text-slate-600 hover:bg-slate-200/70">Per Transaksi</button>
+        </div>
+        <span id="excl-picker-count-pill" class="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white border border-amber-200 text-amber-800 whitespace-nowrap shrink-0">0 Kat • 0 Sub • 0 Tx</span>
+      </div>
+
+      <div class="flex-1 overflow-y-auto min-h-0 pr-1">
+        <div id="excl-picker-panel-cat" class="space-y-3">
+          <input type="text" id="excl-picker-cat-search" oninput="updateExclusionPickerCatSearch(this.value)" placeholder="Cari nama kategori atau subkategori..." class="w-full h-9 text-xs border border-slate-300 rounded-xl px-3 bg-white outline-none focus:ring-2 focus:ring-indigo-500" />
+          <div id="excl-picker-cat-list" class="space-y-2"></div>
+        </div>
+
+        <div id="excl-picker-panel-tx" class="hidden space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs">
+            <input type="text" id="excl-picker-tx-query" oninput="updateExclusionPickerTxFilter('txQuery', this.value)" placeholder="Cari catatan, nominal, tag..." class="h-9 border border-slate-300 rounded-xl px-3 bg-white outline-none focus:ring-2 focus:ring-indigo-500 sm:col-span-2" />
+            <select id="excl-picker-tx-year" onchange="updateExclusionPickerTxFilter('txYear', this.value)" class="h-9 border border-slate-300 rounded-xl px-2.5 bg-white outline-none focus:ring-2 focus:ring-indigo-500"></select>
+            <select id="excl-picker-tx-month" onchange="updateExclusionPickerTxFilter('txMonth', this.value)" class="h-9 border border-slate-300 rounded-xl px-2.5 bg-white outline-none focus:ring-2 focus:ring-indigo-500"></select>
+            <select id="excl-picker-tx-type" onchange="updateExclusionPickerTxFilter('txType', this.value)" class="h-9 border border-slate-300 rounded-xl px-2.5 bg-white outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="all">Semua Tipe</option>
+              <option value="expense">Pengeluaran</option>
+              <option value="income">Pemasukan</option>
+              <option value="transfer">Transfer</option>
+            </select>
+            <select id="excl-picker-tx-account" onchange="updateExclusionPickerTxFilter('txAccount', this.value)" class="h-9 border border-slate-300 rounded-xl px-2.5 bg-white outline-none focus:ring-2 focus:ring-indigo-500"></select>
+            <select id="excl-picker-tx-category" onchange="updateExclusionPickerTxFilter('txCategory', this.value)" class="h-9 border border-slate-300 rounded-xl px-2.5 bg-white outline-none focus:ring-2 focus:ring-indigo-500"></select>
+            <select id="excl-picker-tx-subcategory" onchange="updateExclusionPickerTxFilter('txSubcategory', this.value)" class="h-9 border border-slate-300 rounded-xl px-2.5 bg-white outline-none focus:ring-2 focus:ring-indigo-500"></select>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <label class="inline-flex items-center gap-2 cursor-pointer select-none text-slate-700 font-semibold">
+              <input type="checkbox" id="excl-picker-tx-only-excl" onchange="updateExclusionPickerTxFilter('txOnlyExcluded', this.checked)" class="h-4 w-4 accent-amber-600 rounded" />
+              <span>Hanya yang dikecualikan</span>
+            </label>
+            <div class="flex items-center gap-3">
+              <span id="excl-picker-tx-meta" class="text-[11px] text-slate-500 font-medium"></span>
+              <button type="button" onclick="resetExclusionPickerTxFilters()" class="text-[11px] font-bold text-slate-600 hover:text-slate-900 underline">Reset Filter</button>
+            </div>
+          </div>
+          <div id="excl-picker-tx-list" class="space-y-2"></div>
+          <div id="excl-picker-tx-more-wrap" class="hidden text-center pt-1">
+            <button type="button" id="excl-picker-more-btn" onclick="loadMoreExclusionPickerTx()" class="h-9 px-4 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-bold transition">Muat Berikutnya</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-end pt-3 border-t border-slate-100 shrink-0">
+        <button type="button" id="excl-picker-done-btn" onclick="closeModal('exclusion-picker-modal')" class="px-4 py-2 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white rounded-xl transition">Selesai</button>
       </div>
     </div>
   </div>
@@ -5888,27 +6130,28 @@
   </div>
 
   <!-- ==================== APPLICATION LOGIC ==================== -->
-  <script src="./js/core-helpers.js?v=1.5.6"></script>
-  <script src="./js/state-storage.js?v=1.5.6"></script>
-  <script src="./js/dashboard.js?v=1.5.6"></script>
-  <script src="./js/transactions.js?v=1.5.6"></script>
-  <script src="./js/analysis.js?v=1.5.6"></script>
-  <script src="./js/import-export.js?v=1.5.6"></script>
-  <script src="./js/budgets.js?v=1.5.6"></script>
-  <script src="./js/trends.js?v=1.5.6"></script>
-  <script src="./js/settings-accounts.js?v=1.5.6"></script>
-  <script src="./js/reminders.js?v=1.5.6"></script>
-  <script src="./js/custom-params.js?v=1.5.6"></script>
-  <script src="./js/goals-assets.js?v=1.5.6"></script>
-  <script src="./js/backup-restore.js?v=1.5.6"></script>
-  <script src="./js/navigation-ui.js?v=1.5.6"></script>
-  <script src="./js/cloud-sync.js?v=1.5.6"></script>
-  <script src="./js/applock-fs.js?v=1.5.6"></script>
-  <script src="./js/pwa-numpad.js?v=1.5.6"></script>
-  <script src="./js/manual-diagrams.js?v=1.5.6"></script>
-  <script src="./js/manual-tour.js?v=1.5.6"></script>
-  <script src="./js/manual-book.js?v=1.5.6"></script>
-  <script src="./js/native-bridge.js?v=1.5.6"></script>
-  <script src="./js/app-init.js?v=1.5.6"></script>
+  <script src="./js/core-helpers.js?v=1.5.8"></script>
+  <script src="./js/exclusions.js?v=1.5.8"></script>
+  <script src="./js/state-storage.js?v=1.5.8"></script>
+  <script src="./js/dashboard.js?v=1.5.8"></script>
+  <script src="./js/transactions.js?v=1.5.8"></script>
+  <script src="./js/analysis.js?v=1.5.8"></script>
+  <script src="./js/import-export.js?v=1.5.8"></script>
+  <script src="./js/budgets.js?v=1.5.8"></script>
+  <script src="./js/trends.js?v=1.5.8"></script>
+  <script src="./js/settings-accounts.js?v=1.5.8"></script>
+  <script src="./js/reminders.js?v=1.5.8"></script>
+  <script src="./js/custom-params.js?v=1.5.8"></script>
+  <script src="./js/goals-assets.js?v=1.5.8"></script>
+  <script src="./js/backup-restore.js?v=1.5.8"></script>
+  <script src="./js/navigation-ui.js?v=1.5.8"></script>
+  <script src="./js/cloud-sync.js?v=1.5.8"></script>
+  <script src="./js/applock-fs.js?v=1.5.8"></script>
+  <script src="./js/pwa-numpad.js?v=1.5.8"></script>
+  <script src="./js/manual-diagrams.js?v=1.5.8"></script>
+  <script src="./js/manual-tour.js?v=1.5.8"></script>
+  <script src="./js/manual-book.js?v=1.5.8"></script>
+  <script src="./js/native-bridge.js?v=1.5.8"></script>
+  <script src="./js/app-init.js?v=1.5.8"></script>
 </body>
 </html>

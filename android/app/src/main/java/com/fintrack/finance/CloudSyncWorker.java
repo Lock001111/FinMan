@@ -37,6 +37,14 @@ public class CloudSyncWorker extends Worker {
         boolean force = getInputData().getBoolean(KEY_FORCE, false);
         Context appCtx = getApplicationContext();
         int res = CloudWidgetSyncHelper.syncFromCloudBlocking(appCtx, force);
+        if (res == CloudWidgetSyncHelper.RESULT_UPDATED || res == CloudWidgetSyncHelper.RESULT_UP_TO_DATE) {
+            NativeNotificationHelper.clearCloudSyncFailureStreak(appCtx);
+        } else if (res == CloudWidgetSyncHelper.RESULT_NEED_LOGIN
+                || res == CloudWidgetSyncHelper.RESULT_ERROR
+                || res == CloudWidgetSyncHelper.RESULT_NO_NETWORK) {
+            NativeNotificationHelper.notifyCloudSyncIssueIfNeeded(appCtx, res);
+        }
+        NativeNotificationHelper.checkAndNotifyApkUpdateIfDue(appCtx, WidgetDataStore.loadSnapshot(appCtx));
         if ((res == CloudWidgetSyncHelper.RESULT_ERROR || res == CloudWidgetSyncHelper.RESULT_NO_NETWORK)
                 && WidgetDataStore.getPendingTransactions(appCtx).length() > 0) {
             return Result.retry();

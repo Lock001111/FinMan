@@ -843,10 +843,39 @@ public final class CloudWidgetSyncHelper {
         Map<String, Double> catSpendMap = new HashMap<>();
         List<JSONObject> monthTxs = new ArrayList<>();
 
+        // Parse global exclusions so background widget sync matches app balances & metrics
+        JSONObject exclCfg = data.optJSONObject("exclusionConfig");
+        JSONObject globalExcl = exclCfg != null ? exclCfg.optJSONObject("global") : null;
+        boolean globalExclActive = globalExcl != null && globalExcl.optBoolean("enabled", true);
+        Set<String> exclTxIds = new HashSet<>();
+        Set<String> exclCatIds = new HashSet<>();
+        Set<String> exclSubKeys = new HashSet<>();
+        if (globalExclActive) {
+            JSONArray tArr = globalExcl.optJSONArray("txIds");
+            if (tArr != null) for (int k = 0; k < tArr.length(); k++) exclTxIds.add(tArr.optString(k, "").trim());
+            JSONArray cArr = globalExcl.optJSONArray("categoryIds");
+            if (cArr != null) for (int k = 0; k < cArr.length(); k++) exclCatIds.add(cArr.optString(k, "").trim());
+            JSONArray sArr = globalExcl.optJSONArray("subcategoryKeys");
+            if (sArr != null) for (int k = 0; k < sArr.length(); k++) exclSubKeys.add(sArr.optString(k, "").trim().toLowerCase(Locale.US));
+            globalExclActive = !exclTxIds.isEmpty() || !exclCatIds.isEmpty() || !exclSubKeys.isEmpty();
+        }
+
         if (txArr != null) {
             for (int i = 0; i < txArr.length(); i++) {
                 JSONObject tx = txArr.optJSONObject(i);
                 if (tx == null) continue;
+                if (globalExclActive) {
+                    String txIdVal = tx.optString("id", "").trim();
+                    if (!txIdVal.isEmpty() && exclTxIds.contains(txIdVal)) continue;
+                    String txCatVal = tx.optString("categoryId", "").trim();
+                    String txSubVal = tx.optString("subcategory", "").trim().toLowerCase(Locale.US);
+                    String txSubKey = (!txCatVal.isEmpty() && !txSubVal.isEmpty()) ? (txCatVal + "::" + txSubVal).toLowerCase(Locale.US) : "";
+                    if (!tx.optBoolean("isSplit", false)) {
+                        if ((!txCatVal.isEmpty() && exclCatIds.contains(txCatVal)) || (!txSubKey.isEmpty() && exclSubKeys.contains(txSubKey))) {
+                            continue;
+                        }
+                    }
+                }
                 String type = tx.optString("type", "expense");
                 double amt = tx.optDouble("amount", 0d);
                 double fee = tx.optDouble("adminFee", 0d);
@@ -1045,6 +1074,28 @@ public final class CloudWidgetSyncHelper {
                 ? uiPrefs.optBoolean("globalPrivacyMasked", false)
                 : (data.optBoolean("isNetWorthHidden", false) || (prevSnap != null && prevSnap.optBoolean("privacyMasked", false)));
 
+        JSONArray widgetBudgets = new JSONArray();
+        JSONObject allBudgets = data.optJSONObject("budgets");
+        JSONObject monthBudgets = (allBudgets != null && range.monthKey != null) ? allBudgets.optJSONObject(range.monthKey) : null;
+        if (monthBudgets != null) {
+            java.util.Iterator<String> keys = monthBudgets.keys();
+            while (keys.hasNext()) {
+                String bCatId = keys.next();
+                double lim = monthBudgets.optDouble(bCatId, 0d);
+                if (lim <= 0d) continue;
+                JSONObject bCat = catMap.get(bCatId);
+                JSONObject bOut = new JSONObject();
+                bOut.put("month", range.monthKey);
+                bOut.put("categoryId", bCatId);
+                bOut.put("categoryName", bCat != null ? bCat.optString("name", "Kategori") : "Kategori");
+                bOut.put("limit", lim);
+                bOut.put("spent", catSpendMap.getOrDefault(bCatId, 0d));
+                widgetBudgets.put(bOut);
+            }
+        } else if (prevSnap != null && prevSnap.optJSONArray("budgets") != null) {
+            widgetBudgets = prevSnap.optJSONArray("budgets");
+        }
+
         JSONObject root = new JSONObject();
         root.put("metrics", metrics);
         root.put("accounts", activeAccounts);
@@ -1052,6 +1103,10 @@ public final class CloudWidgetSyncHelper {
         root.put("transactions", cappedTxs);
         root.put("quickTemplates", widgetTpls);
         root.put("topExpenseCategories", topCatsArr);
+        root.put("budgets", widgetBudgets);
+        if (prevSnap != null && prevSnap.optJSONObject("appMeta") != null) {
+            root.put("appMeta", prevSnap.optJSONObject("appMeta"));
+        }
         root.put("txPreferences", data.optJSONObject("txPreferences") != null ? data.optJSONObject("txPreferences") : new JSONObject());
         root.put("darkMode", cloudDark);
         root.put("privacyMasked", cloudPrivacy);

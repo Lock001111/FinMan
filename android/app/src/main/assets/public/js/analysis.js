@@ -52,7 +52,7 @@ function getPreviousPeriodPrefixes(scope, filterPrefix) {
 
 function computePeriodCashflowSummary(prefix) {
   if (!prefix) return null;
-  const txs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const txs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, prefix)
     : t.date.startsWith(prefix)));
   let totalInflow = 0;
@@ -160,9 +160,13 @@ function renderAnalysisView() {
     }
   }
 
-  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const _inPeriodFn = (t) => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, filterPrefix, paydaySpec)
-    : t.date.startsWith(filterPrefix)));
+    : t.date.startsWith(filterPrefix));
+  const rawGlobalPeriodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).filter(_inPeriodFn);
+  const periodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(_inPeriodFn);
+  if (typeof updateAnalysisExclusionControlsUI === 'function') updateAnalysisExclusionControlsUI(rawGlobalPeriodTxs);
+  if (typeof renderAnalysisExclusionImpactBanner === 'function') renderAnalysisExclusionImpactBanner(rawGlobalPeriodTxs, periodTxs);
 
   let totalInflow = 0;
   let totalOutflow = 0;
@@ -345,7 +349,7 @@ function renderAnalysisView() {
 
   const categoryTotalsAll = {};
   const categoryCountsAll = {};
-  transactions.forEach(t => {
+  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).forEach(t => {
     if (t.type !== 'expense') return;
     getTxCategoryEntries(t).forEach(en => {
       const cat = resolveEffectiveTxCategory('expense', en.categoryId);
@@ -412,7 +416,7 @@ function renderAnalysisView() {
     }
   });
   // Hitung mutasi hanya pada rekening likuid (tidak menyertakan Kartu Kredit maupun investmentAssets non-likuid)
-  transactions.forEach(tx => {
+  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
     if (tx.type === 'income' && liquidAccIds.has(tx.accountId)) {
@@ -589,7 +593,7 @@ function toggleAnalysisCategoryExpand(catId) {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
 
-  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const periodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, filterPrefix)
     : t.date.startsWith(filterPrefix)));
   const cmpPrefixes = getPreviousPeriodPrefixes(analysisScope, filterPrefix);
@@ -861,7 +865,7 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = nu
       const mKey = `${targetYear}-${String(m).padStart(2, '0')}`;
       const cRange = yrRange ? yrRange.cycles[m - 1] : null;
       let mIn = 0, mOut = 0;
-      transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+      (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
         ? isDateInReportingPeriod(t.date, mKey, paydaySpec)
         : t.date.startsWith(mKey))).forEach(t => {
         const amt = parseFloat(t.amount) || 0;
@@ -889,7 +893,7 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = nu
     const divisor = Math.max(1, elapsed);
 
     const yearCatTotals = {};
-    transactions.forEach(tx => {
+    (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).forEach(tx => {
       const inYear = tx.date && (typeof isDateInReportingPeriod === 'function'
         ? isDateInReportingPeriod(tx.date, targetYear, paydaySpec)
         : tx.date.startsWith(targetYear));
@@ -1011,7 +1015,7 @@ function toggleHabitHighlight(itemName) {
   } else {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
-  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const periodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, filterPrefix)
     : t.date.startsWith(filterPrefix)));
 
@@ -1027,7 +1031,7 @@ function clearHabitHighlight() {
   } else {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
-  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const periodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, filterPrefix)
     : t.date.startsWith(filterPrefix)));
 
@@ -1574,7 +1578,7 @@ function toggleHabitTrackerExpand() {
   } else {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
-  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const periodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, filterPrefix)
     : t.date.startsWith(filterPrefix)));
 
@@ -1707,7 +1711,7 @@ function computeAnalysisReportData(scope, filterPrefix) {
   const isYear = (scope === 'year');
   const paydaySpec = typeof getCustomPaydaySpec === 'function' ? getCustomPaydaySpec() : null;
   const useCycle = paydaySpec ? paydaySpec.isCustom : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
-  const periodTxs = transactions.filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const periodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, filterPrefix, paydaySpec)
     : t.date.startsWith(filterPrefix)));
 
@@ -1867,7 +1871,7 @@ function computeAnalysisReportData(scope, filterPrefix) {
   accounts.forEach(a => {
     if (liquidAccIds.has(a.id)) totalLiquidAssets += (parseFloat(a.initialBalance) || 0);
   });
-  transactions.forEach(tx => {
+  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
     if (tx.type === 'income' && liquidAccIds.has(tx.accountId)) totalLiquidAssets += amt;
@@ -1921,7 +1925,7 @@ function computeAnalysisReportData(scope, filterPrefix) {
 
   const histCatTotals = {};
   const histCatCounts = {};
-  transactions.forEach(t => {
+  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).forEach(t => {
     if (t.type !== 'expense') return;
     getTxCategoryEntries(t).forEach(en => {
       const cat = resolveEffectiveTxCategory('expense', en.categoryId);

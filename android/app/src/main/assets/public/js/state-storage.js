@@ -69,6 +69,10 @@ let investmentAssets = [];
 let deletedTransactions = [];
 let reconcileLogs = [];
 let txEditLogs = [];
+let exclusionConfig = {
+  global: { enabled: true, txIds: [], categoryIds: [], subcategoryKeys: [] },
+  analysisLocal: { enabled: false, txIds: [], categoryIds: [], subcategoryKeys: [] }
+};
 const TRASH_RETENTION_DAYS = 30;
 const TX_EDIT_LOG_LIMIT = 150;
 
@@ -98,7 +102,8 @@ const defaultUiPrefs = {
   customPaydayDate: 1,
   customPaydayEomOffset: 1,
   dismissedTemplateSuggestions: [],
-  dashboardLayout: defaultDashboardLayout
+  dashboardLayout: defaultDashboardLayout,
+  settingsLayout: []
 };
 
 let uiPrefs = JSON.parse(JSON.stringify(defaultUiPrefs));
@@ -152,7 +157,10 @@ function normalizeUiPrefs(raw) {
     customPaydayDate,
     customPaydayEomOffset,
     dismissedTemplateSuggestions,
-    dashboardLayout: normalizedLayout
+    dashboardLayout: normalizedLayout,
+    settingsLayout: typeof normalizeSettingsLayoutIds === 'function'
+      ? normalizeSettingsLayoutIds(src.settingsLayout)
+      : (Array.isArray(src.settingsLayout) ? src.settingsLayout.map(x => String(x || '')).filter(Boolean) : [])
   };
 }
 
@@ -167,6 +175,7 @@ const defaultSettingPrefs = {
   isSettingTemplatesCollapsed: false,
   isSettingTxPrefCollapsed: false,
   isSettingPaydayCollapsed: false,
+  isSettingExclusionsCollapsed: false,
   isSettingBackupCollapsed: false,
   isSettingAppLockCollapsed: false,
   isSettingManualCollapsed: false,
@@ -179,12 +188,16 @@ function normalizeAppLockConfig(raw) {
   const validMins = [1, 2, 5, 10].includes(mins) ? mins : (mins > 0 ? mins : 2);
   const pinHash = String(src.pinHash || '');
   const salt = String(src.salt || '');
-  return {
+  const normalized = {
     enabled: Boolean(src.enabled && pinHash),
     pinHash,
     salt,
     idleMinutes: validMins
   };
+  if (src.hashAlgo === 'pbkdf2-v1' && pinHash) {
+    normalized.hashAlgo = 'pbkdf2-v1';
+  }
+  return normalized;
 }
 
 function normalizeSettingPrefs(raw) {
@@ -201,6 +214,7 @@ function normalizeSettingPrefs(raw) {
     isSettingTemplatesCollapsed: Boolean(src.isSettingTemplatesCollapsed),
     isSettingTxPrefCollapsed: Boolean(src.isSettingTxPrefCollapsed),
     isSettingPaydayCollapsed: Boolean(src.isSettingPaydayCollapsed),
+    isSettingExclusionsCollapsed: Boolean(src.isSettingExclusionsCollapsed),
     isSettingBackupCollapsed: Boolean(src.isSettingBackupCollapsed),
     isSettingAppLockCollapsed: Boolean(src.isSettingAppLockCollapsed),
     isSettingManualCollapsed: Boolean(src.isSettingManualCollapsed),
@@ -245,6 +259,8 @@ function getCurrentSettingPrefsSnapshot() {
       ? isSettingTxPrefCollapsed : readBoolStorageSafe('vf_setting_txpref_collapsed', false),
     isSettingPaydayCollapsed: typeof isSettingPaydayCollapsed !== 'undefined'
       ? isSettingPaydayCollapsed : readBoolStorageSafe('vf_setting_payday_collapsed', false),
+    isSettingExclusionsCollapsed: typeof isSettingExclusionsCollapsed !== 'undefined'
+      ? isSettingExclusionsCollapsed : readBoolStorageSafe('vf_setting_exclusions_collapsed', false),
     isSettingBackupCollapsed: typeof isSettingBackupCollapsed !== 'undefined'
       ? isSettingBackupCollapsed : readBoolStorageSafe('vf_setting_backup_collapsed', false),
     isSettingAppLockCollapsed: typeof isSettingAppLockCollapsed !== 'undefined'
@@ -267,6 +283,7 @@ function applySettingPrefs(raw) {
   try { localStorage.setItem('vf_setting_tpl_collapsed', JSON.stringify(norm.isSettingTemplatesCollapsed)); } catch (_) {}
   try { localStorage.setItem('vf_setting_txpref_collapsed', JSON.stringify(norm.isSettingTxPrefCollapsed)); } catch (_) {}
   try { localStorage.setItem('vf_setting_payday_collapsed', JSON.stringify(norm.isSettingPaydayCollapsed)); } catch (_) {}
+  try { localStorage.setItem('vf_setting_exclusions_collapsed', JSON.stringify(norm.isSettingExclusionsCollapsed)); } catch (_) {}
   try { localStorage.setItem('vf_setting_backup_collapsed', JSON.stringify(norm.isSettingBackupCollapsed)); } catch (_) {}
   try { localStorage.setItem('vf_setting_applock_collapsed', JSON.stringify(norm.isSettingAppLockCollapsed)); } catch (_) {}
   try { localStorage.setItem('vf_setting_manual_collapsed', JSON.stringify(norm.isSettingManualCollapsed)); } catch (_) {}
@@ -281,6 +298,7 @@ function applySettingPrefs(raw) {
   if (typeof isSettingTemplatesCollapsed !== 'undefined') isSettingTemplatesCollapsed = norm.isSettingTemplatesCollapsed;
   if (typeof isSettingTxPrefCollapsed !== 'undefined') isSettingTxPrefCollapsed = norm.isSettingTxPrefCollapsed;
   if (typeof isSettingPaydayCollapsed !== 'undefined') isSettingPaydayCollapsed = norm.isSettingPaydayCollapsed;
+  if (typeof isSettingExclusionsCollapsed !== 'undefined') isSettingExclusionsCollapsed = norm.isSettingExclusionsCollapsed;
   if (typeof isSettingBackupCollapsed !== 'undefined') isSettingBackupCollapsed = norm.isSettingBackupCollapsed;
   if (typeof isSettingAppLockCollapsed !== 'undefined') isSettingAppLockCollapsed = norm.isSettingAppLockCollapsed;
   if (typeof isSettingManualCollapsed !== 'undefined') isSettingManualCollapsed = norm.isSettingManualCollapsed;
@@ -298,6 +316,7 @@ function applySettingPrefs(raw) {
   if (typeof applyTemplatesCollapseUI === 'function') applyTemplatesCollapseUI();
   if (typeof applySettingTxPrefCollapseUI === 'function') applySettingTxPrefCollapseUI();
   if (typeof applySettingPaydayCollapseUI === 'function') applySettingPaydayCollapseUI();
+  if (typeof applySettingExclusionsCollapseUI === 'function') applySettingExclusionsCollapseUI();
   if (typeof applySettingBackupCollapseUI === 'function') applySettingBackupCollapseUI();
   if (typeof applySettingAppLockCollapseUI === 'function') applySettingAppLockCollapseUI();
   if (typeof applySettingManualCollapseUI === 'function') applySettingManualCollapseUI();
@@ -483,6 +502,9 @@ const allModalIds = [
   'tx-template-modal',
   'reconcile-account-modal',
   'dashboard-layout-modal',
+  'settings-layout-modal',
+  'analysis-exclusion-modal',
+  'exclusion-picker-modal',
   'bulk-edit-tx-modal',
   'external-import-mapper-modal',
   'reminder-calendar-modal',
@@ -957,6 +979,21 @@ function sanitizeState() {
     .filter(l => l.changes.length > 0)
     .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
     .slice(0, TX_EDIT_LOG_LIMIT);
+
+  try {
+    const rawExcl = JSON.parse(localStorage.getItem('vf_exclusion_config') || 'null');
+    exclusionConfig = typeof normalizeExclusionConfig === 'function'
+      ? normalizeExclusionConfig(rawExcl)
+      : (rawExcl && typeof rawExcl === 'object' ? rawExcl : {
+          global: { enabled: true, txIds: [], categoryIds: [], subcategoryKeys: [] },
+          analysisLocal: { enabled: false, txIds: [], categoryIds: [], subcategoryKeys: [] }
+        });
+  } catch (e) {
+    exclusionConfig = {
+      global: { enabled: true, txIds: [], categoryIds: [], subcategoryKeys: [] },
+      analysisLocal: { enabled: false, txIds: [], categoryIds: [], subcategoryKeys: [] }
+    };
+  }
 }
 
 function purgeExpiredDeletedTransactions() {
@@ -1419,6 +1456,7 @@ function persistState(triggerAutoBackup = true) {
     localStorage.setItem('vf_deleted_transactions', JSON.stringify(deletedTransactions));
     localStorage.setItem('vf_reconcile_logs', JSON.stringify(reconcileLogs));
     localStorage.setItem('vf_tx_edit_logs', JSON.stringify(txEditLogs));
+    localStorage.setItem('vf_exclusion_config', JSON.stringify(exclusionConfig));
     localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs));
   };
 

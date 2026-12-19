@@ -17,7 +17,7 @@ function calculateCategoryAnalytics(catId, targetMonthStr) {
   const monthlySpends = [];
   for (let m = 1; m <= maxAllowed; m++) {
     const mKey = `${refYearStr}-${String(m).padStart(2, '0')}`;
-    const total = transactions.reduce((sum, tx) => {
+    const total = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).reduce((sum, tx) => {
       const inPeriod = tx.date && (typeof isDateInReportingPeriod === 'function'
         ? isDateInReportingPeriod(tx.date, mKey)
         : tx.date.startsWith(mKey));
@@ -123,7 +123,7 @@ function renderBudgets() {
   }
 
   const spending = {};
-  transactions.forEach(tx => {
+  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
     const inPeriod = tx.date && (typeof isDateInReportingPeriod === 'function'
       ? isDateInReportingPeriod(tx.date, month)
       : tx.date.startsWith(month));

@@ -1,5 +1,5 @@
 // UBAH NOMOR VERSI INI SETIAP KALI ANDA MEMPERBARUI KODE UNTUK MEMICU NOTIFIKASI UPDATE
-const APP_VERSION = 'v1.5.6';
+const APP_VERSION = 'v1.5.8';
 const CACHE_NAME = `fintrack-${APP_VERSION}`;
 
 // DAFTAR LENGKAP BERKAS INTI & PUSTAKA CDN YANG DIKUNCI KE PENYIMPANAN OFFLINE
@@ -13,6 +13,7 @@ const ASSETS_TO_CACHE = [
   './badge-96.png',
   // Modul JavaScript Aplikasi
   './js/core-helpers.js',
+  './js/exclusions.js',
   './js/state-storage.js',
   './js/dashboard.js',
   './js/transactions.js',
@@ -32,11 +33,12 @@ const ASSETS_TO_CACHE = [
   './js/manual-diagrams.js',
   './js/manual-tour.js',
   './js/manual-book.js',
+  './js/native-bridge.js',
   './js/app-init.js',
   // Pustaka Tampilan & Desain
   'https://cdn.tailwindcss.com',
   // Mesin Grafik & Tren
-  'https://cdn.jsdelivr.net/npm/chart.js',
+  'https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js',
   // Mesin Impor & Ekspor Excel (dengan Styling)
   'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js',
   // Mesin Pembuat PDF & Tabel PDF + Pratinjau PDF
@@ -45,12 +47,12 @@ const ASSETS_TO_CACHE = [
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
   // Ikon Aplikasi
-  'https://unpkg.com/lucide@latest'
+  'https://unpkg.com/lucide@1.94.0/dist/umd/lucide.min.js'
 ];
 
 // 1. TAHAP INSTALASI: Unduh semua file secara paralel dan simpan ke cache memori lokal
 self.addEventListener('install', (event) => {
-  self.skipWaiting(); // Segera aktifkan Service Worker baru agar cache lama tidak menahan pembaruan
+  // Tunggu konfirmasi pengguna melalui banner pembaruan (pesan skipWaiting) sebelum mengganti worker aktif
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
       await Promise.allSettled(

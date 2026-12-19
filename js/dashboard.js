@@ -188,7 +188,7 @@ function renderDashboardSparklines(selectedMonthVal) {
   const useCycle = typeof isCustomPaydayCycleActive === 'function'
     ? isCustomPaydayCycleActive()
     : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
-  transactions.forEach(tx => {
+  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
     if (!tx.date || tx.date.length < 7) return;
     const ym = (useCycle && typeof getReportingPeriodForDate === 'function')
       ? getReportingPeriodForDate(tx.date)
@@ -281,7 +281,7 @@ function renderDashboard() {
   const categorySpendMap = {};
   const prevCategorySpendMap = {};
 
-  transactions.forEach(tx => {
+  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
     const txDate = tx.date ? String(tx.date).slice(0, 10) : '';
     const inSelectedPeriod = txDate >= periodRange.startDate && txDate <= periodRange.endDate;
@@ -692,7 +692,7 @@ function renderDashboardYearlyChart() {
   const monthlyIncome = new Array(12).fill(0);
   const monthlyExpense = new Array(12).fill(0);
 
-  transactions.forEach(tx => {
+  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
     if (!tx.date) return;
     if (useCycle && typeof getReportingPeriodForDate === 'function') {
       const pKey = getReportingPeriodForDate(tx.date);

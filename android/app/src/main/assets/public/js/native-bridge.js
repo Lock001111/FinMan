@@ -13,6 +13,8 @@
   const CH_BILLS = 'fintrack_bills';
   const CH_RECONCILE = 'fintrack_reconcile';
   const CH_BUDGETS = 'fintrack_budgets';
+  const CH_SYNC = 'fintrack_sync';
+  const CH_UPDATES = 'fintrack_updates';
 
   let nativeListenersInitialized = false;
   let widgetSyncTimer = null;
@@ -146,6 +148,22 @@
         importance: 4,
         visibility: 1,
         vibration: true
+      },
+      {
+        id: CH_SYNC,
+        name: 'Status Sinkronisasi Cloud',
+        description: 'Peringatan jika sinkronisasi latar belakang gagal berulang atau butuh login ulang.',
+        importance: 3,
+        visibility: 1,
+        vibration: false
+      },
+      {
+        id: CH_UPDATES,
+        name: 'Pembaruan Aplikasi (APK)',
+        description: 'Pemberitahuan ketika versi baru FinTrack tersedia di GitHub Releases.',
+        importance: 3,
+        visibility: 1,
+        vibration: false
       }
     ];
 
@@ -221,11 +239,20 @@
         await LN.cancel({ notifications: toCancel });
       }
 
-      const notifications = [];
+      const billNotifications = [];
+      const reconcileNotifications = [];
       const now = Date.now();
-      const maxFutureMs = 30 * 24 * 60 * 60 * 1000;
+      const maxFutureMs = 365 * 24 * 60 * 60 * 1000;
+      const MAX_BILL_ALARMS = 54;
 
-      // 1. Jadwalkan pengingat tagihan rutin H-1 (09:00) dan H-0 (08:30)
+      const formatLocalYmd = (dt) => {
+        const y = dt.getFullYear();
+        const m = String(dt.getMonth() + 1).padStart(2, '0');
+        const d = String(dt.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      };
+
+      // 1. Jadwalkan pengingat tagihan rutin H-1 (09:00), H-0 (08:30), & susulan lewat tempo H+1 s.d. H+7 (09:00) hingga 365 hari ke depan
       if (typeof recurringBills !== 'undefined' && Array.isArray(recurringBills)) {
         recurringBills.forEach(item => {
           if (!item || !item.notify) return;
@@ -249,50 +276,86 @@
           dueH1.setHours(9, 0, 0, 0);
 
           if (dueH1.getTime() > now + 5000 && dueH1.getTime() - now <= maxFutureMs) {
-            notifications.push({
-              id: hashPositiveNotifId(`h1-${item.id}-${dueDateStr}`, 200000),
-              title: 'FinTrack: Pengingat Tagihan Besok (H-1)',
-              body: `Tagihan "${item.name}" (${amtText}) akan jatuh tempo besok!`,
-              channelId: CH_BILLS,
-              smallIcon: 'ic_stat_fintrack',
-              schedule: { at: dueH1, allowWhileIdle: true },
-              extra: { action: 'bill', billId: String(item.id) }
+            billNotifications.push({
+              atMs: dueH1.getTime(),
+              payload: {
+                id: hashPositiveNotifId(`h1-${item.id}-${dueDateStr}`, 200000),
+                title: 'FinTrack: Pengingat Tagihan Besok (H-1)',
+                body: `Tagihan "${item.name}" (${amtText}) akan jatuh tempo besok!`,
+                channelId: CH_BILLS,
+                smallIcon: 'ic_stat_fintrack',
+                schedule: { at: dueH1, allowWhileIdle: true },
+                extra: { action: 'bill', billId: String(item.id) }
+              }
             });
           }
 
           if (dueH0.getTime() > now + 5000 && dueH0.getTime() - now <= maxFutureMs) {
-            notifications.push({
-              id: hashPositiveNotifId(`h0-${item.id}-${dueDateStr}`, 300000),
-              title: 'FinTrack: Tagihan Jatuh Tempo Hari Ini',
-              body: `Tagihan "${item.name}" (${amtText}) jatuh tempo hari ini! Ketuk untuk bayar cepat.`,
-              channelId: CH_BILLS,
-              smallIcon: 'ic_stat_fintrack',
-              schedule: { at: dueH0, allowWhileIdle: true },
-              extra: { action: 'bill', billId: String(item.id) }
+            billNotifications.push({
+              atMs: dueH0.getTime(),
+              payload: {
+                id: hashPositiveNotifId(`h0-${item.id}-${dueDateStr}`, 300000),
+                title: 'FinTrack: Tagihan Jatuh Tempo Hari Ini',
+                body: `Tagihan "${item.name}" (${amtText}) jatuh tempo hari ini! Ketuk untuk bayar cepat.`,
+                channelId: CH_BILLS,
+                smallIcon: 'ic_stat_fintrack',
+                schedule: { at: dueH0, allowWhileIdle: true },
+                extra: { action: 'bill', billId: String(item.id) }
+              }
             });
+          }
+
+          // Pengingat susulan H+1 s.d. H+7 pukul 09:00 bila belum ditandai lunas
+          for (let offset = 1; offset <= 7; offset++) {
+            const followUp = parseLocalDate(dueDateStr);
+            followUp.setDate(followUp.getDate() + offset);
+            followUp.setHours(9, 0, 0, 0);
+            const followMs = followUp.getTime();
+            if (followMs > now + 5000 && followMs - now <= maxFutureMs) {
+              const fDateStr = formatLocalYmd(followUp);
+              billNotifications.push({
+                atMs: followMs,
+                payload: {
+                  id: hashPositiveNotifId(`over-${item.id}-${fDateStr}`, 350000),
+                  title: `FinTrack: Tagihan Lewat Tempo (H+${offset})`,
+                  body: `Tagihan "${item.name}" (${amtText}) sudah lewat ${offset} hari. Ketuk untuk segera catat pembayaran.`,
+                  channelId: CH_BILLS,
+                  smallIcon: 'ic_stat_fintrack',
+                  schedule: { at: followUp, allowWhileIdle: true },
+                  extra: { action: 'bill', billId: String(item.id) }
+                }
+              });
+            }
           }
         });
       }
 
-      // 2. Jadwalkan Rekonsiliasi Mingguan (Minggu 15:00 berikutnya)
-      const nextSunday = new Date();
-      const dayOfWeek = nextSunday.getDay();
+      // Prioritaskan alarm terdekat agar tetap di bawah batas aman AlarmManager Android
+      billNotifications.sort((a, b) => a.atMs - b.atMs);
+      const selectedBills = billNotifications.slice(0, MAX_BILL_ALARMS).map(x => x.payload);
+
+      // 2. Jadwalkan Rekonsiliasi Mingguan untuk 4 hari Minggu ke depan pukul 15:00
+      const baseSunday = new Date();
+      const dayOfWeek = baseSunday.getDay();
       let daysUntilSunday = (7 - dayOfWeek) % 7;
-      if (daysUntilSunday === 0 && (nextSunday.getHours() > 15 || (nextSunday.getHours() === 15 && nextSunday.getMinutes() > 0))) {
+      if (daysUntilSunday === 0 && (baseSunday.getHours() > 15 || (baseSunday.getHours() === 15 && baseSunday.getMinutes() > 0))) {
         daysUntilSunday = 7;
       }
-      nextSunday.setDate(nextSunday.getDate() + daysUntilSunday);
-      nextSunday.setHours(15, 0, 0, 0);
-      if (nextSunday.getTime() > now + 5000) {
-        notifications.push({
-          id: 410001,
-          title: 'FinTrack: Waktunya Rekonsiliasi Saldo',
-          body: 'Minggu sore! Cocokkan saldo aplikasi dengan saldo asli dompet & rekening Anda.',
-          channelId: CH_RECONCILE,
-          smallIcon: 'ic_stat_fintrack',
-          schedule: { at: nextSunday, allowWhileIdle: true },
-          extra: { action: 'reconcile' }
-        });
+      baseSunday.setDate(baseSunday.getDate() + daysUntilSunday);
+      baseSunday.setHours(15, 0, 0, 0);
+      for (let w = 0; w < 4; w++) {
+        const sunDate = new Date(baseSunday.getTime() + w * 7 * 24 * 60 * 60 * 1000);
+        if (sunDate.getTime() > now + 5000) {
+          reconcileNotifications.push({
+            id: 410011 + w,
+            title: 'FinTrack: Waktunya Rekonsiliasi Saldo',
+            body: 'Minggu sore! Cocokkan saldo aplikasi dengan saldo asli dompet & rekening Anda.',
+            channelId: CH_RECONCILE,
+            smallIcon: 'ic_stat_fintrack',
+            schedule: { at: sunDate, allowWhileIdle: true },
+            extra: { action: 'reconcile' }
+          });
+        }
       }
 
       // Jika user menekan "Lewati" hari ini, jadwalkan ulang besok pagi jam 09:00
@@ -302,7 +365,7 @@
         const tomorrow = new Date();
         tomorrow.setDate(tomorrow.getDate() + 1);
         tomorrow.setHours(9, 0, 0, 0);
-        notifications.push({
+        reconcileNotifications.push({
           id: 410002,
           title: 'FinTrack: Pengingat Ulang Rekonsiliasi Saldo',
           body: 'Anda melewati rekonsiliasi kemarin. Yuk cocokkan saldo rekening sekarang!',
@@ -313,6 +376,7 @@
         });
       }
 
+      const notifications = [...selectedBills, ...reconcileNotifications];
       if (notifications.length > 0) {
         await LN.schedule({ notifications });
       }
@@ -447,7 +511,8 @@
     const todayStr = typeof getLocalDateStr === 'function' ? getLocalDateStr() : new Date().toISOString().slice(0, 10);
     const accList = Array.isArray(typeof accounts !== 'undefined' ? accounts : null) ? accounts : [];
     const catList = Array.isArray(typeof categories !== 'undefined' ? categories : null) ? categories : [];
-    const txList = Array.isArray(typeof transactions !== 'undefined' ? transactions : null) ? transactions : [];
+    const rawTxList = Array.isArray(typeof transactions !== 'undefined' ? transactions : null) ? transactions : [];
+    const txList = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global', rawTxList) : rawTxList;
     const tplList = Array.isArray(typeof txTemplates !== 'undefined' ? txTemplates : null) ? txTemplates : [];
 
     const accountMap = new Map();
@@ -636,6 +701,30 @@
       ? isGlobalPrivacyActive()
       : Boolean(typeof uiPrefs !== 'undefined' && uiPrefs?.globalPrivacyMasked);
 
+    const widgetBudgets = [];
+    if (typeof budgets !== 'undefined' && budgets && budgets[activePeriodKey]) {
+      const monthBudgetObj = budgets[activePeriodKey];
+      Object.keys(monthBudgetObj).forEach(catId => {
+        const lim = parseFloat(monthBudgetObj[catId]) || 0;
+        if (lim <= 0) return;
+        const cat = catMap.get(String(catId));
+        widgetBudgets.push({
+          month: activePeriodKey,
+          categoryId: String(catId),
+          categoryName: cat ? String(cat.name || 'Kategori') : 'Kategori',
+          limit: lim,
+          spent: catSpendMap[catId] || 0
+        });
+      });
+    }
+
+    const appMeta = {
+      androidRepo: getAndroidRepoSlug(),
+      installedVersion: (typeof CURRENT_APP_VERSION !== 'undefined' && CURRENT_APP_VERSION) ? String(CURRENT_APP_VERSION) : 'v1.5.8',
+      autoCheckUpdate: isAutoApkUpdateCheckEnabled(),
+      activePeriodKey
+    };
+
     return {
       metrics: {
         cycleLabel: periodRange.shortRangeLabel ? `${periodRange.label} (${periodRange.shortRangeLabel})` : periodRange.label,
@@ -654,6 +743,8 @@
       quickTemplates: widgetTpls,
       topExpenseCategories,
       recurringBills: widgetBills,
+      budgets: widgetBudgets,
+      appMeta,
       customParameters: widgetCustomParams,
       txPreferences: typeof txPreferences !== 'undefined' ? txPreferences : {},
       darkMode: Boolean(typeof uiPrefs !== 'undefined' && uiPrefs?.darkMode),

@@ -70,7 +70,8 @@ function getComparableUiPrefs(raw) {
     customPaydayDate: Number(norm.customPaydayDate || 1),
     customPaydayEomOffset: Number(norm.customPaydayEomOffset ?? 1),
     dismissedTemplateSuggestions: Array.isArray(norm.dismissedTemplateSuggestions) ? norm.dismissedTemplateSuggestions : [],
-    dashboardLayout: Array.isArray(norm.dashboardLayout) ? norm.dashboardLayout : []
+    dashboardLayout: Array.isArray(norm.dashboardLayout) ? norm.dashboardLayout : [],
+    settingsLayout: Array.isArray(norm.settingsLayout) ? norm.settingsLayout : []
   };
 }
 
@@ -95,6 +96,9 @@ function buildCloudDataFingerprint(payload) {
     deletedTransactions: Array.isArray(d.deletedTransactions) ? d.deletedTransactions : [],
     reconcileLogs: Array.isArray(d.reconcileLogs) ? d.reconcileLogs : [],
     txEditLogs: Array.isArray(d.txEditLogs) ? d.txEditLogs : [],
+    exclusionConfig: typeof normalizeExclusionConfig === 'function'
+      ? normalizeExclusionConfig(d.exclusionConfig)
+      : (d.exclusionConfig || { global: { enabled: true, txIds: [], categoryIds: [], subcategoryKeys: [] }, analysisLocal: { enabled: false, txIds: [], categoryIds: [], subcategoryKeys: [] } }),
     uiPrefs: getComparableUiPrefs(d.uiPrefs),
     appLockConfig: typeof normalizeAppLockConfig === 'function'
       ? normalizeAppLockConfig(d.appLockConfig)
@@ -430,6 +434,9 @@ function computeNonTxConflicts(cloudPayload) {
     if (stableSerializeForSync(localUi.dashboardLayout) !== stableSerializeForSync(cloudUi.dashboardLayout)) {
       ch.push('Urutan / Visibilitas Kartu Dashboard');
     }
+    if (stableSerializeForSync(localUi.settingsLayout) !== stableSerializeForSync(cloudUi.settingsLayout)) {
+      ch.push('Urutan Menu Pengaturan');
+    }
     if (stableSerializeForSync(localUi.dismissedTemplateSuggestions || []) !== stableSerializeForSync(cloudUi.dismissedTemplateSuggestions || [])) {
       ch.push('Daftar Saran Template Diabaikan');
     }
@@ -437,6 +444,24 @@ function computeNonTxConflicts(cloudPayload) {
       key: 'uiPrefs',
       label: 'Tampilan & Tata Letak Aplikasi',
       detail: ch.join(' • ') || 'Perbedaan konfigurasi tampilan/tata letak'
+    });
+  }
+
+  const localExcl = typeof normalizeExclusionConfig === 'function'
+    ? normalizeExclusionConfig(typeof exclusionConfig !== 'undefined' ? exclusionConfig : null)
+    : null;
+  const cloudExcl = typeof normalizeExclusionConfig === 'function'
+    ? normalizeExclusionConfig(cd.exclusionConfig)
+    : null;
+  if (localExcl && cloudExcl && stableSerializeForSync(localExcl) !== stableSerializeForSync(cloudExcl)) {
+    const gL = localExcl.global.txIds.length + localExcl.global.categoryIds.length + localExcl.global.subcategoryKeys.length;
+    const gC = cloudExcl.global.txIds.length + cloudExcl.global.categoryIds.length + cloudExcl.global.subcategoryKeys.length;
+    const aL = localExcl.analysisLocal.txIds.length + localExcl.analysisLocal.categoryIds.length + localExcl.analysisLocal.subcategoryKeys.length;
+    const aC = cloudExcl.analysisLocal.txIds.length + cloudExcl.analysisLocal.categoryIds.length + cloudExcl.analysisLocal.subcategoryKeys.length;
+    diffs.push({
+      key: 'exclusionConfig',
+      label: 'Aturan Pengecualian Transaksi',
+      detail: `Global: ${gL} vs ${gC} aturan • Simulasi Analisa: ${aL} vs ${aC} aturan`
     });
   }
 
@@ -456,6 +481,8 @@ function computeNonTxConflicts(cloudPayload) {
     }
     if (localAppLock.pinHash !== cloudAppLock.pinHash) {
       ch.push('PIN Pengunci Berbeda');
+    } else if ((localAppLock.hashAlgo || '') !== (cloudAppLock.hashAlgo || '')) {
+      ch.push('Format Pengaman PIN Diperbarui');
     }
     diffs.push({
       key: 'appLockConfig',
@@ -542,6 +569,11 @@ function applyCloudPayloadState(payload, cloudModifiedTime) {
       ? normalizeAppLockConfig(d.appLockConfig)
       : d.appLockConfig;
     try { localStorage.setItem('vf_app_lock_config', JSON.stringify(appLockConfig)); } catch (_) {}
+  }
+  if (d.exclusionConfig !== undefined && typeof exclusionConfig !== 'undefined') {
+    exclusionConfig = typeof normalizeExclusionConfig === 'function'
+      ? normalizeExclusionConfig(d.exclusionConfig)
+      : d.exclusionConfig;
   }
   if (d.settingPrefs !== undefined && typeof applySettingPrefs === 'function') {
     applySettingPrefs(d.settingPrefs);
@@ -715,6 +747,7 @@ function buildSyncQueueBaseline(payload = null) {
         reconcileLogs: typeof reconcileLogs !== 'undefined' ? reconcileLogs : [],
         txEditLogs: typeof txEditLogs !== 'undefined' ? txEditLogs : [],
         uiPrefs: typeof uiPrefs !== 'undefined' ? uiPrefs : {},
+        exclusionConfig: typeof exclusionConfig !== 'undefined' ? exclusionConfig : {},
         appLockConfig: typeof appLockConfig !== 'undefined' ? appLockConfig : {},
         settingPrefs: typeof getCurrentSettingPrefsSnapshot === 'function' ? getCurrentSettingPrefsSnapshot() : {}
       };
@@ -744,6 +777,7 @@ function buildSyncQueueBaseline(payload = null) {
       isBillsHidden: Boolean(src.isBillsHidden),
       dashPrivacy: Object.assign({ income: true, expense: false, savings: true }, src.dashPrivacy || {}),
       txPreferences: Object.assign({}, defaultTxPreferences, src.txPreferences || {}),
+      exclusionConfig: typeof normalizeExclusionConfig === 'function' ? normalizeExclusionConfig(src.exclusionConfig) : (src.exclusionConfig || {}),
       uiPrefs: getComparableUiPrefs(src.uiPrefs),
       settingPrefs: getComparableSettingPrefs(src.settingPrefs),
       appLockConfig: typeof normalizeAppLockConfig === 'function'
@@ -1199,6 +1233,7 @@ function saveGdrivePrefs(options = {}) {
 	// ==================== STATE PENGUNCIAN KONFLIK SINKRONISASI ====================
 let isSyncConflictLocked = false;
 let cachedCloudConflictPayload = null;
+let cachedCloudConflictModifiedTime = 0;
 
 // Batalkan sinkronisasi (Zero Overwrite) saat user memilih "Batal / Tinjau Nanti"
 function cancelSyncConflict() {
@@ -1210,6 +1245,9 @@ function cancelSyncConflict() {
 // Menghitung komparasi data lokal vs data cloud secara mendalam
 async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload) {
   cachedCloudConflictPayload = cloudDecryptedPayload;
+  cachedCloudConflictModifiedTime = cloudFileMeta?.modifiedTime
+    ? new Date(cloudFileMeta.modifiedTime).getTime()
+    : Date.now();
   isSyncConflictLocked = true;
   setSyncBadge('error', 'Konflik Data');
 
@@ -1222,7 +1260,8 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
   let localNetWorth = 0;
   const accBalances = {};
   accounts.forEach(a => accBalances[a.id] = parseFloat(a.initialBalance || 0));
-  transactions.forEach(tx => {
+  const localEffTxs = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global', transactions) : transactions;
+  localEffTxs.forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
     if (tx.type === 'income' && accBalances[tx.accountId] !== undefined) accBalances[tx.accountId] += amt;
@@ -1249,7 +1288,22 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
   let cloudNetWorth = 0;
   const cAccBalances = {};
   cloudAccs.forEach(a => cAccBalances[a.id] = parseFloat(a.initialBalance || 0));
-  cloudTxs.forEach(tx => {
+  const cloudGlobalExcl = (typeof normalizeExclusionConfig === 'function' && cloudDecryptedPayload?.data?.exclusionConfig)
+    ? normalizeExclusionConfig(cloudDecryptedPayload.data.exclusionConfig).global
+    : null;
+  const cloudEffTxs = (cloudGlobalExcl && cloudGlobalExcl.enabled && typeof filterSplitTransactionByRuleSets === 'function' && typeof matchesExclusionRuleSet === 'function')
+    ? cloudTxs.reduce((acc, tx) => {
+        if (!tx) return acc;
+        if (tx.isSplit && Array.isArray(tx.splits) && tx.splits.length > 0) {
+          const kept = filterSplitTransactionByRuleSets(tx, [cloudGlobalExcl]);
+          if (kept) acc.push(kept);
+        } else if (!matchesExclusionRuleSet(tx, cloudGlobalExcl)) {
+          acc.push(tx);
+        }
+        return acc;
+      }, [])
+    : cloudTxs;
+  cloudEffTxs.forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
     if (tx.type === 'income' && cAccBalances[tx.accountId] !== undefined) cAccBalances[tx.accountId] += amt;
@@ -1380,6 +1434,12 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
       // Prioritaskan perbedaan Transaksi di bagian paling atas, diikuti Parameter & Pengaturan lainnya
       listContainer.innerHTML = txHtml + nonTxHtml;
     }
+  }
+
+  if (typeof updateConflictSmartMergePreview === 'function') {
+    const policySelect = document.getElementById('conflict-merge-policy');
+    if (policySelect) policySelect.value = 'latest';
+    updateConflictSmartMergePreview();
   }
 
   openModal('sync-conflict-modal');
@@ -2610,6 +2670,433 @@ async function executeCloudPush(pin, forcePush = false) {
   }
 }
 
+function getSyncItemTimestamp(item, fallbackTs = 0) {
+  if (!item || typeof item !== 'object') return fallbackTs;
+  const candidates = [
+    item.updatedAt,
+    item.editedAt,
+    item.modifiedAt,
+    item.deletedAt,
+    item.timestamp,
+    item.createdAt,
+    item.date
+  ];
+  for (let i = 0; i < candidates.length; i++) {
+    const val = candidates[i];
+    if (val === undefined || val === null || val === '') continue;
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    const parsed = Date.parse(String(val));
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return fallbackTs;
+}
+
+function getSyncItemMergeKey(item, idx, prefix = 'item') {
+  if (item && item.id !== undefined && item.id !== null && String(item.id) !== '') {
+    return `id:${String(item.id)}`;
+  }
+  if (item && item.key !== undefined && item.key !== null && String(item.key) !== '') {
+    return `key:${String(item.key)}`;
+  }
+  if (item && item.name && item.type) {
+    return `nt:${String(item.type)}:${String(item.name).toLowerCase()}`;
+  }
+  return `hash:${prefix}:${idx}:${hashSyncItemForQueue(item)}`;
+}
+
+function mergeEntityArrayById(localArr, cloudArr, policy, localFallbackTs, cloudFallbackTs, prefix = 'item') {
+  const safeLocal = Array.isArray(localArr) ? localArr : [];
+  const safeCloud = Array.isArray(cloudArr) ? cloudArr : [];
+  const mergedMap = new Map();
+  const order = [];
+  let addedFromLocal = 0;
+  let addedFromCloud = 0;
+  let collisions = 0;
+
+  safeLocal.forEach((item, idx) => {
+    const key = getSyncItemMergeKey(item, idx, prefix);
+    if (!mergedMap.has(key)) {
+      mergedMap.set(key, { local: item, cloud: null });
+      order.push(key);
+    } else {
+      mergedMap.get(key).local = item;
+    }
+  });
+
+  safeCloud.forEach((item, idx) => {
+    const key = getSyncItemMergeKey(item, idx, prefix);
+    if (!mergedMap.has(key)) {
+      mergedMap.set(key, { local: null, cloud: item });
+      order.push(key);
+    } else {
+      mergedMap.get(key).cloud = item;
+    }
+  });
+
+  const merged = [];
+  order.forEach((key) => {
+    const pair = mergedMap.get(key);
+    if (pair.local && !pair.cloud) {
+      merged.push(pair.local);
+      addedFromLocal++;
+    } else if (!pair.local && pair.cloud) {
+      merged.push(pair.cloud);
+      addedFromCloud++;
+    } else if (pair.local && pair.cloud) {
+      if (stableSerializeForSync(pair.local) === stableSerializeForSync(pair.cloud)) {
+        merged.push(pair.local);
+      } else {
+        collisions++;
+        if (policy === 'local') {
+          merged.push(pair.local);
+        } else if (policy === 'cloud') {
+          merged.push(pair.cloud);
+        } else {
+          const lTs = getSyncItemTimestamp(pair.local, localFallbackTs);
+          const cTs = getSyncItemTimestamp(pair.cloud, cloudFallbackTs);
+          merged.push(cTs > lTs ? pair.cloud : pair.local);
+        }
+      }
+    }
+  });
+
+  return { merged, addedFromLocal, addedFromCloud, collisions };
+}
+
+function mergeSmartBudgets(localBudgets, cloudBudgets, winnerIsCloud) {
+  const lObj = (localBudgets && typeof localBudgets === 'object' && !Array.isArray(localBudgets)) ? localBudgets : {};
+  const cObj = (cloudBudgets && typeof cloudBudgets === 'object' && !Array.isArray(cloudBudgets)) ? cloudBudgets : {};
+  const result = {};
+  const keys = new Set([...Object.keys(lObj), ...Object.keys(cObj)]);
+  keys.forEach((k) => {
+    const hasL = Object.prototype.hasOwnProperty.call(lObj, k);
+    const hasC = Object.prototype.hasOwnProperty.call(cObj, k);
+    if (hasL && !hasC) result[k] = lObj[k];
+    else if (!hasL && hasC) result[k] = cObj[k];
+    else result[k] = winnerIsCloud ? cObj[k] : lObj[k];
+  });
+  return result;
+}
+
+function computeSmartMergePlan(cloudPayload, policy = 'latest', cloudModifiedTime = 0) {
+  const cd = (cloudPayload && cloudPayload.data && typeof cloudPayload.data === 'object') ? cloudPayload.data : {};
+  const localModTime = parseInt(localStorage.getItem('vf_local_modified_timestamp') || '0', 10) || 0;
+  const cloudModTime = cloudModifiedTime || cachedCloudConflictModifiedTime || 0;
+  const winnerIsCloud = policy === 'cloud' ? true : (policy === 'local' ? false : cloudModTime > localModTime);
+
+  const localDeleted = Array.isArray(deletedTransactions) ? deletedTransactions : [];
+  const cloudDeleted = Array.isArray(cd.deletedTransactions) ? cd.deletedTransactions : [];
+  const localDeletedIds = new Set(localDeleted.map(d => String(d?.id || '')).filter(Boolean));
+  const cloudDeletedIds = new Set(cloudDeleted.map(d => String(d?.id || '')).filter(Boolean));
+
+  const deletedRes = mergeEntityArrayById(localDeleted, cloudDeleted, policy, localModTime, cloudModTime, 'del');
+  const mergedDeletedMap = new Map();
+  deletedRes.merged.forEach((d) => {
+    const id = String(d?.id || '');
+    if (!id) return;
+    const ts = getSyncItemTimestamp(d, 0);
+    if (!mergedDeletedMap.has(id) || ts > mergedDeletedMap.get(id)) {
+      mergedDeletedMap.set(id, ts);
+    }
+  });
+
+  const localTxList = Array.isArray(transactions) ? transactions : [];
+  const cloudTxList = Array.isArray(cd.transactions) ? cd.transactions : [];
+  const localTxMap = new Map(localTxList.map(t => [String(t?.id || ''), t]));
+  const cloudTxMap = new Map(cloudTxList.map(t => [String(t?.id || ''), t]));
+  const allTxIds = new Set([...localTxMap.keys(), ...cloudTxMap.keys()].filter(Boolean));
+
+  const mergedTransactions = [];
+  let addedFromLocal = 0;
+  let addedFromCloud = 0;
+  let txCollisions = 0;
+  let deletedRespected = 0;
+
+  allTxIds.forEach((id) => {
+    const lTx = localTxMap.get(id) || null;
+    const cTx = cloudTxMap.get(id) || null;
+
+    if (lTx && !cTx) {
+      const delTs = mergedDeletedMap.get(id);
+      const lOwnTs = getSyncItemTimestamp(lTx, 0);
+      if (policy === 'cloud' && cloudDeletedIds.has(id)) {
+        deletedRespected++;
+        return;
+      }
+      if (policy === 'latest' && cloudDeletedIds.has(id) && delTs !== undefined && (lOwnTs === 0 || delTs >= lOwnTs)) {
+        deletedRespected++;
+        return;
+      }
+      mergedTransactions.push(lTx);
+      addedFromLocal++;
+    } else if (!lTx && cTx) {
+      const delTs = mergedDeletedMap.get(id);
+      const cOwnTs = getSyncItemTimestamp(cTx, 0);
+      if (policy === 'local' && localDeletedIds.has(id)) {
+        deletedRespected++;
+        return;
+      }
+      if (policy === 'latest' && localDeletedIds.has(id) && delTs !== undefined && (cOwnTs === 0 || delTs >= cOwnTs)) {
+        deletedRespected++;
+        return;
+      }
+      mergedTransactions.push(cTx);
+      addedFromCloud++;
+    } else if (lTx && cTx) {
+      if (stableSerializeForSync(lTx) === stableSerializeForSync(cTx)) {
+        mergedTransactions.push(lTx);
+      } else {
+        txCollisions++;
+        if (policy === 'local') {
+          mergedTransactions.push(lTx);
+        } else if (policy === 'cloud') {
+          mergedTransactions.push(cTx);
+        } else {
+          const lTs = getSyncItemTimestamp(lTx, localModTime);
+          const cTs = getSyncItemTimestamp(cTx, cloudModTime);
+          mergedTransactions.push(cTs > lTs ? cTx : lTx);
+        }
+      }
+    }
+  });
+
+  // Pertahankan transaksi lokal/cloud tanpa ID jika ada (jaga-jaga data lama)
+  localTxList.filter(t => !t?.id).forEach(t => mergedTransactions.push(t));
+  cloudTxList.filter(t => !t?.id).forEach(t => {
+    const sig = stableSerializeForSync(t);
+    if (!localTxList.some(lt => !lt?.id && stableSerializeForSync(lt) === sig)) {
+      mergedTransactions.push(t);
+      addedFromCloud++;
+    }
+  });
+
+  const accRes = mergeEntityArrayById(accounts, cd.accounts, policy, localModTime, cloudModTime, 'acc');
+  const catRes = mergeEntityArrayById(categories, cd.categories, policy, localModTime, cloudModTime, 'cat');
+  const billRes = mergeEntityArrayById(recurringBills, cd.recurringBills, policy, localModTime, cloudModTime, 'bill');
+  const paramRes = mergeEntityArrayById(customParameters, cd.customParameters, policy, localModTime, cloudModTime, 'param');
+  const goalRes = mergeEntityArrayById(savingsGoals, cd.savingsGoals, policy, localModTime, cloudModTime, 'goal');
+  const tplRes = mergeEntityArrayById(txTemplates, cd.txTemplates, policy, localModTime, cloudModTime, 'tpl');
+  const invRes = mergeEntityArrayById(investmentAssets, cd.investmentAssets, policy, localModTime, cloudModTime, 'inv');
+  const bhRes = mergeEntityArrayById(budgetHistory, cd.budgetHistory, policy, localModTime, cloudModTime, 'bh');
+  const recLogRes = mergeEntityArrayById(reconcileLogs, cd.reconcileLogs, policy, localModTime, cloudModTime, 'rec');
+  const editLogRes = mergeEntityArrayById(
+    typeof txEditLogs !== 'undefined' ? txEditLogs : [],
+    cd.txEditLogs,
+    policy,
+    localModTime,
+    cloudModTime,
+    'edit'
+  );
+
+  const otherAdded = accRes.addedFromCloud + catRes.addedFromCloud + billRes.addedFromCloud +
+    paramRes.addedFromCloud + goalRes.addedFromCloud + tplRes.addedFromCloud + invRes.addedFromCloud;
+  const nonTxDiffs = computeNonTxConflicts(cloudPayload);
+
+  const pickSetting = (localVal, cloudVal) => {
+    if (cloudVal === undefined) return localVal;
+    if (localVal === undefined) return cloudVal;
+    return winnerIsCloud ? cloudVal : localVal;
+  };
+
+  const localUiSnapshot = typeof normalizeUiPrefs === 'function' ? normalizeUiPrefs(uiPrefs) : (uiPrefs || {});
+  const cloudUiSnapshot = cd.uiPrefs !== undefined && typeof normalizeUiPrefs === 'function'
+    ? normalizeUiPrefs(cd.uiPrefs)
+    : cd.uiPrefs;
+  const chosenUi = pickSetting(localUiSnapshot, cloudUiSnapshot);
+  const mergedUi = chosenUi && typeof chosenUi === 'object'
+    ? Object.assign({}, chosenUi, {
+        darkMode: Boolean(uiPrefs?.darkMode),
+        globalPrivacyMasked: Boolean(uiPrefs?.globalPrivacyMasked)
+      })
+    : chosenUi;
+
+  const localLock = typeof normalizeAppLockConfig === 'function'
+    ? normalizeAppLockConfig(typeof appLockConfig !== 'undefined' ? appLockConfig : null)
+    : appLockConfig;
+  const cloudLock = cd.appLockConfig !== undefined && typeof normalizeAppLockConfig === 'function'
+    ? normalizeAppLockConfig(cd.appLockConfig)
+    : cd.appLockConfig;
+  let mergedAppLock = pickSetting(localLock, cloudLock);
+  if (
+    policy === 'latest' &&
+    localLock && cloudLock &&
+    localLock.enabled === cloudLock.enabled &&
+    Number(localLock.idleMinutes || 2) === Number(cloudLock.idleMinutes || 2) &&
+    localLock.hashAlgo !== cloudLock.hashAlgo
+  ) {
+    mergedAppLock = localLock.hashAlgo === 'pbkdf2-v1' ? localLock : cloudLock;
+  }
+
+  const localExclNorm = typeof normalizeExclusionConfig === 'function'
+    ? normalizeExclusionConfig(typeof exclusionConfig !== 'undefined' ? exclusionConfig : null)
+    : { global: { enabled: true, txIds: [], categoryIds: [], subcategoryKeys: [] }, analysisLocal: { enabled: false, txIds: [], categoryIds: [], subcategoryKeys: [] } };
+  const cloudExclNorm = typeof normalizeExclusionConfig === 'function'
+    ? normalizeExclusionConfig(cd.exclusionConfig)
+    : localExclNorm;
+  const mergeRuleSet = (lRs, cRs, isWinnerCloud) => {
+    const mergeUnique = (a, b) => Array.from(new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]));
+    return {
+      enabled: isWinnerCloud ? Boolean(cRs.enabled) : Boolean(lRs.enabled),
+      txIds: policy === 'local' ? lRs.txIds.slice() : (policy === 'cloud' ? cRs.txIds.slice() : mergeUnique(lRs.txIds, cRs.txIds)),
+      categoryIds: policy === 'local' ? lRs.categoryIds.slice() : (policy === 'cloud' ? cRs.categoryIds.slice() : mergeUnique(lRs.categoryIds, cRs.categoryIds)),
+      subcategoryKeys: policy === 'local' ? lRs.subcategoryKeys.slice() : (policy === 'cloud' ? cRs.subcategoryKeys.slice() : mergeUnique(lRs.subcategoryKeys, cRs.subcategoryKeys))
+    };
+  };
+  const mergedExclusionConfig = {
+    global: mergeRuleSet(localExclNorm.global, cloudExclNorm.global, winnerIsCloud),
+    analysisLocal: mergeRuleSet(localExclNorm.analysisLocal, cloudExclNorm.analysisLocal, winnerIsCloud)
+  };
+
+  const localSettingSnap = typeof getCurrentSettingPrefsSnapshot === 'function' ? getCurrentSettingPrefsSnapshot() : undefined;
+  const mergedPayload = {
+    version: cloudPayload?.version || '1.5.8',
+    timestamp: new Date().toISOString(),
+    data: {
+      accounts: accRes.merged,
+      categories: catRes.merged,
+      transactions: mergedTransactions,
+      budgets: mergeSmartBudgets(budgets, cd.budgets, winnerIsCloud),
+      budgetHistory: bhRes.merged,
+      recurringBills: billRes.merged,
+      customParameters: paramRes.merged,
+      savingsGoals: goalRes.merged,
+      txTemplates: tplRes.merged,
+      investmentAssets: invRes.merged,
+      deletedTransactions: deletedRes.merged,
+      reconcileLogs: recLogRes.merged,
+      txEditLogs: editLogRes.merged,
+      exclusionConfig: mergedExclusionConfig,
+      backupConfig: pickSetting(backupConfig, cd.backupConfig),
+      isNetWorthHidden: pickSetting(isNetWorthHidden, cd.isNetWorthHidden),
+      isBillsHidden: pickSetting(isBillsHidden, cd.isBillsHidden),
+      dashPrivacy: pickSetting(dashPrivacy, cd.dashPrivacy),
+      txPreferences: pickSetting(txPreferences, cd.txPreferences),
+      uiPrefs: mergedUi,
+      appLockConfig: mergedAppLock,
+      settingPrefs: pickSetting(localSettingSnap, cd.settingPrefs)
+    }
+  };
+
+  const hasCollisions = txCollisions > 0 || accRes.collisions > 0 || catRes.collisions > 0 ||
+    billRes.collisions > 0 || paramRes.collisions > 0 || goalRes.collisions > 0 ||
+    tplRes.collisions > 0 || invRes.collisions > 0 || nonTxDiffs.length > 0;
+
+  return {
+    payload: mergedPayload,
+    stats: {
+      totalTx: mergedTransactions.length,
+      addedFromLocal,
+      addedFromCloud,
+      txCollisions,
+      deletedRespected,
+      otherAdded,
+      settingCollisions: nonTxDiffs.length,
+      hasCollisions,
+      winnerIsCloud
+    }
+  };
+}
+
+function updateConflictSmartMergePreview() {
+  const summaryEl = document.getElementById('conflict-smart-merge-summary');
+  const tieWrap = document.getElementById('conflict-tiebreaker-wrap');
+  const policy = document.getElementById('conflict-merge-policy')?.value || 'latest';
+  if (!summaryEl) return;
+
+  if (!cachedCloudConflictPayload || !cachedCloudConflictPayload.data) {
+    summaryEl.textContent = 'Menyimpan catatan unik dari kedua perangkat tanpa menghapus data salah satu sisi.';
+    if (tieWrap) tieWrap.classList.add('hidden');
+    return;
+  }
+
+  const plan = computeSmartMergePlan(cachedCloudConflictPayload, policy, cachedCloudConflictModifiedTime);
+  const s = plan.stats;
+  const parts = [`Hasil: ${s.totalTx} transaksi`];
+  if (s.addedFromCloud > 0) parts.push(`+${s.addedFromCloud} dari Cloud`);
+  if (s.addedFromLocal > 0) parts.push(`+${s.addedFromLocal} lokal unik`);
+  if (s.otherAdded > 0) parts.push(`+${s.otherAdded} item akun/tagihan/tujuan`);
+  if (s.deletedRespected > 0) parts.push(`${s.deletedRespected} penghapusan dipertahankan`);
+  if (s.txCollisions > 0) parts.push(`${s.txCollisions} bentrok item`);
+
+  summaryEl.textContent = parts.join(' • ') + '. Snapshot cadangan lokal dibuat otomatis sebelum digabung.';
+  if (tieWrap) {
+    if (s.hasCollisions) tieWrap.classList.remove('hidden');
+    else tieWrap.classList.add('hidden');
+  }
+}
+
+function onConflictMergePolicyChange() {
+  updateConflictSmartMergePreview();
+}
+
+async function resolveConflictSmartMerge() {
+  const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
+  if (!pin) {
+    showAppAlert('Harap masukkan PIN / Kata Sandi Enkripsi Google Drive terlebih dahulu sebelum menggabungkan data.');
+    return;
+  }
+
+  let cloudPayload = cachedCloudConflictPayload;
+  const cloudModTime = cachedCloudConflictModifiedTime ||
+    (pendingConflictPayload?.modifiedTime ? new Date(pendingConflictPayload.modifiedTime).getTime() : Date.now());
+
+  if (!cloudPayload && !pendingConflictPayload) {
+    showAppAlert('Data konflik Cloud tidak ditemukan. Silakan lakukan sinkronisasi ulang dari menu Pengaturan.');
+    return;
+  }
+
+  const policy = document.getElementById('conflict-merge-policy')?.value || 'latest';
+  closeModal('sync-conflict-modal');
+  isSyncConflictLocked = false;
+
+  try {
+    if (!cloudPayload && pendingConflictPayload) {
+      const token = await ensureValidGdriveToken();
+      if (!token) throw new Error('Sesi Google Drive tidak aktif.');
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${pendingConflictPayload.id}?alt=media`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const encryptedContent = await res.text();
+      cloudPayload = await decryptE2EE(encryptedContent, pin);
+    }
+
+    if (!cloudPayload || !cloudPayload.data) {
+      throw new Error('Isi cadangan Cloud tidak valid.');
+    }
+
+    if (typeof createSnapshot === 'function') {
+      createSnapshot('Sebelum Gabung Konflik Cloud', false);
+    }
+
+    const plan = computeSmartMergePlan(cloudPayload, policy, cloudModTime);
+    const mergedNow = Date.now();
+    applyCloudPayloadState(plan.payload, mergedNow);
+
+    cachedCloudConflictPayload = null;
+    cachedCloudConflictModifiedTime = 0;
+    pendingConflictPayload = null;
+
+    const pushed = await executeCloudPush(pin, true);
+    if (pushed) {
+      localStorage.removeItem('vf_data_restored_offline');
+      showAppAlert(
+        `Data berhasil digabung (${plan.stats.totalTx} transaksi) dan disinkronkan ke Google Drive. Snapshot cadangan sebelumnya tetap tersimpan di menu Pengaturan.`,
+        'Gabung Cerdas Berhasil'
+      );
+    } else {
+      showAppAlert(
+        `Data berhasil digabung di perangkat ini (${plan.stats.totalTx} transaksi). Pengunggahan ke Cloud tertunda dan akan dicoba kembali saat koneksi stabil.`,
+        'Tersimpan di Perangkat'
+      );
+    }
+  } catch (e) {
+    isSyncConflictLocked = true;
+    setSyncBadge('error', 'Konflik Data');
+    showAppAlert('Gagal menggabungkan data konflik: ' + (e.message || e));
+  }
+}
+
 async function resolveConflictKeepLocal() {
   const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
   if (!pin) {
@@ -2620,6 +3107,7 @@ async function resolveConflictKeepLocal() {
   closeModal('sync-conflict-modal');
   isSyncConflictLocked = false;
   cachedCloudConflictPayload = null;
+  cachedCloudConflictModifiedTime = 0;
   pendingConflictPayload = null;
 
   try {
@@ -2674,6 +3162,7 @@ async function resolveConflictKeepCloud() {
       applyCloudPayloadState(payload, cloudTime);
 
       cachedCloudConflictPayload = null;
+      cachedCloudConflictModifiedTime = 0;
       pendingConflictPayload = null;
       setSyncBadge('synced');
       showAppAlert('Berhasil! Data perangkat ini telah diperbarui mengikuti data Google Drive.');

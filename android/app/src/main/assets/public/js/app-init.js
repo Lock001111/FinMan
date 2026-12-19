@@ -204,6 +204,8 @@ function renderAll(options = {}) {
 
   if (typeof applyThemeSettings === 'function') applyThemeSettings();
   if (typeof applyDashboardLayout === 'function') applyDashboardLayout();
+  if (typeof applySettingsLayout === 'function') applySettingsLayout();
+  if (typeof applySettingExclusionsCollapseUI === 'function') applySettingExclusionsCollapseUI();
   populateDropdowns();
 
   if (forceAll || activeTab === 'dashboard') {
@@ -217,6 +219,7 @@ function renderAll(options = {}) {
     renderTransactions();
   }
   if (forceAll || activeTab === 'analysis') {
+    if (typeof updateAnalysisExclusionControlsUI === 'function') updateAnalysisExclusionControlsUI();
     renderAnalysisView();
   }
   if (forceAll || activeTab === 'budgets') {
@@ -241,6 +244,8 @@ function renderAll(options = {}) {
   }
   if (forceAll || activeTab === 'settings') {
     renderSettings();
+    if (typeof renderGlobalExclusionSettingsUI === 'function') renderGlobalExclusionSettingsUI();
+    if (typeof applySettingsLayout === 'function') applySettingsLayout();
     if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
     if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
     if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();

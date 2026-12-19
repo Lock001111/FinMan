@@ -345,6 +345,19 @@ public final class WidgetDataStore {
                     sortedCats.put(item);
                 }
                 snap.put("topExpenseCategories", sortedCats);
+
+                // Optimistically update budgets spent for instant native threshold alerts
+                JSONArray budgetsArr = snap.optJSONArray("budgets");
+                if (budgetsArr != null && budgetsArr.length() > 0) {
+                    for (int i = 0; i < budgetsArr.length(); i++) {
+                        JSONObject b = budgetsArr.optJSONObject(i);
+                        if (b == null) continue;
+                        if (catId.equals(b.optString("categoryId", ""))) {
+                            b.put("spent", b.optDouble("spent", 0d) + amount);
+                            break;
+                        }
+                    }
+                }
             }
 
             // Update recurringBills in snapshot if paid

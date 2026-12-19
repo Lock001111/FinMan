@@ -8,14 +8,144 @@ let appLockConfig = JSON.parse(localStorage.getItem('vf_app_lock_config')) || {
   idleMinutes: 2
 };
 
+const APPLOCK_HASH_ALGO_PBKDF2 = 'pbkdf2-v1';
+const APPLOCK_PBKDF2_ITERATIONS = 100000;
+const APPLOCK_GUARD_KEY = 'vf_applock_guard';
+const APPLOCK_MAX_FAILS = 5;
+const APPLOCK_BASE_COOLDOWN_MS = 30 * 1000;
+const APPLOCK_MAX_COOLDOWN_MS = 5 * 60 * 1000;
+
 let lastUserActionTimestamp = Date.now();
 let isAppCurrentlyLocked = false;
+let appLockCooldownTimer = null;
 
-async function hashPin(pin, salt) {
+function timingSafeEqualStr(a, b) {
+  const strA = String(a || '');
+  const strB = String(b || '');
+  if (strA.length !== strB.length) return false;
+  let diff = 0;
+  for (let i = 0; i < strA.length; i++) {
+    diff |= strA.charCodeAt(i) ^ strB.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function getAppLockGuard() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(APPLOCK_GUARD_KEY) || '{}');
+    return {
+      fails: Math.max(0, parseInt(raw.fails, 10) || 0),
+      lockUntil: Math.max(0, parseInt(raw.lockUntil, 10) || 0)
+    };
+  } catch (_) {
+    return { fails: 0, lockUntil: 0 };
+  }
+}
+
+function saveAppLockGuard(guard) {
+  try {
+    localStorage.setItem(APPLOCK_GUARD_KEY, JSON.stringify({
+      fails: Math.max(0, guard?.fails || 0),
+      lockUntil: Math.max(0, guard?.lockUntil || 0)
+    }));
+  } catch (_) {}
+}
+
+function clearAppLockGuard() {
+  try { localStorage.removeItem(APPLOCK_GUARD_KEY); } catch (_) {}
+  if (appLockCooldownTimer) {
+    clearInterval(appLockCooldownTimer);
+    appLockCooldownTimer = null;
+  }
+  setAppLockFeedback('', false);
+}
+
+function setAppLockFeedback(message, disableInputs) {
+  const errEl = document.getElementById('applock-error-msg');
+  const pinInput = document.getElementById('applock-input-pin');
+  const unlockBtn = document.getElementById('applock-unlock-btn');
+  if (errEl) {
+    if (message) {
+      errEl.textContent = message;
+      errEl.classList.remove('hidden');
+    } else {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
+  }
+  if (pinInput) pinInput.disabled = Boolean(disableInputs);
+  if (unlockBtn) unlockBtn.disabled = Boolean(disableInputs);
+}
+
+function refreshAppLockCooldownUI() {
+  if (appLockCooldownTimer) {
+    clearInterval(appLockCooldownTimer);
+    appLockCooldownTimer = null;
+  }
+  const update = () => {
+    const guard = getAppLockGuard();
+    const remainMs = guard.lockUntil - Date.now();
+    if (remainMs > 0) {
+      const secs = Math.ceil(remainMs / 1000);
+      setAppLockFeedback(`Terlalu banyak percobaan salah. Coba lagi dalam ${secs} detik.`, true);
+      return true;
+    }
+    if (guard.lockUntil > 0) {
+      saveAppLockGuard({ fails: guard.fails, lockUntil: 0 });
+    }
+    setAppLockFeedback('', false);
+    const pinInput = document.getElementById('applock-input-pin');
+    if (pinInput && isAppCurrentlyLocked) pinInput.focus();
+    return false;
+  };
+  if (update()) {
+    appLockCooldownTimer = setInterval(() => {
+      if (!update()) {
+        clearInterval(appLockCooldownTimer);
+        appLockCooldownTimer = null;
+      }
+    }, 1000);
+  }
+}
+
+async function hashPinLegacySha256(pin, salt) {
   const enc = new TextEncoder();
   const data = enc.encode(salt + pin);
   const hashBuf = await crypto.subtle.digest("SHA-256", data);
   return btoa(String.fromCharCode(...new Uint8Array(hashBuf)));
+}
+
+async function hashPin(pin, salt) {
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(String(pin)),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const derivedBits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      salt: enc.encode(String(salt)),
+      iterations: APPLOCK_PBKDF2_ITERATIONS,
+      hash: "SHA-256"
+    },
+    keyMaterial,
+    256
+  );
+  return btoa(String.fromCharCode(...new Uint8Array(derivedBits)));
+}
+
+async function verifyStoredAppLockPin(pin, config) {
+  if (!config || !config.pinHash) return { valid: false, needsUpgrade: false };
+  if (config.hashAlgo === APPLOCK_HASH_ALGO_PBKDF2) {
+    const derived = await hashPin(pin, config.salt);
+    return { valid: timingSafeEqualStr(derived, config.pinHash), needsUpgrade: false };
+  }
+  const legacyHash = await hashPinLegacySha256(pin, config.salt);
+  const matched = timingSafeEqualStr(legacyHash, config.pinHash);
+  return { valid: matched, needsUpgrade: matched };
 }
 
 function checkAppLockOnStartup() {
@@ -28,10 +158,14 @@ function checkAppLockOnStartup() {
 
 function lockApp() {
   isAppCurrentlyLocked = true;
+  if (typeof closeInAppNumpad === 'function') {
+    closeInAppNumpad(false, false);
+  }
   const overlay = document.getElementById('app-lock-overlay');
   const pinInput = document.getElementById('applock-input-pin');
   if (overlay) overlay.classList.remove('hidden');
-  if (pinInput) {
+  refreshAppLockCooldownUI();
+  if (pinInput && !pinInput.disabled) {
     pinInput.value = '';
     setTimeout(() => pinInput.focus(), 100);
   }
@@ -39,20 +173,55 @@ function lockApp() {
 }
 
 async function verifyUnlockPin() {
+  const guard = getAppLockGuard();
+  if (guard.lockUntil > Date.now()) {
+    refreshAppLockCooldownUI();
+    return;
+  }
+
   const input = document.getElementById('applock-input-pin')?.value.trim();
   if (!input) return;
 
-  const hashed = await hashPin(input, appLockConfig.salt);
-  if (hashed === appLockConfig.pinHash) {
-    isAppCurrentlyLocked = false;
-    document.getElementById('app-lock-overlay')?.classList.add('hidden');
-    lastUserActionTimestamp = Date.now();
-  } else {
-    showAppAlert("PIN salah! Silakan coba lagi.", 'PIN Salah');
-    const pinInput = document.getElementById('applock-input-pin');
-    if (pinInput) {
-      pinInput.value = '';
-      pinInput.focus();
+  const unlockBtn = document.getElementById('applock-unlock-btn');
+  if (unlockBtn) unlockBtn.disabled = true;
+
+  try {
+    const result = await verifyStoredAppLockPin(input, appLockConfig);
+    if (result.valid) {
+      clearAppLockGuard();
+      if (result.needsUpgrade) {
+        const newSalt = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+        const upgradedHash = await hashPin(input, newSalt);
+        appLockConfig.salt = newSalt;
+        appLockConfig.pinHash = upgradedHash;
+        appLockConfig.hashAlgo = APPLOCK_HASH_ALGO_PBKDF2;
+        localStorage.setItem('vf_app_lock_config', JSON.stringify(appLockConfig));
+        if (typeof persistState === 'function') persistState(true);
+      }
+      isAppCurrentlyLocked = false;
+      document.getElementById('app-lock-overlay')?.classList.add('hidden');
+      lastUserActionTimestamp = Date.now();
+    } else {
+      const nextFails = guard.fails + 1;
+      if (nextFails >= APPLOCK_MAX_FAILS) {
+        const exponent = nextFails - APPLOCK_MAX_FAILS;
+        const cooldownMs = Math.min(APPLOCK_MAX_COOLDOWN_MS, APPLOCK_BASE_COOLDOWN_MS * Math.pow(2, exponent));
+        saveAppLockGuard({ fails: nextFails, lockUntil: Date.now() + cooldownMs });
+        refreshAppLockCooldownUI();
+      } else {
+        saveAppLockGuard({ fails: nextFails, lockUntil: 0 });
+        const remaining = APPLOCK_MAX_FAILS - nextFails;
+        setAppLockFeedback(`PIN salah. Sisa ${remaining} percobaan sebelum jeda pengaman.`, false);
+      }
+      const pinInput = document.getElementById('applock-input-pin');
+      if (pinInput) {
+        pinInput.value = '';
+        if (!pinInput.disabled) pinInput.focus();
+      }
+    }
+  } finally {
+    if (unlockBtn && getAppLockGuard().lockUntil <= Date.now()) {
+      unlockBtn.disabled = false;
     }
   }
 }
@@ -168,6 +337,8 @@ async function submitResetNewPin() {
   appLockConfig.enabled = true;
   appLockConfig.salt = saltB64;
   appLockConfig.pinHash = hashed;
+  appLockConfig.hashAlgo = APPLOCK_HASH_ALGO_PBKDF2;
+  clearAppLockGuard();
   localStorage.setItem('vf_app_lock_config', JSON.stringify(appLockConfig));
   if (typeof persistState === 'function') persistState(true);
 
@@ -226,6 +397,7 @@ async function toggleAppLockEnable() {
     const salt = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
     appLockConfig.pinHash = await hashPin(pin.trim(), salt);
     appLockConfig.salt = salt;
+    appLockConfig.hashAlgo = APPLOCK_HASH_ALGO_PBKDF2;
   }
   appLockConfig.enabled = isChecked;
   localStorage.setItem('vf_app_lock_config', JSON.stringify(appLockConfig));
@@ -242,7 +414,9 @@ async function saveAppLockPin() {
   const salt = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   appLockConfig.pinHash = await hashPin(pin, salt);
   appLockConfig.salt = salt;
+  appLockConfig.hashAlgo = APPLOCK_HASH_ALGO_PBKDF2;
   appLockConfig.enabled = true;
+  clearAppLockGuard();
   localStorage.setItem('vf_app_lock_config', JSON.stringify(appLockConfig));
   setVal('applock-new-pin', '');
   renderAppLockSettingsUI();
