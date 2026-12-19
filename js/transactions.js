@@ -2335,7 +2335,10 @@ function syncSplitComboDisplay(idx, field) {
 
 function closeSplitComboDropdown(idx, field, restoreDisplay = true) {
   const dd = document.getElementById(`tx-split-${idx}-${field}-dropdown`);
-  if (dd) dd.classList.add('hidden');
+  if (dd) {
+    dd.classList.add('hidden');
+    resetTxDropdownPosition(dd);
+  }
   const st = getSplitComboStateObj(idx, field);
   st.searchActive = false;
   st.activeIndex = -1;
@@ -2403,9 +2406,12 @@ function openSplitCombo(idx, field) {
   if (!dd) return;
   dd.classList.remove('hidden');
   renderSplitComboDropdown(idx, field);
+  positionTxDropdownWithinVisibleArea(inp, dd);
   if (inp && typeof inp.select === 'function') {
     try { inp.select(); } catch (_) {}
   }
+  setTimeout(() => positionTxDropdownWithinVisibleArea(inp, dd), 120);
+  setTimeout(() => positionTxDropdownWithinVisibleArea(inp, dd), 280);
 }
 
 function toggleSplitCombo(idx, field, event) {
@@ -2426,8 +2432,10 @@ function onSplitComboInput(idx, field) {
   st.searchActive = true;
   st.activeIndex = 0;
   const dd = document.getElementById(`tx-split-${idx}-${field}-dropdown`);
+  const inp = document.getElementById(`tx-split-${idx}-${field}-search`);
   if (dd) dd.classList.remove('hidden');
   renderSplitComboDropdown(idx, field);
+  positionTxDropdownWithinVisibleArea(inp, dd);
 }
 
 function selectSplitComboOption(idx, field, value) {
@@ -2968,9 +2976,113 @@ function syncTxCatSubcatDisplays() {
   }
 }
 
+function positionTxDropdownWithinVisibleArea(inp, dd) {
+  if (!inp || !dd || dd.classList.contains('hidden')) return;
+  const scrollParent = document.getElementById('tx-modal-body') || (inp.closest && inp.closest('#tx-modal-card .overflow-y-auto'));
+  if (!scrollParent) return;
+
+  const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+  const vvTop = window.visualViewport ? window.visualViewport.offsetTop : 0;
+  const vvBottom = window.visualViewport ? (window.visualViewport.offsetTop + window.visualViewport.height) : window.innerHeight;
+  const spRect = scrollParent.getBoundingClientRect();
+
+  // First bring the input comfortably inside the visible scroll viewport
+  const visibleTop = Math.max(spRect.top, vvTop) + 8;
+  const visibleBottom = Math.min(spRect.bottom, vvBottom) - 8;
+  const visibleH = Math.max(120, visibleBottom - visibleTop);
+
+  let inpRect = inp.getBoundingClientRect();
+  // On mobile, scroll input toward upper third so the dropdown below has maximum breathing room
+  const desiredSpaceBelow = Math.min(185, Math.max(115, visibleH * 0.56));
+  const currentSpaceBelow = visibleBottom - inpRect.bottom;
+  if (isMobile && currentSpaceBelow < desiredSpaceBelow) {
+    const shift = Math.min(
+      Math.max(0, inpRect.top - (visibleTop + 26)),
+      desiredSpaceBelow - currentSpaceBelow
+    );
+    if (shift > 4) {
+      scrollParent.scrollTop += shift;
+      inpRect = inp.getBoundingClientRect();
+    }
+  } else if (inpRect.top < visibleTop) {
+    scrollParent.scrollTop -= (visibleTop - inpRect.top + 8);
+    inpRect = inp.getBoundingClientRect();
+  }
+
+  const spaceBelow = Math.max(0, visibleBottom - inpRect.bottom - 6);
+  const spaceAbove = Math.max(0, inpRect.top - visibleTop - 6);
+  const openUp = spaceBelow < 140 && spaceAbove > spaceBelow;
+
+  dd.classList.toggle('ft-dd-open-up', openUp);
+  const avail = openUp ? spaceAbove : spaceBelow;
+  const clampedMax = Math.max(88, Math.min(192, Math.floor(avail)));
+  dd.style.maxHeight = `${clampedMax}px`;
+
+  // Ensure the dropdown container itself is inside scrollParent view
+  if (isMobile) {
+    const ddRect = dd.getBoundingClientRect();
+    if (!openUp && ddRect.bottom > visibleBottom) {
+      const extra = ddRect.bottom - visibleBottom;
+      scrollParent.scrollTop += Math.min(extra, Math.max(0, inpRect.top - visibleTop - 16));
+    } else if (openUp && ddRect.top < visibleTop) {
+      scrollParent.scrollTop -= (visibleTop - ddRect.top);
+    }
+  }
+}
+
+function resetTxDropdownPosition(dd) {
+  if (!dd) return;
+  dd.classList.remove('ft-dd-open-up');
+  dd.style.maxHeight = '';
+}
+
+function isTxComboDropdownOpenForInput(el) {
+  if (!el || !el.id) return false;
+  if (el.id === 'tx-category-search') {
+    const dd = document.getElementById('tx-category-dropdown');
+    return Boolean(dd && !dd.classList.contains('hidden'));
+  }
+  if (el.id === 'tx-subcategory-search') {
+    const dd = document.getElementById('tx-subcategory-dropdown');
+    return Boolean(dd && !dd.classList.contains('hidden'));
+  }
+  const splitMatch = el.id.match(/^tx-split-(\d+)-(cat|sub)-search$/);
+  if (splitMatch) {
+    const dd = document.getElementById(`tx-split-${splitMatch[1]}-${splitMatch[2]}-dropdown`);
+    return Boolean(dd && !dd.classList.contains('hidden'));
+  }
+  return false;
+}
+
+function repositionAllOpenTxDropdowns() {
+  const catDd = document.getElementById('tx-category-dropdown');
+  const catInp = document.getElementById('tx-category-search');
+  if (catDd && catInp && !catDd.classList.contains('hidden')) {
+    positionTxDropdownWithinVisibleArea(catInp, catDd);
+  }
+  const subDd = document.getElementById('tx-subcategory-dropdown');
+  const subInp = document.getElementById('tx-subcategory-search');
+  if (subDd && subInp && !subDd.classList.contains('hidden')) {
+    positionTxDropdownWithinVisibleArea(subInp, subDd);
+  }
+  if (typeof splitComboState === 'object' && splitComboState) {
+    Object.keys(splitComboState).forEach(k => {
+      const [idxStr, field] = k.split(':');
+      const dd = document.getElementById(`tx-split-${idxStr}-${field}-dropdown`);
+      const inp = document.getElementById(`tx-split-${idxStr}-${field}-search`);
+      if (dd && inp && !dd.classList.contains('hidden')) {
+        positionTxDropdownWithinVisibleArea(inp, dd);
+      }
+    });
+  }
+}
+
 function closeTxCatSubcatDropdown(field, restoreDisplay = true) {
   const dd = document.getElementById(field === 'category' ? 'tx-category-dropdown' : 'tx-subcategory-dropdown');
-  if (dd) dd.classList.add('hidden');
+  if (dd) {
+    dd.classList.add('hidden');
+    resetTxDropdownPosition(dd);
+  }
   txComboSearchActive[field] = false;
   txComboActiveIndex[field] = -1;
   if (restoreDisplay) syncTxCatSubcatDisplays();
@@ -3050,9 +3162,12 @@ function openTxCatSubcatDropdown(field) {
   if (!dd) return;
   dd.classList.remove('hidden');
   renderTxCatSubcatDropdown(field);
+  positionTxDropdownWithinVisibleArea(inp, dd);
   if (inp && typeof inp.select === 'function') {
     try { inp.select(); } catch (_) {}
   }
+  setTimeout(() => positionTxDropdownWithinVisibleArea(inp, dd), 120);
+  setTimeout(() => positionTxDropdownWithinVisibleArea(inp, dd), 280);
 }
 
 function toggleTxCatSubcatDropdownBtn(field) {
@@ -3072,8 +3187,10 @@ function onTxCatSubcatSearchInput(field) {
   txComboSearchActive[field] = true;
   txComboActiveIndex[field] = 0;
   const dd = document.getElementById(field === 'category' ? 'tx-category-dropdown' : 'tx-subcategory-dropdown');
+  const inp = document.getElementById(field === 'category' ? 'tx-category-search' : 'tx-subcategory-search');
   if (dd) dd.classList.remove('hidden');
   renderTxCatSubcatDropdown(field);
+  positionTxDropdownWithinVisibleArea(inp, dd);
 }
 
 function selectTxComboOption(field, value, fromUserAction = false) {

@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>FinTrack Catat Cepat</title>
   <style>
     :root {
@@ -83,6 +83,14 @@
       justify-content: center;
       padding: calc(12px + env(safe-area-inset-top, 0px)) 14px calc(14px + env(safe-area-inset-bottom, 0px)) 14px;
       z-index: 50;
+      transition: bottom 0.12s ease-out, padding 0.12s ease-out;
+    }
+
+    .backdrop.kb-active {
+      align-items: flex-start;
+      bottom: var(--qa-overlay-bottom, 0px);
+      padding-top: calc(8px + env(safe-area-inset-top, 0px));
+      padding-bottom: 8px;
     }
 
     .modal-card {
@@ -97,6 +105,10 @@
       overflow: hidden;
       box-shadow: 0 24px 48px rgba(2, 6, 23, 0.38);
       animation: popIn 0.15s ease-out;
+    }
+
+    .backdrop.kb-active .modal-card {
+      max-height: 100%;
     }
 
     @keyframes popIn {
@@ -321,6 +333,11 @@
       box-shadow: 0 12px 28px rgba(2, 6, 23, 0.22);
       z-index: 40;
       padding: 4px;
+    }
+    .combo-dropdown.open-up {
+      top: auto;
+      bottom: calc(100% + 4px);
+      box-shadow: 0 -12px 28px rgba(2, 6, 23, 0.24);
     }
     .combo-item {
       width: 100%;
@@ -1009,10 +1026,127 @@
 
       if (inp.value === '0') inp.value = '';
       sheet.classList.remove('hidden');
+      syncQaViewportInset();
 
       const len = inp.value.length;
       try { inp.setSelectionRange(len, len); } catch (_) {}
-      try { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+      requestAnimationFrame(() => {
+        syncQaViewportInset();
+        setTimeout(() => {
+          ensureQaElVisible(box || inp);
+        }, 60);
+      });
+    }
+
+    function getQaNumpadHeight() {
+      const sheet = document.getElementById('qa-inapp-numpad');
+      if (!sheet || sheet.classList.contains('hidden')) return 0;
+      const r = sheet.getBoundingClientRect();
+      return Math.max(0, Math.round(r.height || sheet.offsetHeight || 0));
+    }
+
+    function getQaSoftKbOverlayInset() {
+      if (!window.visualViewport) return 0;
+      const vv = window.visualViewport;
+      const diff = Math.round(window.innerHeight - vv.height - vv.offsetTop);
+      return diff > 60 ? diff : 0;
+    }
+
+    function isQaSoftInputFocused() {
+      const el = document.activeElement;
+      if (!el) return false;
+      const tag = String(el.tagName || '').toUpperCase();
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA') return false;
+      if (el.readOnly || el.getAttribute('inputmode') === 'none') return false;
+      return true;
+    }
+
+    function ensureQaElVisible(el) {
+      const body = document.getElementById('modal-body-scroll');
+      if (!el || !body) return;
+      const er = el.getBoundingClientRect();
+      const br = body.getBoundingClientRect();
+      const pad = 12;
+      if (er.top < br.top + pad) {
+        body.scrollTop -= (br.top + pad - er.top);
+      } else if (er.bottom > br.bottom - pad) {
+        body.scrollTop += (er.bottom - (br.bottom - pad));
+      }
+    }
+
+    function syncQaViewportInset() {
+      const backdrop = document.getElementById('backdrop-overlay');
+      const root = document.documentElement;
+      if (!backdrop || !root) return;
+      const numpadH = getQaNumpadHeight();
+      const kbOverlay = getQaSoftKbOverlayInset();
+      const vvH = window.visualViewport ? Math.round(window.visualViewport.height) : window.innerHeight;
+      const overlayBottom = Math.max(numpadH, kbOverlay);
+      const kbResized = isQaSoftInputFocused() && vvH < (window.screen?.height || 800) * 0.78;
+      root.style.setProperty('--qa-overlay-bottom', overlayBottom + 'px');
+      backdrop.classList.toggle('kb-active', overlayBottom > 0 || kbResized);
+      repositionOpenQaCombos();
+    }
+
+    function positionQaComboDropdown(field) {
+      const { inp, dd } = getComboElements(field);
+      const body = document.getElementById('modal-body-scroll');
+      if (!inp || !dd || !body || dd.classList.contains('hidden')) return;
+
+      const vvTop = window.visualViewport ? window.visualViewport.offsetTop : 0;
+      const vvBottom = window.visualViewport ? (window.visualViewport.offsetTop + window.visualViewport.height) : window.innerHeight;
+      const br = body.getBoundingClientRect();
+      const visibleTop = Math.max(br.top, vvTop) + 6;
+      const visibleBottom = Math.min(br.bottom, vvBottom) - 6;
+      const visibleH = Math.max(110, visibleBottom - visibleTop);
+
+      let ir = inp.getBoundingClientRect();
+      const desiredBelow = Math.min(176, Math.max(110, visibleH * 0.58));
+      const curBelow = visibleBottom - ir.bottom;
+      if (curBelow < desiredBelow) {
+        const shift = Math.min(
+          Math.max(0, ir.top - (visibleTop + 24)),
+          desiredBelow - curBelow
+        );
+        if (shift > 4) {
+          body.scrollTop += shift;
+          ir = inp.getBoundingClientRect();
+        }
+      } else if (ir.top < visibleTop) {
+        body.scrollTop -= (visibleTop - ir.top + 6);
+        ir = inp.getBoundingClientRect();
+      }
+
+      const spaceBelow = Math.max(0, visibleBottom - ir.bottom - 6);
+      const spaceAbove = Math.max(0, ir.top - visibleTop - 6);
+      const openUp = spaceBelow < 130 && spaceAbove > spaceBelow;
+
+      dd.classList.toggle('open-up', openUp);
+      const avail = openUp ? spaceAbove : spaceBelow;
+      const maxH = Math.max(82, Math.min(176, Math.floor(avail)));
+      dd.style.maxHeight = maxH + 'px';
+
+      const dr = dd.getBoundingClientRect();
+      if (!openUp && dr.bottom > visibleBottom) {
+        body.scrollTop += Math.min(dr.bottom - visibleBottom, Math.max(0, ir.top - visibleTop - 16));
+      } else if (openUp && dr.top < visibleTop) {
+        body.scrollTop -= (visibleTop - dr.top);
+      }
+    }
+
+    function resetQaComboDropdownPos(dd) {
+      if (!dd) return;
+      dd.classList.remove('open-up');
+      dd.style.maxHeight = '';
+    }
+
+    function repositionOpenQaCombos() {
+      ['acc', 'toAcc', 'cat', 'subcat'].forEach(f => {
+        const { dd } = getComboElements(f);
+        if (dd && !dd.classList.contains('hidden')) {
+          positionQaComboDropdown(f);
+        }
+      });
     }
 
     function resolveNextFieldAfterAmount() {
@@ -1027,6 +1161,7 @@
       const sheet = document.getElementById('qa-inapp-numpad');
       if (sheet) sheet.classList.add('hidden');
       document.querySelectorAll('.amount-box').forEach(el => el.classList.remove('numpad-focused'));
+      syncQaViewportInset();
 
       const finished = activeNumpadTarget;
       if (finished && finished.id === 'admin-fee-input' && (!finished.value || !finished.value.trim())) {
@@ -1325,6 +1460,7 @@
         const { dd } = getComboElements(f);
         if (dd && !dd.classList.contains('hidden')) {
           dd.classList.add('hidden');
+          resetQaComboDropdownPos(dd);
           comboState[f].searchActive = false;
           comboState[f].activeIdx = -1;
           syncComboDisplay(f);
@@ -1340,9 +1476,13 @@
       const { dd, inp } = getComboElements(field);
       if (dd) dd.classList.remove('hidden');
       renderComboList(field);
+      syncQaViewportInset();
+      positionQaComboDropdown(field);
       if (inp && typeof inp.select === 'function') {
         try { inp.select(); } catch (_) {}
       }
+      setTimeout(() => { syncQaViewportInset(); positionQaComboDropdown(field); }, 120);
+      setTimeout(() => { syncQaViewportInset(); positionQaComboDropdown(field); }, 280);
     }
 
     function toggleComboBtn(field) {
@@ -1365,8 +1505,9 @@
       const runFocus = () => {
         inp.focus();
         openCombo(field);
-        try { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
         requestNativeSoftKeyboard();
+        setTimeout(() => { syncQaViewportInset(); positionQaComboDropdown(field); }, 180);
+        setTimeout(() => { syncQaViewportInset(); positionQaComboDropdown(field); }, 340);
       };
       if (immediate) {
         runFocus();
@@ -1397,6 +1538,7 @@
       const { dd } = getComboElements(field);
       if (dd) dd.classList.remove('hidden');
       renderComboList(field);
+      positionQaComboDropdown(field);
     }
 
     function renderComboList(field) {
@@ -1443,7 +1585,10 @@
         comboBlurTimers[field] = null;
       }
       const { dd } = getComboElements(field);
-      if (dd) dd.classList.add('hidden');
+      if (dd) {
+        dd.classList.add('hidden');
+        resetQaComboDropdownPos(dd);
+      }
       comboState[field].searchActive = false;
       comboState[field].activeIdx = -1;
 
@@ -2144,6 +2289,37 @@
       if (backdrop && e.target === backdrop) {
         closeQuickAdd();
       }
+    });
+
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => {
+        syncQaViewportInset();
+        if (activeNumpadTarget) {
+          ensureQaElVisible(activeNumpadTarget.closest('.amount-box') || activeNumpadTarget);
+        } else if (isQaSoftInputFocused()) {
+          const openField = ['acc', 'toAcc', 'cat', 'subcat'].find(f => {
+            const { dd } = getComboElements(f);
+            return dd && !dd.classList.contains('hidden');
+          });
+          if (openField) {
+            positionQaComboDropdown(openField);
+          } else {
+            ensureQaElVisible(document.activeElement);
+          }
+        }
+      });
+      window.visualViewport.addEventListener('scroll', syncQaViewportInset);
+    }
+    window.addEventListener('resize', syncQaViewportInset);
+    document.addEventListener('focusin', (e) => {
+      setTimeout(() => {
+        syncQaViewportInset();
+        if (e.target && e.target.id === 'tx-note-input') ensureQaElVisible(e.target);
+      }, 120);
+      setTimeout(syncQaViewportInset, 280);
+    });
+    document.addEventListener('focusout', () => {
+      setTimeout(syncQaViewportInset, 120);
     });
 
     window.addEventListener('DOMContentLoaded', () => {

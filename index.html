@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>FinTrack</title>
   
   <!-- Favicon Tab Browser (Ikon Dompet Modern) -->
@@ -492,6 +492,41 @@
     [id$="-modal"] .overflow-y-auto,
     [id$="-modal"] .overflow-auto {
       overscroll-behavior: contain;
+    }
+
+    /* Dynamic viewport & keyboard/numpad awareness for modals on mobile */
+    :root {
+      --ft-overlay-bottom: 0px;
+      --ft-vvh: 100dvh;
+    }
+    @media (max-width: 767px) {
+      html.ft-kb-open [id$="-modal"]:not(.hidden) {
+        bottom: var(--ft-overlay-bottom, 0px) !important;
+        top: 0px !important;
+        align-items: flex-start !important;
+        padding-top: max(0.5rem, env(safe-area-inset-top, 0px)) !important;
+        padding-bottom: 0.5rem !important;
+      }
+      html.ft-kb-open [id$="-modal"]:not(.hidden) > div {
+        max-height: calc(100% - 0.25rem) !important;
+      }
+      html.ft-kb-open #tx-modal-card {
+        max-height: calc(100% - 0.25rem) !important;
+      }
+      html.ft-kb-open #tx-modal-body {
+        padding-bottom: 0.75rem;
+      }
+    }
+    /* Smart upward-flipped searchable dropdowns */
+    .ft-dd-open-up {
+      top: auto !important;
+      bottom: 100% !important;
+      margin-top: 0 !important;
+      margin-bottom: 0.25rem !important;
+      box-shadow: 0 -10px 25px -5px rgba(15, 23, 42, 0.16), 0 -4px 10px -4px rgba(15, 23, 42, 0.1) !important;
+    }
+    html.dark .ft-dd-open-up {
+      box-shadow: 0 -12px 28px rgba(2, 6, 23, 0.55) !important;
     }
   </style>
 </head>
@@ -3819,7 +3854,7 @@
       </div>
 
       <!-- Body Formulir (PC: 2-Kolom Utama + Panel Parameter di Kanan; HP: 1-Kolom) -->
-      <div class="flex-1 min-h-0 overflow-y-auto pr-0.5 md:pr-0">
+      <div id="tx-modal-body" class="flex-1 min-h-0 overflow-y-auto pr-0.5 md:pr-0">
         <form id="tx-form" onsubmit="saveTransaction(event)">
           <div class="flex flex-col md:flex-row gap-4 items-start">
             

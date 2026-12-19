@@ -1,7 +1,7 @@
 // ==================== PWA Install/Update Engine, Lifecycle Sync & Mobile In-App Numpad ====================
 
 // ==================== PWA INSTALLATION & UPDATE ENGINE ====================
-const APP_VERSION = 'v1.5.8';
+const APP_VERSION = 'v1.5.9';
 
 let deferredInstallPrompt = null;
 let pwaWaitingWorker = null;
@@ -545,18 +545,146 @@ function openInAppNumpad(targetEl, label) {
   document.querySelectorAll('.numpad-active-ring').forEach(i => i.classList.remove('numpad-active-ring', 'ring-2', 'ring-emerald-500'));
   activeNumpadTarget.classList.add('numpad-active-ring', 'ring-2', 'ring-emerald-500');
 
+  // Shrink active modal viewport to stay above the in-app numpad BEFORE scrolling the field into view
+  syncViewportKeyboardInset();
+
   // Posisikan kursor di akhir angka
   if (!wasSameOpen) {
     const len = activeNumpadTarget.value.length;
     try { activeNumpadTarget.setSelectionRange(len, len); } catch (_) {}
 
     const targetToScroll = activeNumpadTarget;
-    setTimeout(() => {
-      if (activeNumpadTarget === targetToScroll && targetToScroll && typeof targetToScroll.scrollIntoView === 'function') {
-        targetToScroll.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 100);
+    requestAnimationFrame(() => {
+      syncViewportKeyboardInset();
+      setTimeout(() => {
+        if (activeNumpadTarget === targetToScroll && targetToScroll) {
+          ensureElementVisibleInModal(targetToScroll, 'center');
+        }
+      }, 80);
+    });
   }
+}
+
+let ftKeyboardInsetTimers = [];
+
+function getActiveNumpadHeight() {
+  if (!isMobileDevice()) return 0;
+  const numpad = document.getElementById('global-inapp-numpad');
+  if (!numpad || numpad.classList.contains('hidden')) return 0;
+  const rect = numpad.getBoundingClientRect();
+  return Math.max(0, Math.round(rect.height || numpad.offsetHeight || 0));
+}
+
+function getSoftKeyboardOverlayInset() {
+  if (!isMobileDevice() || !window.visualViewport) return 0;
+  const vv = window.visualViewport;
+  // On adjustResize WebViews, innerHeight shrinks alongside vv.height -> diff ~0 (no double counting).
+  // On overlay-keyboard browsers, innerHeight stays full while vv.height shrinks -> diff = keyboard height.
+  const diff = Math.round(window.innerHeight - vv.height - vv.offsetTop);
+  return diff > 60 ? diff : 0;
+}
+
+function isAnySoftInputFocusedInModal() {
+  const active = document.activeElement;
+  if (!active || !isMobileDevice()) return false;
+  const tag = String(active.tagName || '').toUpperCase();
+  if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return false;
+  if (active.readOnly || active.getAttribute('inputmode') === 'none') return false;
+  return Boolean(active.closest && active.closest('[id$="-modal"]:not(.hidden)'));
+}
+
+function syncViewportKeyboardInset() {
+  const root = document.documentElement;
+  if (!root) return;
+  if (!isMobileDevice()) {
+    root.style.setProperty('--ft-overlay-bottom', '0px');
+    root.classList.remove('ft-kb-open');
+    return;
+  }
+
+  const numpadH = getActiveNumpadHeight();
+  const kbInset = getSoftKeyboardOverlayInset();
+  const vvH = window.visualViewport ? Math.round(window.visualViewport.height) : window.innerHeight;
+  const overlayBottom = Math.max(numpadH, kbInset);
+  const nativeKbLikelyOpen = kbInset > 60 || (isAnySoftInputFocusedInModal() && vvH < (window.screen?.height || 800) * 0.78);
+  const shouldShiftUp = overlayBottom > 0 || nativeKbLikelyOpen;
+
+  root.style.setProperty('--ft-overlay-bottom', overlayBottom + 'px');
+  root.style.setProperty('--ft-vvh', Math.max(240, vvH) + 'px');
+  root.classList.toggle('ft-kb-open', shouldShiftUp);
+
+  if (typeof repositionAllOpenTxDropdowns === 'function') {
+    repositionAllOpenTxDropdowns();
+  }
+}
+
+function scheduleViewportKeyboardSync(scrollTarget = null) {
+  ftKeyboardInsetTimers.forEach(t => clearTimeout(t));
+  ftKeyboardInsetTimers = [];
+  syncViewportKeyboardInset();
+  [90, 220, 360].forEach(delay => {
+    const t = setTimeout(() => {
+      syncViewportKeyboardInset();
+      if (scrollTarget && document.activeElement === scrollTarget) {
+        if (typeof isTxComboDropdownOpenForInput === 'function' && isTxComboDropdownOpenForInput(scrollTarget)) {
+          repositionAllOpenTxDropdowns();
+        } else {
+          ensureElementVisibleInModal(scrollTarget, 'center');
+        }
+      }
+    }, delay);
+    ftKeyboardInsetTimers.push(t);
+  });
+}
+
+function ensureElementVisibleInModal(el, blockMode = 'center') {
+  if (!el || typeof el.scrollIntoView !== 'function') return;
+  const scrollParent = el.closest && el.closest('[id$="-modal"] .overflow-y-auto, [id$="-modal"] .overflow-auto');
+  if (!scrollParent) {
+    try { el.scrollIntoView({ behavior: 'smooth', block: blockMode }); } catch (_) {}
+    return;
+  }
+  const elRect = el.getBoundingClientRect();
+  const spRect = scrollParent.getBoundingClientRect();
+  const pad = 16;
+  if (elRect.top < spRect.top + pad) {
+    scrollParent.scrollTop -= (spRect.top + pad - elRect.top);
+  } else if (elRect.bottom > spRect.bottom - pad) {
+    scrollParent.scrollTop += (elRect.bottom - (spRect.bottom - pad));
+  }
+}
+
+if (typeof window !== 'undefined') {
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => {
+      syncViewportKeyboardInset();
+      if (activeNumpadTarget && isMobileDevice()) {
+        ensureElementVisibleInModal(activeNumpadTarget, 'center');
+      } else if (document.activeElement && isAnySoftInputFocusedInModal()) {
+        if (typeof isTxComboDropdownOpenForInput === 'function' && isTxComboDropdownOpenForInput(document.activeElement)) {
+          if (typeof repositionAllOpenTxDropdowns === 'function') repositionAllOpenTxDropdowns();
+        } else {
+          ensureElementVisibleInModal(document.activeElement, 'center');
+        }
+      }
+    });
+    window.visualViewport.addEventListener('scroll', () => {
+      syncViewportKeyboardInset();
+    });
+  }
+  window.addEventListener('resize', syncViewportKeyboardInset);
+  document.addEventListener('focusin', (e) => {
+    const tgt = e.target;
+    if (!tgt || !isMobileDevice()) return;
+    if (tgt.closest && tgt.closest('[id$="-modal"]:not(.hidden)')) {
+      scheduleViewportKeyboardSync(tgt);
+    }
+  });
+  document.addEventListener('focusout', () => {
+    setTimeout(() => {
+      syncViewportKeyboardInset();
+    }, 120);
+  });
 }
 
 function focusCategoryAfterTxAmountNumpad() {
@@ -576,8 +704,9 @@ function focusCategoryAfterTxAmountNumpad() {
         if (typeof openTxCatSubcatDropdown === 'function') {
           openTxCatSubcatDropdown('category');
         }
-        if (typeof catSearch.scrollIntoView === 'function') {
-          catSearch.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (typeof repositionAllOpenTxDropdowns === 'function') {
+          setTimeout(repositionAllOpenTxDropdowns, 140);
+          setTimeout(repositionAllOpenTxDropdowns, 300);
         }
       } catch (_) {}
     }, 45);
@@ -588,6 +717,7 @@ function closeInAppNumpad(triggerHistoryBack = true, moveNextFocus = false) {
   numpadZeroPointerCancel();
   const numpad = document.getElementById('global-inapp-numpad');
   if (numpad) numpad.classList.add('hidden');
+  syncViewportKeyboardInset();
 
   // Jika ditutup lewat tombol (Centang/X/Klik luar), sinkronkan riwayat browser
   if (triggerHistoryBack && isNumpadHistoryPushed) {
