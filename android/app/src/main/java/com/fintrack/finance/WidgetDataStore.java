@@ -360,7 +360,7 @@ public final class WidgetDataStore {
                 }
             }
 
-            // Update recurringBills in snapshot if paid
+            // Update recurringBills in snapshot if paid (advance dueDate or remove once-off bills)
             String payingBillId = txObj.optString("payingRecurringBillId", "");
             JSONArray bills = snap.optJSONArray("recurringBills");
             if (bills != null && bills.length() > 0 && "expense".equals(type)) {
@@ -378,16 +378,224 @@ public final class WidgetDataStore {
                         }
                     }
                     if (isMatch) {
-                        if ("once".equals(b.optString("cycleType", ""))) {
-                            continue;
-                        }
-                        b.put("lastPaidDate", txDate);
+                        boolean removed = advanceBillObject(b, txDate, amount, accId);
+                        if (removed) continue;
+                        String updatedDue = b.optString("customDueDate", b.optString("dueDate", ""));
+                        if (!updatedDue.isEmpty()) b.put("dueDate", updatedDue);
                     }
                     nextBills.put(b);
                 }
                 snap.put("recurringBills", nextBills);
             }
         } catch (Exception ignored) {}
+    }
+
+    private static java.util.Calendar parseYmdCalendar(String ymd) {
+        if (ymd == null || ymd.length() < 10) return null;
+        try {
+            String s = ymd.substring(0, 10);
+            int y = Integer.parseInt(s.substring(0, 4));
+            int m = Integer.parseInt(s.substring(5, 7)) - 1;
+            int d = Integer.parseInt(s.substring(8, 10));
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.clear();
+            cal.set(y, m, d, 0, 0, 0);
+            return cal;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String formatYmdCalendar(java.util.Calendar cal) {
+        return String.format(Locale.US, "%04d-%02d-%02d",
+                cal.get(java.util.Calendar.YEAR),
+                cal.get(java.util.Calendar.MONTH) + 1,
+                cal.get(java.util.Calendar.DAY_OF_MONTH));
+    }
+
+    public static String resolveBillDueDate(JSONObject bill, String todayStr) {
+        if (bill == null) return "";
+        String customDue = bill.optString("customDueDate", "").trim();
+        if (customDue.length() >= 10) return customDue.substring(0, 10);
+
+        String cycleType = bill.optString("cycleType", "monthly");
+        if (cycleType == null || cycleType.isEmpty()) cycleType = "monthly";
+        int interval = Math.max(1, bill.optInt("cycleInterval", 1));
+        int dueDay = Math.min(31, Math.max(1, bill.optInt("dueDay", 1)));
+        int dueMonth = Math.min(12, Math.max(1, bill.optInt("dueMonth", 1)));
+        int validityDays = Math.max(1, bill.optInt("validityDays", 28));
+        String lastPaidStr = bill.optString("lastPaidDate", "").trim();
+        java.util.Calendar today = parseYmdCalendar(todayStr);
+        if (today == null) today = java.util.Calendar.getInstance();
+
+        if ("once".equals(cycleType)) {
+            String rawDue = bill.optString("dueDate", "").trim();
+            if (rawDue.length() >= 10) return rawDue.substring(0, 10);
+            return lastPaidStr.length() >= 10 ? lastPaidStr.substring(0, 10) : formatYmdCalendar(today);
+        }
+
+        if ("yearly".equals(cycleType)) {
+            int mIdx = dueMonth - 1;
+            if (lastPaidStr.length() >= 10) {
+                java.util.Calendar lp = parseYmdCalendar(lastPaidStr);
+                if (lp != null) {
+                    int y = lp.get(java.util.Calendar.YEAR);
+                    java.util.Calendar dueInLp = java.util.Calendar.getInstance();
+                    dueInLp.clear();
+                    dueInLp.set(y, mIdx, 1, 0, 0, 0);
+                    int maxD = dueInLp.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
+                    dueInLp.set(java.util.Calendar.DAY_OF_MONTH, Math.min(dueDay, maxD));
+                    java.util.Calendar threshold = (java.util.Calendar) dueInLp.clone();
+                    threshold.add(java.util.Calendar.DAY_OF_MONTH, -30);
+                    if (!lp.before(threshold)) y += interval;
+                    java.util.Calendar res = java.util.Calendar.getInstance();
+                    res.clear();
+                    res.set(y, mIdx, 1, 0, 0, 0);
+                    res.set(java.util.Calendar.DAY_OF_MONTH, Math.min(dueDay, res.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)));
+                    return formatYmdCalendar(res);
+                }
+            }
+            int y = today.get(java.util.Calendar.YEAR);
+            java.util.Calendar cand = java.util.Calendar.getInstance();
+            cand.clear();
+            cand.set(y, mIdx, 1, 0, 0, 0);
+            cand.set(java.util.Calendar.DAY_OF_MONTH, Math.min(dueDay, cand.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)));
+            if (cand.before(today)) {
+                y += 1;
+                cand.clear();
+                cand.set(y, mIdx, 1, 0, 0, 0);
+                cand.set(java.util.Calendar.DAY_OF_MONTH, Math.min(dueDay, cand.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)));
+            }
+            return formatYmdCalendar(cand);
+        }
+
+        if ("monthly".equals(cycleType)) {
+            if (lastPaidStr.length() >= 10) {
+                java.util.Calendar lp = parseYmdCalendar(lastPaidStr);
+                if (lp != null) {
+                    int y = lp.get(java.util.Calendar.YEAR);
+                    int m = lp.get(java.util.Calendar.MONTH);
+                    java.util.Calendar baseLp = java.util.Calendar.getInstance();
+                    baseLp.clear();
+                    baseLp.set(y, m, 1, 0, 0, 0);
+                    int dayInLpMonth = Math.min(dueDay, baseLp.getActualMaximum(java.util.Calendar.DAY_OF_MONTH));
+                    if (lp.get(java.util.Calendar.DAY_OF_MONTH) >= (dayInLpMonth - 7)) {
+                        m += interval;
+                    }
+                    java.util.Calendar res = java.util.Calendar.getInstance();
+                    res.clear();
+                    res.set(y, m, 1, 0, 0, 0);
+                    res.set(java.util.Calendar.DAY_OF_MONTH, Math.min(dueDay, res.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)));
+                    return formatYmdCalendar(res);
+                }
+            }
+            int y = today.get(java.util.Calendar.YEAR);
+            int m = today.get(java.util.Calendar.MONTH);
+            java.util.Calendar cand = java.util.Calendar.getInstance();
+            cand.clear();
+            cand.set(y, m, 1, 0, 0, 0);
+            cand.set(java.util.Calendar.DAY_OF_MONTH, Math.min(dueDay, cand.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)));
+            if (cand.before(today)) {
+                m += 1;
+                cand.clear();
+                cand.set(y, m, 1, 0, 0, 0);
+                cand.set(java.util.Calendar.DAY_OF_MONTH, Math.min(dueDay, cand.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)));
+            }
+            return formatYmdCalendar(cand);
+        }
+
+        if (lastPaidStr.length() >= 10) {
+            java.util.Calendar lp = parseYmdCalendar(lastPaidStr);
+            if (lp != null) {
+                lp.add(java.util.Calendar.DAY_OF_MONTH, validityDays);
+                return formatYmdCalendar(lp);
+            }
+        }
+        String rawDue = bill.optString("dueDate", "").trim();
+        return rawDue.length() >= 10 ? rawDue.substring(0, 10) : formatYmdCalendar(today);
+    }
+
+    /**
+     * Memajukan jadwal tagihan rutin (selaras dengan advanceRecurringBillSchedule di js/reminders.js).
+     * Mengembalikan true bila tagihan bersifat 1x bayar (once) dan harus dihapus.
+     */
+    public static boolean advanceBillObject(JSONObject bill, String txDateStr, double txAmount, String txAccountId) {
+        if (bill == null) return false;
+        String cycleType = bill.optString("cycleType", "monthly");
+        if (cycleType == null || cycleType.isEmpty()) cycleType = "monthly";
+        int interval = Math.max(1, bill.optInt("cycleInterval", 1));
+        int dueDay = Math.min(31, Math.max(1, bill.optInt("dueDay", 1)));
+        int dueMonth = Math.min(12, Math.max(1, bill.optInt("dueMonth", 1)));
+        int validityDays = Math.max(1, bill.optInt("validityDays", 28));
+
+        String cleanTxDate = (txDateStr != null && txDateStr.length() >= 10) ? txDateStr.substring(0, 10) : getTodayLocalDateStr();
+        String prevDueStr = resolveBillDueDate(bill, cleanTxDate);
+
+        if ("once".equals(cycleType)) {
+            return true;
+        }
+
+        try {
+            bill.put("lastPaidDate", cleanTxDate);
+            if (!prevDueStr.isEmpty()) bill.put("lastPaidDueDate", prevDueStr);
+            bill.put("lastPaidAt", System.currentTimeMillis());
+            if (txAmount > 0d) bill.put("lastPaidAmount", txAmount);
+            if (txAccountId != null && !txAccountId.isEmpty()) bill.put("lastPaidAccountId", txAccountId);
+
+            java.util.Calendar txCal = parseYmdCalendar(cleanTxDate);
+            if (txCal == null) txCal = java.util.Calendar.getInstance();
+
+            if ("monthly".equals(cycleType)) {
+                java.util.Calendar baseDue = parseYmdCalendar(prevDueStr);
+                if (baseDue == null) baseDue = (java.util.Calendar) txCal.clone();
+                int targetYear = baseDue.get(java.util.Calendar.YEAR);
+                int targetMonth = baseDue.get(java.util.Calendar.MONTH) + interval;
+                java.util.Calendar nextDue = java.util.Calendar.getInstance();
+                nextDue.clear();
+                nextDue.set(targetYear, targetMonth, 1, 0, 0, 0);
+                nextDue.set(java.util.Calendar.DAY_OF_MONTH, Math.min(dueDay, nextDue.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)));
+                int guard = 0;
+                while (!nextDue.after(txCal) && guard < 120) {
+                    targetMonth += interval;
+                    nextDue.clear();
+                    nextDue.set(targetYear, targetMonth, 1, 0, 0, 0);
+                    nextDue.set(java.util.Calendar.DAY_OF_MONTH, Math.min(dueDay, nextDue.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)));
+                    guard++;
+                }
+                bill.put("customDueDate", formatYmdCalendar(nextDue));
+                return false;
+            }
+
+            if ("yearly".equals(cycleType)) {
+                int mIdx = dueMonth - 1;
+                java.util.Calendar baseDue = parseYmdCalendar(prevDueStr);
+                if (baseDue == null) baseDue = (java.util.Calendar) txCal.clone();
+                int targetYear = baseDue.get(java.util.Calendar.YEAR) + interval;
+                java.util.Calendar nextDue = java.util.Calendar.getInstance();
+                nextDue.clear();
+                nextDue.set(targetYear, mIdx, 1, 0, 0, 0);
+                nextDue.set(java.util.Calendar.DAY_OF_MONTH, Math.min(dueDay, nextDue.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)));
+                int guard = 0;
+                while (!nextDue.after(txCal) && guard < 50) {
+                    targetYear += interval;
+                    nextDue.clear();
+                    nextDue.set(targetYear, mIdx, 1, 0, 0, 0);
+                    nextDue.set(java.util.Calendar.DAY_OF_MONTH, Math.min(dueDay, nextDue.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)));
+                    guard++;
+                }
+                bill.put("customDueDate", formatYmdCalendar(nextDue));
+                return false;
+            }
+
+            // Siklus harian (days)
+            java.util.Calendar prevDueCal = parseYmdCalendar(prevDueStr);
+            java.util.Calendar baseCal = (prevDueCal != null && !txCal.after(prevDueCal))
+                    ? (java.util.Calendar) prevDueCal.clone()
+                    : (java.util.Calendar) txCal.clone();
+            baseCal.add(java.util.Calendar.DAY_OF_MONTH, validityDays);
+            bill.put("customDueDate", formatYmdCalendar(baseCal));
+        } catch (Exception ignored) {}
+        return false;
     }
 
     public static synchronized JSONArray getPendingTransactions(Context context) {

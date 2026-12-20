@@ -60,7 +60,8 @@ function computeExportAccountBalances() {
     balances[a.id] = parseFloat(a.initialBalance || 0) || 0;
   });
 
-  transactions.forEach(tx => {
+  const effBalTxs = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global', transactions) : transactions;
+  effBalTxs.forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
     if (tx.type === 'income') {
@@ -79,7 +80,8 @@ function computeExportAccountBalances() {
 function computeExportTxSummary(txList) {
   let totalIn = 0;
   let totalOut = 0;
-  txList.forEach(t => {
+  const effList = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global', txList) : txList;
+  effList.forEach(t => {
     const amt = parseFloat(t.amount) || 0;
     const fee = parseFloat(t.adminFee) || 0;
     if (t.type === 'income') totalIn += amt;
@@ -968,7 +970,8 @@ function buildPdfExportPackage(type, layoutMode) {
       const mKey = `${year}-${String(m).padStart(2, '0')}`;
       let inM = 0, outM = 0;
       const monthTxs = scopeTxs.filter(t => matchesExportPeriod(t.date, mKey));
-      monthTxs.forEach(t => {
+      const effMonthTxs = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global', monthTxs) : monthTxs;
+      effMonthTxs.forEach(t => {
         const amt = parseFloat(t.amount) || 0;
         const fee = parseFloat(t.adminFee) || 0;
         if (t.type === 'income') inM += amt;
@@ -2207,9 +2210,11 @@ function buildAnalysisTrendBundle(scope, filterPrefix, analysisData) {
     return 'Dinamis';
   };
 
+  const reportGlobalEffTxs = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global', transactions) : transactions;
+
   const getAccountBalanceAtDate = (acc, cutoffDate) => {
     let bal = parseFloat(acc.initialBalance) || 0;
-    transactions.forEach(tx => {
+    reportGlobalEffTxs.forEach(tx => {
       if (!tx || !tx.date) return;
       const txDate = String(tx.date).slice(0, 10);
       if (txDate > cutoffDate) return;
@@ -2237,7 +2242,7 @@ function buildAnalysisTrendBundle(scope, filterPrefix, analysisData) {
     let txCount = 0;
     const catTotals = {};
 
-    transactions.forEach(tx => {
+    reportGlobalEffTxs.forEach(tx => {
       if (!tx || !tx.date) return;
       if (!txInPeriod(tx.date, periodKey)) return;
       txCount++;
@@ -2698,7 +2703,7 @@ function buildAnalysisTrendBundle(scope, filterPrefix, analysisData) {
       })();
 
   const dailyTotalsByDate = {};
-  transactions.forEach(tx => {
+  reportGlobalEffTxs.forEach(tx => {
     if (!tx || !tx.date || !txInPeriod(tx.date, monthKey)) return;
     const dStr = String(tx.date).slice(0, 10);
     if (tx.type === 'expense') dailyTotalsByDate[dStr] = (dailyTotalsByDate[dStr] || 0) + (parseFloat(tx.amount) || 0);

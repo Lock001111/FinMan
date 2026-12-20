@@ -75,8 +75,63 @@ function getComparableUiPrefs(raw) {
   };
 }
 
+function normalizeCustomParamForSyncCompare(cp) {
+  if (!cp || typeof cp !== 'object') return null;
+  const params = (Array.isArray(cp.parameters) ? cp.parameters : []).map(p => {
+    if (typeof p === 'string') return { name: p.trim(), unit: '' };
+    return {
+      name: String(p?.name || '').trim(),
+      unit: String(p?.unit || '').trim(),
+      type: String(p?.type || 'text').trim().toLowerCase()
+    };
+  }).filter(p => p.name !== '');
+  return {
+    id: String(cp.id || '').trim(),
+    categoryId: String(cp.categoryId || '').trim(),
+    subcategory: String(cp.subcategory || '').trim(),
+    parameters: params
+  };
+}
+
+function normalizeTemplateForSyncCompare(tpl) {
+  if (!tpl || typeof tpl !== 'object') return null;
+  const tType = (tpl.type === 'income' || tpl.type === 'expense' || tpl.type === 'transfer') ? tpl.type : 'expense';
+  const tags = Array.isArray(tpl.tags)
+    ? tpl.tags.map(t => String(t || '').trim().replace(/^#+/, '')).filter(Boolean)
+    : [];
+  const splits = (tType !== 'transfer' && Array.isArray(tpl.splits))
+    ? tpl.splits.map(s => ({
+        categoryId: String(s?.categoryId || '').trim(),
+        subcategory: String(s?.subcategory || '').trim(),
+        amount: Math.max(0, Number(s?.amount) || 0),
+        note: String(s?.note || '').trim()
+      })).filter(s => s.amount > 0)
+    : [];
+  return {
+    id: String(tpl.id || '').trim(),
+    name: String(tpl.name || '').trim(),
+    type: tType,
+    accountId: String(tpl.accountId || '').trim(),
+    toAccountId: tType === 'transfer' ? String(tpl.toAccountId || '').trim() : '',
+    categoryId: tType === 'transfer' ? '' : String(tpl.categoryId || '').trim(),
+    subcategory: tType === 'transfer' ? '' : String(tpl.subcategory || '').trim(),
+    amount: Math.max(0, Number(tpl.amount) || 0),
+    adminFee: tType === 'transfer' ? Math.max(0, Number(tpl.adminFee) || 0) : 0,
+    tags,
+    note: String(tpl.note || '').trim(),
+    promptCustomParam: tpl.promptCustomParam !== false,
+    splits: splits.length >= 2 ? splits : []
+  };
+}
+
 function buildCloudDataFingerprint(payload) {
   const d = payload?.data || {};
+  const normParams = Array.isArray(d.customParameters)
+    ? d.customParameters.map(normalizeCustomParamForSyncCompare).filter(Boolean)
+    : [];
+  const normTpls = Array.isArray(d.txTemplates)
+    ? d.txTemplates.map(normalizeTemplateForSyncCompare).filter(Boolean)
+    : [];
   const normalized = {
     accounts: d.accounts || [],
     categories: d.categories || [],
@@ -84,18 +139,19 @@ function buildCloudDataFingerprint(payload) {
     budgets: d.budgets || {},
     budgetHistory: d.budgetHistory || [],
     recurringBills: d.recurringBills || [],
-    customParameters: d.customParameters || [],
+    customParameters: normParams,
     backupConfig: getComparableBackupConfig(d.backupConfig),
     isNetWorthHidden: Boolean(d.isNetWorthHidden),
     isBillsHidden: Boolean(d.isBillsHidden),
     dashPrivacy: Object.assign({ income: true, expense: false, savings: true }, d.dashPrivacy || {}),
     txPreferences: Object.assign({}, defaultTxPreferences, d.txPreferences || {}),
     savingsGoals: Array.isArray(d.savingsGoals) ? d.savingsGoals : [],
-    txTemplates: Array.isArray(d.txTemplates) ? d.txTemplates : [],
+    txTemplates: normTpls,
     investmentAssets: Array.isArray(d.investmentAssets) ? d.investmentAssets : [],
     deletedTransactions: Array.isArray(d.deletedTransactions) ? d.deletedTransactions : [],
     reconcileLogs: Array.isArray(d.reconcileLogs) ? d.reconcileLogs : [],
     txEditLogs: Array.isArray(d.txEditLogs) ? d.txEditLogs : [],
+    settingsLogs: Array.isArray(d.settingsLogs) ? d.settingsLogs : [],
     exclusionConfig: typeof normalizeExclusionConfig === 'function'
       ? normalizeExclusionConfig(d.exclusionConfig)
       : (d.exclusionConfig || { global: { enabled: true, txIds: [], categoryIds: [], subcategoryKeys: [] }, analysisLocal: { enabled: false, txIds: [], categoryIds: [], subcategoryKeys: [] } }),
@@ -130,7 +186,7 @@ function computeNonTxConflicts(cloudPayload) {
   const cd = cloudPayload?.data || {};
   const diffs = [];
 
-  const summarizeArrayDiff = (key, label, localArrRaw, cloudArrRaw, idFn, nameFn, formatDiffFn) => {
+  const summarizeArrayDiff = (key, label, localArrRaw, cloudArrRaw, idFn, nameFn, formatDiffFn, pairDetailFn) => {
     const localArr = Array.isArray(localArrRaw) ? localArrRaw : [];
     const cloudArr = Array.isArray(cloudArrRaw) ? cloudArrRaw : [];
     if (stableSerializeForSync(localArr) === stableSerializeForSync(cloudArr)) return;
@@ -143,23 +199,55 @@ function computeNonTxConflicts(cloudPayload) {
     const added = [];
     const removed = [];
     const modified = [];
+    const details = [];
 
     localMap.forEach((lItem, id) => {
       if (!cloudMap.has(id)) {
-        added.push(nameFn(lItem));
+        const nm = nameFn(lItem);
+        added.push(nm);
+        details.push({
+          item: nm,
+          local: pairDetailFn ? pairDetailFn(lItem, null).local : 'Ada di HP ini',
+          cloud: 'Tidak ada di Cloud'
+        });
       } else {
         const cItem = cloudMap.get(id);
         if (stableSerializeForSync(lItem) !== stableSerializeForSync(cItem)) {
+          const nm = nameFn(lItem);
           const modDesc = formatDiffFn ? formatDiffFn(lItem, cItem) : '';
-          modified.push(modDesc ? `${nameFn(lItem)} (${modDesc})` : nameFn(lItem));
+          modified.push(modDesc ? `${nm} (${modDesc})` : nm);
+          if (pairDetailFn) {
+            const pd = pairDetailFn(lItem, cItem);
+            details.push({ item: nm, local: pd.local, cloud: pd.cloud });
+          } else {
+            details.push({
+              item: nm,
+              local: modDesc ? `Lokal: ${modDesc}` : 'Versi berbeda di HP ini',
+              cloud: modDesc ? 'Lihat versi terbaru di Drive' : 'Versi berbeda di Cloud'
+            });
+          }
         }
       }
     });
     cloudMap.forEach((cItem, id) => {
       if (!localMap.has(id)) {
-        removed.push(nameFn(cItem));
+        const nm = nameFn(cItem);
+        removed.push(nm);
+        details.push({
+          item: nm,
+          local: 'Tidak ada di HP ini',
+          cloud: pairDetailFn ? pairDetailFn(null, cItem).cloud : 'Ada di Cloud'
+        });
       }
     });
+
+    if (details.length === 0) {
+      details.push({
+        item: 'Urutan / Struktur',
+        local: `${localArr.length} item (urutan lokal)`,
+        cloud: `${cloudArr.length} item (urutan Cloud)`
+      });
+    }
 
     const parts = [];
     const formatList = (prefix, list) => {
@@ -168,8 +256,8 @@ function computeNonTxConflicts(cloudPayload) {
       const extra = list.length > 3 ? ` +${list.length - 3} lainnya` : '';
       return `${prefix}: ${shown}${extra}`;
     };
-    if (added.length) parts.push(formatList('Hanya di Lokal', added));
-    if (removed.length) parts.push(formatList('Hanya di Cloud', removed));
+    if (added.length) parts.push(formatList('Lokal', added));
+    if (removed.length) parts.push(formatList('Cloud', removed));
     if (modified.length) parts.push(formatList('Diubah', modified));
 
     diffs.push({
@@ -177,7 +265,8 @@ function computeNonTxConflicts(cloudPayload) {
       label,
       detail: parts.length > 0
         ? parts.join(' • ')
-        : `Urutan/struktur berbeda (Lokal: ${localArr.length} • Cloud: ${cloudArr.length})`
+        : `Urutan berbeda (Lokal: ${localArr.length} • Cloud: ${cloudArr.length})`,
+      details
     });
   };
 
@@ -262,13 +351,24 @@ function computeNonTxConflicts(cloudPayload) {
     }
   );
 
+  const normLocalParams = (Array.isArray(customParameters) ? customParameters : []).map(normalizeCustomParamForSyncCompare).filter(Boolean);
+  const normCloudParams = (Array.isArray(cd.customParameters) ? cd.customParameters : []).map(normalizeCustomParamForSyncCompare).filter(Boolean);
   summarizeArrayDiff(
     'customParameters',
     'Parameter Custom Transaksi',
-    customParameters,
-    cd.customParameters || [],
+    normLocalParams,
+    normCloudParams,
     (p, idx) => p?.id || `${p?.categoryId}:${p?.subcategory}` || idx,
-    (p) => p?.subcategory || 'Parameter'
+    (p) => p?.subcategory || 'Parameter',
+    (l, c) => {
+      const lp = (l?.parameters || []).map(x => `${x.name}${x.unit ? ` (${x.unit})` : ''}`).join(', ');
+      const cp = (c?.parameters || []).map(x => `${x.name}${x.unit ? ` (${x.unit})` : ''}`).join(', ');
+      return lp !== cp ? 'Isi field berbeda' : 'Kategori/subkategori berbeda';
+    },
+    (l, c) => ({
+      local: l ? ((l.parameters || []).map(x => `${x.name}${x.unit ? ` (${x.unit})` : ''}`).join(', ') || 'Tanpa parameter') : 'Tidak ada',
+      cloud: c ? ((c.parameters || []).map(x => `${x.name}${x.unit ? ` (${x.unit})` : ''}`).join(', ') || 'Tanpa parameter') : 'Tidak ada'
+    })
   );
 
   summarizeArrayDiff(
@@ -290,18 +390,33 @@ function computeNonTxConflicts(cloudPayload) {
     }
   );
 
+  const normLocalTpls = (Array.isArray(txTemplates) ? txTemplates : []).map(normalizeTemplateForSyncCompare).filter(Boolean);
+  const normCloudTpls = (Array.isArray(cd.txTemplates) ? cd.txTemplates : []).map(normalizeTemplateForSyncCompare).filter(Boolean);
   summarizeArrayDiff(
     'txTemplates',
     'Template Transaksi Cepat',
-    txTemplates,
-    Array.isArray(cd.txTemplates) ? cd.txTemplates : [],
+    normLocalTpls,
+    normCloudTpls,
     (t, idx) => t?.id || idx,
     (t) => t?.name || 'Template',
     (l, c) => {
       const ch = [];
       if (Number(l.amount || 0) !== Number(c.amount || 0)) ch.push(`${formatCurrency(l.amount || 0)} vs ${formatCurrency(c.amount || 0)}`);
-      if (Boolean(l.promptCustomParam !== false) !== Boolean(c.promptCustomParam !== false)) ch.push('Pop-up Param');
+      if (Boolean(l.promptCustomParam) !== Boolean(c.promptCustomParam)) ch.push('Pop-up Param');
+      if ((l.note || '') !== (c.note || '')) ch.push('Catatan');
+      if ((l.subcategory || '') !== (c.subcategory || '')) ch.push('Subkategori');
       return ch.join(', ');
+    },
+    (l, c) => {
+      const fmt = (it) => {
+        if (!it) return 'Tidak ada';
+        const parts = [formatCurrency(it.amount || 0)];
+        if (it.subcategory) parts.push(it.subcategory);
+        if (it.note) parts.push(`"${it.note.slice(0, 28)}"`);
+        parts.push(it.promptCustomParam ? 'Pop-up Param: Ya' : 'Pop-up Param: Tidak');
+        return parts.join(' • ');
+      };
+      return { local: fmt(l), cloud: fmt(c) };
     }
   );
 
@@ -346,11 +461,20 @@ function computeNonTxConflicts(cloudPayload) {
 
   summarizeArrayDiff(
     'txEditLogs',
-    'Log Edit Transaksi',
+    'Log Edit & Konflik Transaksi',
     typeof txEditLogs !== 'undefined' ? txEditLogs : [],
     Array.isArray(cd.txEditLogs) ? cd.txEditLogs : [],
     (l, idx) => l?.id || idx,
     (l) => `${l?.txLabel || 'Transaksi'} (${l?.txDate || '-'})`
+  );
+
+  summarizeArrayDiff(
+    'settingsLogs',
+    'Log Perubahan & Konflik Pengaturan',
+    typeof settingsLogs !== 'undefined' ? settingsLogs : [],
+    Array.isArray(cd.settingsLogs) ? cd.settingsLogs : [],
+    (l, idx) => l?.id || idx,
+    (l) => `${l?.section || 'Pengaturan'}: ${l?.label || '-'}`
   );
 
   // Gunakan default yang PERSIS SAMA dengan buildCloudDataFingerprint() agar tidak pernah terjadi mismatch tanpa detail
@@ -440,10 +564,31 @@ function computeNonTxConflicts(cloudPayload) {
     if (stableSerializeForSync(localUi.dismissedTemplateSuggestions || []) !== stableSerializeForSync(cloudUi.dismissedTemplateSuggestions || [])) {
       ch.push('Daftar Saran Template Diabaikan');
     }
+    const uiDetails = [];
+    if (localUi.dashboardPieMode !== cloudUi.dashboardPieMode) {
+      uiDetails.push({ item: 'Grafik Pengeluaran', local: localUi.dashboardPieMode, cloud: cloudUi.dashboardPieMode });
+    }
+    if (localPaydayLabel !== cloudPaydayLabel) {
+      uiDetails.push({ item: 'Jadwal Gajian', local: localPaydayLabel, cloud: cloudPaydayLabel });
+    }
+    if (stableSerializeForSync(localUi.dashboardLayout) !== stableSerializeForSync(cloudUi.dashboardLayout)) {
+      uiDetails.push({ item: 'Tata Letak Dashboard', local: 'Urutan/visibilitas lokal', cloud: 'Urutan/visibilitas Cloud' });
+    }
+    if (stableSerializeForSync(localUi.settingsLayout) !== stableSerializeForSync(cloudUi.settingsLayout)) {
+      uiDetails.push({ item: 'Urutan Menu Pengaturan', local: 'Susunan lokal', cloud: 'Susunan Cloud' });
+    }
+    if (stableSerializeForSync(localUi.dismissedTemplateSuggestions || []) !== stableSerializeForSync(cloudUi.dismissedTemplateSuggestions || [])) {
+      uiDetails.push({
+        item: 'Saran Template Diabaikan',
+        local: `${(localUi.dismissedTemplateSuggestions || []).length} item`,
+        cloud: `${(cloudUi.dismissedTemplateSuggestions || []).length} item`
+      });
+    }
     diffs.push({
       key: 'uiPrefs',
       label: 'Tampilan & Tata Letak Aplikasi',
-      detail: ch.join(' • ') || 'Perbedaan konfigurasi tampilan/tata letak'
+      detail: ch.join(' • ') || 'Perbedaan konfigurasi tampilan/tata letak',
+      details: uiDetails
     });
   }
 
@@ -461,7 +606,19 @@ function computeNonTxConflicts(cloudPayload) {
     diffs.push({
       key: 'exclusionConfig',
       label: 'Aturan Pengecualian Transaksi',
-      detail: `Global: ${gL} vs ${gC} aturan • Simulasi Analisa: ${aL} vs ${aC} aturan`
+      detail: `Global: ${gL} vs ${gC} • Analisa: ${aL} vs ${aC}`,
+      details: [
+        {
+          item: 'Pengecualian Global',
+          local: `${localExcl.global.enabled ? 'Aktif' : 'Nonaktif'} (${localExcl.global.txIds.length} trx, ${localExcl.global.categoryIds.length} kat, ${localExcl.global.subcategoryKeys.length} sub)`,
+          cloud: `${cloudExcl.global.enabled ? 'Aktif' : 'Nonaktif'} (${cloudExcl.global.txIds.length} trx, ${cloudExcl.global.categoryIds.length} kat, ${cloudExcl.global.subcategoryKeys.length} sub)`
+        },
+        {
+          item: 'Pengecualian Analisa',
+          local: `${localExcl.analysisLocal.enabled ? 'Aktif' : 'Nonaktif'} (${localExcl.analysisLocal.txIds.length} trx, ${localExcl.analysisLocal.categoryIds.length} kat, ${localExcl.analysisLocal.subcategoryKeys.length} sub)`,
+          cloud: `${cloudExcl.analysisLocal.enabled ? 'Aktif' : 'Nonaktif'} (${cloudExcl.analysisLocal.txIds.length} trx, ${cloudExcl.analysisLocal.categoryIds.length} kat, ${cloudExcl.analysisLocal.subcategoryKeys.length} sub)`
+        }
+      ]
     });
   }
 
@@ -541,6 +698,7 @@ function applyCloudPayloadState(payload, cloudModifiedTime) {
   if (Array.isArray(d.deletedTransactions)) deletedTransactions = d.deletedTransactions;
   if (Array.isArray(d.reconcileLogs)) reconcileLogs = d.reconcileLogs;
   if (Array.isArray(d.txEditLogs) && typeof txEditLogs !== 'undefined') txEditLogs = d.txEditLogs;
+  if (Array.isArray(d.settingsLogs) && typeof settingsLogs !== 'undefined') settingsLogs = d.settingsLogs;
   if (d.backupConfig) {
     backupConfig = Object.assign({}, defaultBackupConfig, d.backupConfig);
   }
@@ -746,6 +904,7 @@ function buildSyncQueueBaseline(payload = null) {
         deletedTransactions: typeof deletedTransactions !== 'undefined' ? deletedTransactions : [],
         reconcileLogs: typeof reconcileLogs !== 'undefined' ? reconcileLogs : [],
         txEditLogs: typeof txEditLogs !== 'undefined' ? txEditLogs : [],
+        settingsLogs: typeof settingsLogs !== 'undefined' ? settingsLogs : [],
         uiPrefs: typeof uiPrefs !== 'undefined' ? uiPrefs : {},
         exclusionConfig: typeof exclusionConfig !== 'undefined' ? exclusionConfig : {},
         appLockConfig: typeof appLockConfig !== 'undefined' ? appLockConfig : {},
@@ -758,19 +917,23 @@ function buildSyncQueueBaseline(payload = null) {
     txHashes[id] = hashSyncItemForQueue(tx);
   });
 
+  const normParams = (Array.isArray(src.customParameters) ? src.customParameters : []).map(normalizeCustomParamForSyncCompare).filter(Boolean);
+  const normTpls = (Array.isArray(src.txTemplates) ? src.txTemplates : []).map(normalizeTemplateForSyncCompare).filter(Boolean);
+
   return {
     tx: txHashes,
     accounts: hashSyncItemForQueue(src.accounts || []),
     categories: hashSyncItemForQueue(src.categories || []),
     budgets: hashSyncItemForQueue({ budgets: src.budgets || {}, budgetHistory: src.budgetHistory || [] }),
     recurringBills: hashSyncItemForQueue(src.recurringBills || []),
-    customParameters: hashSyncItemForQueue(src.customParameters || []),
+    customParameters: hashSyncItemForQueue(normParams),
     savingsGoals: hashSyncItemForQueue(src.savingsGoals || []),
-    txTemplates: hashSyncItemForQueue(src.txTemplates || []),
+    txTemplates: hashSyncItemForQueue(normTpls),
     investmentAssets: hashSyncItemForQueue(src.investmentAssets || []),
     deletedTransactions: hashSyncItemForQueue(src.deletedTransactions || []),
     reconcileLogs: hashSyncItemForQueue(src.reconcileLogs || []),
     txEditLogs: hashSyncItemForQueue(src.txEditLogs || []),
+    settingsLogs: hashSyncItemForQueue(src.settingsLogs || []),
     settings: hashSyncItemForQueue({
       backupConfig: getComparableBackupConfig(src.backupConfig),
       isNetWorthHidden: Boolean(src.isNetWorthHidden),
@@ -872,6 +1035,7 @@ function getPendingCloudSyncQueueDetails() {
     ['deletedTransactions', 'Tempat Sampah 30 Hari'],
     ['reconcileLogs', 'Log Rekonsiliasi'],
     ['txEditLogs', 'Log Edit Transaksi'],
+    ['settingsLogs', 'Log Pengaturan'],
     ['settings', 'Pengaturan Aplikasi & Privasi']
   ];
 
@@ -1365,15 +1529,15 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
   const nonTxDiffs = computeNonTxConflicts(cloudDecryptedPayload);
   const totalDiffCount = diffItems.length + nonTxDiffs.length;
 
-  // Tampilkan badge jumlah perbedaan
+  // Tampilkan badge jumlah perbedaan (selalu rapi 1 baris di HP)
   const diffBadge = document.getElementById('conflict-diff-badge');
   if (diffBadge) {
     if (diffItems.length > 0 && nonTxDiffs.length > 0) {
-      diffBadge.textContent = `${diffItems.length} Transaksi • ${nonTxDiffs.length} Pengaturan`;
+      diffBadge.textContent = `${diffItems.length} Trx • ${nonTxDiffs.length} Atur`;
     } else if (nonTxDiffs.length > 0) {
-      diffBadge.textContent = `${nonTxDiffs.length} Perbedaan Pengaturan`;
+      diffBadge.textContent = `${nonTxDiffs.length} Pengaturan`;
     } else {
-      diffBadge.textContent = `${diffItems.length} Perbedaan Transaksi`;
+      diffBadge.textContent = `${diffItems.length} Transaksi`;
     }
   }
 
@@ -1390,46 +1554,75 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
           ? 'bg-purple-100 text-purple-800'
           : (isLocal ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800');
         const originText = isMod
-          ? 'Diubah (Lokal vs Cloud)'
-          : (isLocal ? 'Hanya di HP Ini (Lokal)' : 'Hanya di Cloud (Drive)');
+          ? 'Diubah'
+          : (isLocal ? 'Lokal saja' : 'Cloud saja');
         const t = item.tx;
         const amtStr = (t.type === 'expense' ? '-' : '+') + formatCurrency(t.amount);
         const amtColor = (t.type === 'expense' ? 'text-rose-600' : 'text-emerald-600');
 
         return `
-          <div class="pt-2 pb-1 flex items-start justify-between gap-2.5">
+          <div class="p-2 rounded-xl bg-white border border-slate-200/80 flex items-start justify-between gap-2">
             <div class="space-y-0.5 flex-1 min-w-0">
-              <div class="flex items-center gap-1.5">
-                <span class="text-[9px] font-bold px-1.5 py-0.2 rounded-md ${badgeClass}">${originText}</span>
-                <span class="font-bold text-slate-800 truncate">${escapeHtml(t.note || item.catName)}</span>
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-md whitespace-nowrap shrink-0 ${badgeClass}">${originText}</span>
+                <span class="font-bold text-slate-800 truncate text-[11px]">${escapeHtml(t.note || item.catName)}</span>
               </div>
-              <div class="text-[11px] text-slate-400 flex items-center gap-1.5 flex-wrap">
-                <span>${t.date}</span>
+              <div class="text-[10px] text-slate-400 flex items-center gap-1 flex-wrap">
+                <span class="tabular-nums">${escapeHtml(t.date)}</span>
                 <span>•</span>
                 <span class="text-slate-500 font-medium">${escapeHtml(item.accName)}</span>
-                ${t.subcategory ? `<span>•</span><span class="bg-slate-100 px-1 rounded text-slate-600 text-[10px]">${escapeHtml(t.subcategory)}</span>` : ''}
-                ${isMod && item.cloudTx ? `<span class="text-purple-600 font-medium">(Cloud: ${formatCurrency(item.cloudTx.amount)})</span>` : ''}
+                ${t.subcategory ? `<span>•</span><span class="bg-slate-100 px-1 rounded text-slate-600">${escapeHtml(t.subcategory)}</span>` : ''}
+                ${isMod && item.cloudTx ? `<span class="text-purple-600 font-semibold">(Cloud: ${formatCurrency(item.cloudTx.amount)})</span>` : ''}
               </div>
             </div>
             <div class="text-right shrink-0">
-              <span class="font-extrabold ${amtColor}">${amtStr}</span>
+              <span class="font-extrabold text-[11px] whitespace-nowrap tabular-nums ${amtColor}">${amtStr}</span>
             </div>
           </div>
         `;
       }).join('');
 
-      const nonTxHtml = nonTxDiffs.map(nd => `
-        <div class="pt-2 pb-1 flex items-start justify-between gap-2.5">
-          <div class="space-y-0.5 flex-1 min-w-0">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="text-[9px] font-bold px-1.5 py-0.2 rounded-md bg-amber-100 text-amber-800">Parameter / Pengaturan</span>
-              <span class="font-bold text-slate-800 truncate">${escapeHtml(nd.label)}</span>
+      const nonTxHtml = nonTxDiffs.map((nd, idx) => {
+        const detailRows = (Array.isArray(nd.details) && nd.details.length > 0)
+          ? nd.details
+          : [{ item: nd.label, local: nd.detail || 'Berbeda dengan Cloud', cloud: 'Lihat data terbaru di Drive' }];
+        const detailsHtml = detailRows.map(row => `
+          <div class="p-2 rounded-lg bg-slate-50 border border-slate-200/75 space-y-1 text-[10px]">
+            <div class="font-bold text-slate-700">${escapeHtml(row.item || 'Perbedaan')}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <div class="px-2 py-1 rounded bg-emerald-50/80 border border-emerald-200/70 text-emerald-900">
+                <span class="font-bold block text-[9px] uppercase text-emerald-700">Lokal (HP Ini)</span>
+                <span class="break-words">${escapeHtml(row.local || '-')}</span>
+              </div>
+              <div class="px-2 py-1 rounded bg-blue-50/80 border border-blue-200/70 text-blue-900">
+                <span class="font-bold block text-[9px] uppercase text-blue-700">Cloud (Drive)</span>
+                <span class="break-words">${escapeHtml(row.cloud || '-')}</span>
+              </div>
             </div>
-            <div class="text-[11px] text-slate-500 leading-snug">${escapeHtml(nd.detail)}</div>
           </div>
-          <span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded shrink-0">Berbeda</span>
-        </div>
-      `).join('');
+        `).join('');
+
+        return `
+          <div class="rounded-xl bg-white border border-amber-200/80 overflow-hidden">
+            <button type="button" onclick="toggleConflictSettingAccordion('conflict-set-acc-${idx}', this)" class="w-full p-2 text-left flex items-start justify-between gap-2 hover:bg-amber-50/40 transition">
+              <div class="space-y-0.5 flex-1 min-w-0">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 whitespace-nowrap shrink-0">Pengaturan</span>
+                  <span class="font-bold text-slate-800 truncate text-[11px]">${escapeHtml(nd.label)}</span>
+                </div>
+                <div class="text-[10px] text-slate-500 leading-snug line-clamp-2">${escapeHtml(nd.detail)}</div>
+              </div>
+              <span class="inline-flex items-center gap-1 text-[9px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0 mt-0.5">
+                <span>Bandingkan</span>
+                <i data-lucide="chevron-down" class="w-3 h-3 transition-transform duration-200 conflict-acc-chev"></i>
+              </span>
+            </button>
+            <div id="conflict-set-acc-${idx}" class="hidden px-2 pb-2 pt-1 space-y-1.5 border-t border-amber-100 bg-amber-50/20">
+              ${detailsHtml}
+            </div>
+          </div>
+        `;
+      }).join('');
 
       // Prioritaskan perbedaan Transaksi di bagian paling atas, diikuti Parameter & Pengaturan lainnya
       listContainer.innerHTML = txHtml + nonTxHtml;
@@ -2887,6 +3080,14 @@ function computeSmartMergePlan(cloudPayload, policy = 'latest', cloudModifiedTim
     cloudModTime,
     'edit'
   );
+  const settingsLogRes = mergeEntityArrayById(
+    typeof settingsLogs !== 'undefined' ? settingsLogs : [],
+    cd.settingsLogs,
+    policy,
+    localModTime,
+    cloudModTime,
+    'setlog'
+  );
 
   const otherAdded = accRes.addedFromCloud + catRes.addedFromCloud + billRes.addedFromCloud +
     paramRes.addedFromCloud + goalRes.addedFromCloud + tplRes.addedFromCloud + invRes.addedFromCloud;
@@ -2965,6 +3166,7 @@ function computeSmartMergePlan(cloudPayload, policy = 'latest', cloudModifiedTim
       deletedTransactions: deletedRes.merged,
       reconcileLogs: recLogRes.merged,
       txEditLogs: editLogRes.merged,
+      settingsLogs: settingsLogRes.merged,
       exclusionConfig: mergedExclusionConfig,
       backupConfig: pickSetting(backupConfig, cd.backupConfig),
       isNetWorthHidden: pickSetting(isNetWorthHidden, cd.isNetWorthHidden),
@@ -3029,6 +3231,58 @@ function onConflictMergePolicyChange() {
   updateConflictSmartMergePreview();
 }
 
+function toggleConflictSettingAccordion(panelId, btnEl) {
+  const panel = document.getElementById(panelId);
+  if (!panel) return;
+  const isHidden = panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !isHidden);
+  const chev = btnEl ? btnEl.querySelector('.conflict-acc-chev') : null;
+  if (chev) chev.classList.toggle('rotate-180', isHidden);
+}
+
+function logSyncConflictResolution(modeLabel, cloudPayload, summaryLines = []) {
+  try {
+    const nonTxDiffs = cloudPayload ? computeNonTxConflicts(cloudPayload) : [];
+    const setChanges = [`Resolusi: ${modeLabel}`, ...summaryLines];
+    nonTxDiffs.forEach(d => setChanges.push(`${d.label}: ${d.detail}`));
+    if (typeof recordSettingsLog === 'function' && (nonTxDiffs.length > 0 || summaryLines.length > 0)) {
+      recordSettingsLog('Sinkronisasi Cloud', 'conflict', modeLabel, setChanges.slice(0, 12));
+    }
+
+    if (cloudPayload && cloudPayload.data && typeof recordTxConflictLog === 'function') {
+      const cTxs = Array.isArray(cloudPayload.data.transactions) ? cloudPayload.data.transactions : [];
+      const cMap = new Map(cTxs.map(t => [String(t?.id || ''), t]));
+      let logged = 0;
+      (Array.isArray(transactions) ? transactions : []).forEach(lTx => {
+        if (logged >= 15) return;
+        const cTx = cMap.get(String(lTx?.id || ''));
+        if (!cTx) return;
+        if (stableSerializeForSync(lTx) !== stableSerializeForSync(cTx)) {
+          const ch = [`Keputusan: ${modeLabel}`];
+          if (Number(lTx.amount || 0) !== Number(cTx.amount || 0)) {
+            ch.push(`Nominal Lokal ${formatCurrency(lTx.amount || 0)} vs Cloud ${formatCurrency(cTx.amount || 0)}`);
+          } else {
+            ch.push(`Detail transaksi berbeda antara Lokal dan Cloud.`);
+          }
+          recordTxConflictLog(lTx, lTx.note || lTx.subcategory || 'Transaksi Konflik', ch);
+          logged++;
+        }
+      });
+    }
+  } catch (_) {}
+}
+
+function formatSmartMergeStatsDetail(stats) {
+  const parts = [];
+  if (stats.addedFromCloud > 0) parts.push(`+${stats.addedFromCloud} dari Cloud`);
+  if (stats.addedFromLocal > 0) parts.push(`+${stats.addedFromLocal} lokal unik`);
+  if (stats.txCollisions > 0) parts.push(`${stats.txCollisions} bentrok transaksi diselesaikan`);
+  if (stats.settingCollisions > 0) parts.push(`${stats.settingCollisions} pengaturan disesuaikan`);
+  if (stats.otherAdded > 0) parts.push(`+${stats.otherAdded} item akun/tagihan/template`);
+  if (parts.length === 0) return 'Tidak ada transaksi yang berubah; total seluruh data tetap utuh';
+  return parts.join(', ');
+}
+
 async function resolveConflictSmartMerge() {
   const pin = (document.getElementById('gdrive-encryption-pin')?.value || localStorage.getItem('vf_gdrive_pin_persistent') || sessionStorage.getItem('vf_gdrive_pin') || '').trim();
   if (!pin) {
@@ -3070,6 +3324,16 @@ async function resolveConflictSmartMerge() {
     }
 
     const plan = computeSmartMergePlan(cloudPayload, policy, cloudModTime);
+    const mergeDetailStr = formatSmartMergeStatsDetail(plan.stats);
+    const policyText = policy === 'local' ? 'Utamakan Lokal' : (policy === 'cloud' ? 'Utamakan Cloud' : 'Ambil Terbaru');
+    logSyncConflictResolution(`Gabung Cerdas (${policyText})`, cloudPayload, [mergeDetailStr]);
+    if (typeof txEditLogs !== 'undefined' && Array.isArray(plan.payload.data.txEditLogs)) {
+      plan.payload.data.txEditLogs = txEditLogs.slice(0, 150);
+    }
+    if (typeof settingsLogs !== 'undefined' && Array.isArray(plan.payload.data.settingsLogs)) {
+      plan.payload.data.settingsLogs = settingsLogs.slice(0, 150);
+    }
+
     const mergedNow = Date.now();
     applyCloudPayloadState(plan.payload, mergedNow);
 
@@ -3081,12 +3345,12 @@ async function resolveConflictSmartMerge() {
     if (pushed) {
       localStorage.removeItem('vf_data_restored_offline');
       showAppAlert(
-        `Data berhasil digabung (${plan.stats.totalTx} transaksi) dan disinkronkan ke Google Drive. Snapshot cadangan sebelumnya tetap tersimpan di menu Pengaturan.`,
+        `Gabung selesai (${mergeDetailStr}). Total database saat ini: ${plan.stats.totalTx} transaksi dan telah disinkronkan ke Google Drive. Snapshot cadangan tetap aman di menu Pengaturan.`,
         'Gabung Cerdas Berhasil'
       );
     } else {
       showAppAlert(
-        `Data berhasil digabung di perangkat ini (${plan.stats.totalTx} transaksi). Pengunggahan ke Cloud tertunda dan akan dicoba kembali saat koneksi stabil.`,
+        `Gabung selesai di perangkat ini (${mergeDetailStr}). Total database saat ini: ${plan.stats.totalTx} transaksi. Pengunggahan ke Cloud tertunda hingga koneksi stabil.`,
         'Tersimpan di Perangkat'
       );
     }
@@ -3103,6 +3367,10 @@ async function resolveConflictKeepLocal() {
     showAppAlert('Harap masukkan PIN / Kata Sandi Enkripsi Google Drive terlebih dahulu sebelum mengunggah data lokal.');
     return;
   }
+
+  const prevCloudPayload = cachedCloudConflictPayload;
+  logSyncConflictResolution('Gunakan Data HP Ini (Lokal)', prevCloudPayload, ['Data perangkat ini dipilih untuk menimpa Google Drive.']);
+  persistState(false);
 
   closeModal('sync-conflict-modal');
   isSyncConflictLocked = false;
@@ -3158,8 +3426,14 @@ async function resolveConflictKeepCloud() {
     }
 
     if (payload && payload.data) {
+      logSyncConflictResolution('Gunakan Data Cloud (Drive)', payload, ['Data Google Drive dipilih untuk menggantikan data perangkat ini.']);
       const cloudTime = pendingConflictPayload?.modifiedTime ? new Date(pendingConflictPayload.modifiedTime).getTime() : Date.now();
+      const mergedEditLogs = typeof txEditLogs !== 'undefined' ? txEditLogs.slice(0, 150) : [];
+      const mergedSetLogs = typeof settingsLogs !== 'undefined' ? settingsLogs.slice(0, 150) : [];
       applyCloudPayloadState(payload, cloudTime);
+      if (typeof txEditLogs !== 'undefined') txEditLogs = mergedEditLogs;
+      if (typeof settingsLogs !== 'undefined') settingsLogs = mergedSetLogs;
+      persistState(false);
 
       cachedCloudConflictPayload = null;
       cachedCloudConflictModifiedTime = 0;

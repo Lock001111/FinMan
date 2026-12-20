@@ -126,7 +126,8 @@ function matchesExclusionRuleSet(tx, ruleSet) {
   const txId = tx.id !== undefined && tx.id !== null ? String(tx.id) : '';
   if (txId && ruleSet.txIds.includes(txId)) return true;
 
-  if (tx.isSplit && Array.isArray(tx.splits) && tx.splits.length > 0) {
+  const hasSplitLegs = Array.isArray(tx.splits) && tx.splits.length >= 2;
+  if ((tx.isSplit || hasSplitLegs) && Array.isArray(tx.splits) && tx.splits.length > 0) {
     return tx.splits.every(leg => {
       const lCat = String(leg?.categoryId || '').trim();
       const lSubKey = buildSubcatExclusionKey(lCat, leg?.subcategory || '');
@@ -142,7 +143,8 @@ function matchesExclusionRuleSet(tx, ruleSet) {
 }
 
 function filterSplitTransactionByRuleSets(tx, ruleSets) {
-  if (!tx || !tx.isSplit || !Array.isArray(tx.splits) || tx.splits.length === 0) return tx;
+  const hasSplitLegs = tx && Array.isArray(tx.splits) && tx.splits.length >= 2;
+  if (!tx || (!tx.isSplit && !hasSplitLegs) || !Array.isArray(tx.splits) || tx.splits.length === 0) return tx;
   const activeSets = ruleSets.filter(rs => rs && rs.enabled && (rs.txIds.length || rs.categoryIds.length || rs.subcategoryKeys.length));
   if (activeSets.length === 0) return tx;
 
@@ -165,6 +167,34 @@ function filterSplitTransactionByRuleSets(tx, ruleSets) {
     amount: keptSum,
     splits: keptSplits
   });
+}
+
+function getTxGlobalExclusionState(tx) {
+  if (!tx) return 'none';
+  const cfg = ensureExclusionConfigInitialized();
+  const rs = cfg.global;
+  if (!rs || !rs.enabled || (!rs.txIds.length && !rs.categoryIds.length && !rs.subcategoryKeys.length)) {
+    return 'none';
+  }
+  const txId = tx.id !== undefined && tx.id !== null ? String(tx.id) : '';
+  if (txId && rs.txIds.includes(txId)) return 'full';
+
+  const hasSplitLegs = Array.isArray(tx.splits) && tx.splits.length >= 2;
+  if ((tx.isSplit || hasSplitLegs) && Array.isArray(tx.splits) && tx.splits.length > 0) {
+    let excludedLegs = 0;
+    tx.splits.forEach(leg => {
+      const lCat = String(leg?.categoryId || '').trim();
+      const lSubKey = buildSubcatExclusionKey(lCat, leg?.subcategory || '');
+      if ((lCat && rs.categoryIds.includes(lCat)) || (lSubKey && rs.subcategoryKeys.includes(lSubKey))) {
+        excludedLegs++;
+      }
+    });
+    if (excludedLegs === tx.splits.length) return 'full';
+    if (excludedLegs > 0) return 'partial';
+    return 'none';
+  }
+
+  return matchesExclusionRuleSet(tx, rs) ? 'full' : 'none';
 }
 
 function isTxExcludedGlobal(tx) {
@@ -666,6 +696,9 @@ function updateAnalysisExclusionControlsUI(periodTxs = null) {
 function toggleGlobalExclusionEnabled(checked) {
   const cfg = ensureExclusionConfigInitialized();
   cfg.global.enabled = Boolean(checked);
+  if (typeof recordSettingsLog === 'function') {
+    recordSettingsLog('Pengecualian', 'edit', 'Pengecualian Global', [cfg.global.enabled ? 'Status diubah menjadi Aktif' : 'Status diubah menjadi Nonaktif']);
+  }
   renderGlobalExclusionSettingsUI();
   persistExclusionChanges('global');
 }
@@ -673,6 +706,9 @@ function toggleGlobalExclusionEnabled(checked) {
 function toggleAnalysisLocalExclusionEnabled(checked) {
   const cfg = ensureExclusionConfigInitialized();
   cfg.analysisLocal.enabled = Boolean(checked);
+  if (typeof recordSettingsLog === 'function') {
+    recordSettingsLog('Pengecualian', 'edit', 'Pengecualian Analisa', [cfg.analysisLocal.enabled ? 'Simulasi analisa diaktifkan' : 'Simulasi analisa dinonaktifkan']);
+  }
   persistExclusionChanges('local');
 }
 
@@ -767,6 +803,12 @@ function toggleExclusionCategory(scope, catId, checked) {
   } else {
     rs.categoryIds = rs.categoryIds.filter(x => x !== id);
   }
+  if (typeof recordSettingsLog === 'function') {
+    const cat = Array.isArray(categories) ? categories.find(c => c.id === id) : null;
+    recordSettingsLog('Pengecualian', checked ? 'add' : 'delete', scope === 'local' ? 'Pengecualian Analisa' : 'Pengecualian Global', [
+      `${checked ? 'Menambahkan' : 'Menghapus'} kategori "${cat ? cat.name : id}"`
+    ]);
+  }
   afterExclusionRuleMutated(scope);
 }
 
@@ -779,6 +821,12 @@ function toggleExclusionSubcategory(scope, catId, subName, checked) {
   } else {
     rs.subcategoryKeys = rs.subcategoryKeys.filter(x => x !== key);
   }
+  if (typeof recordSettingsLog === 'function') {
+    const cat = Array.isArray(categories) ? categories.find(c => c.id === catId) : null;
+    recordSettingsLog('Pengecualian', checked ? 'add' : 'delete', scope === 'local' ? 'Pengecualian Analisa' : 'Pengecualian Global', [
+      `${checked ? 'Menambahkan' : 'Menghapus'} subkategori "${cat ? `${cat.name} • ` : ''}${subName}"`
+    ]);
+  }
   afterExclusionRuleMutated(scope);
 }
 
@@ -790,6 +838,13 @@ function toggleExclusionTx(scope, txId, checked) {
     if (!rs.txIds.includes(id)) rs.txIds.push(id);
   } else {
     rs.txIds = rs.txIds.filter(x => x !== id);
+  }
+  if (typeof recordSettingsLog === 'function') {
+    const tx = Array.isArray(transactions) ? transactions.find(t => String(t.id) === id) : null;
+    const desc = tx ? `${tx.note || tx.subcategory || tx.type} (${formatCurrency(tx.amount || 0)})` : id;
+    recordSettingsLog('Pengecualian', checked ? 'add' : 'delete', scope === 'local' ? 'Pengecualian Analisa' : 'Pengecualian Global', [
+      `${checked ? 'Menambahkan' : 'Menghapus'} transaksi "${desc}"`
+    ]);
   }
   afterExclusionRuleMutated(scope);
 }
@@ -824,6 +879,9 @@ async function clearAllExclusionRules(scope) {
   rs.txIds = [];
   rs.categoryIds = [];
   rs.subcategoryKeys = [];
+  if (typeof recordSettingsLog === 'function') {
+    recordSettingsLog('Pengecualian', 'delete', scope === 'local' ? 'Pengecualian Analisa' : 'Pengecualian Global', [`Membersihkan ${total} aturan pengecualian`]);
+  }
   afterExclusionRuleMutated(scope);
 }
 

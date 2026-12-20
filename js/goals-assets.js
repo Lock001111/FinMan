@@ -1248,9 +1248,23 @@ function saveTxTemplate(e) {
 
   if (id) {
     const idx = txTemplates.findIndex(t => t.id === id);
+    const prevTpl = idx !== -1 ? txTemplates[idx] : null;
     if (idx !== -1) txTemplates[idx] = tpl;
+    if (typeof recordSettingsLog === 'function' && prevTpl) {
+      const diffs = [];
+      if (prevTpl.name !== tpl.name) diffs.push(`Nama: "${prevTpl.name}" → "${tpl.name}"`);
+      if (Number(prevTpl.amount || 0) !== Number(tpl.amount || 0)) diffs.push(`Nominal: ${formatCurrency(prevTpl.amount || 0)} → ${formatCurrency(tpl.amount || 0)}`);
+      if ((prevTpl.subcategory || '') !== (tpl.subcategory || '')) diffs.push(`Subkategori: "${prevTpl.subcategory || '-'}" → "${tpl.subcategory || '-'}"`);
+      if (diffs.length > 0) recordSettingsLog('Template Cepat', 'edit', tpl.name, diffs);
+    }
   } else {
     txTemplates.unshift(tpl);
+    if (typeof recordSettingsLog === 'function') {
+      recordSettingsLog('Template Cepat', 'add', tpl.name, [
+        `Tipe: ${tpl.type}`,
+        `Nominal: ${formatCurrency(tpl.amount || 0)}`
+      ]);
+    }
   }
 
   persistState(true);
@@ -1263,6 +1277,9 @@ async function deleteTxTemplate(id) {
   if (!tpl) return;
   if (await showAppConfirm(`Hapus template transaksi "${tpl.name}"?`, 'Hapus Template')) {
     txTemplates = txTemplates.filter(t => t.id !== id);
+    if (typeof recordSettingsLog === 'function') {
+      recordSettingsLog('Template Cepat', 'delete', tpl.name, ['Template transaksi cepat dihapus']);
+    }
     persistState(true);
     renderAll();
   }

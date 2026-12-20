@@ -69,12 +69,14 @@ let investmentAssets = [];
 let deletedTransactions = [];
 let reconcileLogs = [];
 let txEditLogs = [];
+let settingsLogs = [];
 let exclusionConfig = {
   global: { enabled: true, txIds: [], categoryIds: [], subcategoryKeys: [] },
   analysisLocal: { enabled: false, txIds: [], categoryIds: [], subcategoryKeys: [] }
 };
 const TRASH_RETENTION_DAYS = 30;
 const TX_EDIT_LOG_LIMIT = 150;
+const SETTINGS_LOG_LIMIT = 150;
 
 // State Privasi Dashboard
 let dashPrivacy = {
@@ -511,6 +513,7 @@ const allModalIds = [
   'quick-tpl-param-modal',
   'trash-bin-modal',
   'tx-edit-log-modal',
+  'settings-log-modal',
   'reconcile-history-modal',
   'investment-history-modal',
   'dismissed-tpl-suggestions-modal',
@@ -972,13 +975,38 @@ function sanitizeState() {
         txDate: l.txDate ? String(l.txDate).slice(0, 10) : ts.slice(0, 10),
         txType: (l.txType === 'income' || l.txType === 'transfer' || l.txType === 'expense') ? l.txType : 'expense',
         txLabel: String(l.txLabel || 'Transaksi').trim(),
-        source: l.source === 'bulk' ? 'bulk' : 'edit',
+        source: l.source === 'bulk' ? 'bulk' : (l.source === 'conflict' ? 'conflict' : 'edit'),
         changes
       };
     })
     .filter(l => l.changes.length > 0)
     .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
     .slice(0, TX_EDIT_LOG_LIMIT);
+
+  try {
+    settingsLogs = JSON.parse(localStorage.getItem('vf_settings_logs')) || [];
+  } catch (e) { settingsLogs = []; }
+  if (!Array.isArray(settingsLogs)) settingsLogs = [];
+  settingsLogs = settingsLogs
+    .filter(l => l && typeof l === 'object')
+    .map((l, idx) => {
+      const ts = l.timestamp && !isNaN(Date.parse(l.timestamp)) ? new Date(l.timestamp).toISOString() : new Date().toISOString();
+      const changes = Array.isArray(l.changes)
+        ? l.changes.map(c => String(c || '').trim()).filter(Boolean)
+        : [];
+      const act = ['add', 'edit', 'delete', 'conflict'].includes(l.action) ? l.action : 'edit';
+      return {
+        id: l.id || ('setlog-' + Date.now() + '-' + idx),
+        timestamp: ts,
+        section: String(l.section || 'Pengaturan').trim(),
+        action: act,
+        label: String(l.label || '').trim(),
+        changes
+      };
+    })
+    .filter(l => l.changes.length > 0 || l.label)
+    .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+    .slice(0, SETTINGS_LOG_LIMIT);
 
   try {
     const rawExcl = JSON.parse(localStorage.getItem('vf_exclusion_config') || 'null');
@@ -1456,6 +1484,7 @@ function persistState(triggerAutoBackup = true) {
     localStorage.setItem('vf_deleted_transactions', JSON.stringify(deletedTransactions));
     localStorage.setItem('vf_reconcile_logs', JSON.stringify(reconcileLogs));
     localStorage.setItem('vf_tx_edit_logs', JSON.stringify(txEditLogs));
+    localStorage.setItem('vf_settings_logs', JSON.stringify(settingsLogs));
     localStorage.setItem('vf_exclusion_config', JSON.stringify(exclusionConfig));
     localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs));
   };
@@ -1541,3 +1570,128 @@ let trendsChartInstance = null;
 let classTrendChartInstance = null;
 let customParamTrendChartInstance = null;
 let investmentHistoryChartInstance = null;
+
+// ==================== LOG PERUBAHAN & KONFLIK PENGATURAN ====================
+function recordSettingsLog(section, action, label, changes = []) {
+  try {
+    if (!Array.isArray(settingsLogs)) settingsLogs = [];
+    const cleanChanges = (Array.isArray(changes) ? changes : [changes])
+      .map(c => String(c || '').trim())
+      .filter(Boolean);
+    const cleanAction = ['add', 'edit', 'delete', 'conflict'].includes(action) ? action : 'edit';
+    const entry = {
+      id: 'setlog-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      timestamp: new Date().toISOString(),
+      section: String(section || 'Pengaturan').trim(),
+      action: cleanAction,
+      label: String(label || '').trim(),
+      changes: cleanChanges
+    };
+    if (!entry.label && entry.changes.length === 0) return null;
+    settingsLogs.unshift(entry);
+    if (settingsLogs.length > SETTINGS_LOG_LIMIT) {
+      settingsLogs = settingsLogs.slice(0, SETTINGS_LOG_LIMIT);
+    }
+    try { localStorage.setItem('vf_settings_logs', JSON.stringify(settingsLogs)); } catch (_) {}
+    if (typeof updateSettingsLogBadge === 'function') updateSettingsLogBadge();
+    return entry;
+  } catch (_) {
+    return null;
+  }
+}
+
+function updateSettingsLogBadge() {
+  const count = Array.isArray(settingsLogs) ? settingsLogs.length : 0;
+  const btn = document.getElementById('btn-open-settings-log');
+  if (btn) {
+    btn.setAttribute('data-tooltip', count > 0 ? `Log Pengaturan (${count} catatan)` : 'Log Perubahan & Konflik Pengaturan');
+  }
+  const badge = document.getElementById('settings-log-badge-count');
+  if (badge) {
+    badge.textContent = count > 99 ? '99+' : String(count);
+    badge.classList.toggle('hidden', count <= 0);
+  }
+}
+
+function openSettingsLogModal() {
+  renderSettingsLogModal();
+  if (typeof openModal === 'function') openModal('settings-log-modal');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function renderSettingsLogModal() {
+  const listEl = document.getElementById('settings-log-list');
+  const summaryEl = document.getElementById('settings-log-summary-text');
+  const clearBtn = document.getElementById('btn-settings-log-clear');
+  if (!listEl) return;
+
+  const items = Array.isArray(settingsLogs) ? settingsLogs : [];
+  if (summaryEl) {
+    summaryEl.textContent = items.length > 0
+      ? `${items.length} riwayat perubahan & konflik pengaturan tercatat.`
+      : 'Belum ada riwayat perubahan pengaturan.';
+  }
+  if (clearBtn) clearBtn.disabled = items.length === 0;
+
+  if (items.length === 0) {
+    listEl.innerHTML = `
+      <div class="py-12 text-center space-y-2">
+        <div class="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+          <i data-lucide="history" class="w-6 h-6"></i>
+        </div>
+        <p class="text-sm font-bold text-slate-600">Belum ada log pengaturan</p>
+        <p class="text-xs text-slate-400">Setiap penambahan, edit, hapus, maupun resolusi konflik pengaturan akan tercatat di sini.</p>
+      </div>
+    `;
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return;
+  }
+
+  const esc = typeof escapeHtml === 'function' ? escapeHtml : (s => String(s || ''));
+  const actionMeta = {
+    add: { text: 'Tambah', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+    edit: { text: 'Ubah', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
+    delete: { text: 'Hapus', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+    conflict: { text: 'Konflik', cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' }
+  };
+
+  listEl.innerHTML = items.map(log => {
+    const dtLabel = log.timestamp
+      ? new Date(log.timestamp).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : '-';
+    const meta = actionMeta[log.action] || actionMeta.edit;
+    const changesHtml = (Array.isArray(log.changes) ? log.changes : [])
+      .map(ch => `<li class="text-[11px] text-slate-600 leading-snug">• ${esc(ch)}</li>`)
+      .join('');
+    return `
+      <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${meta.cls}">${meta.text}</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-white text-slate-600 border border-slate-200">${esc(log.section || 'Pengaturan')}</span>
+            ${log.label ? `<span class="text-xs font-bold text-slate-800 truncate">${esc(log.label)}</span>` : ''}
+          </div>
+          <span class="text-[10px] font-medium text-slate-400 tabular-nums shrink-0">${esc(dtLabel)}</span>
+        </div>
+        ${changesHtml ? `<ul class="space-y-0.5 pt-1 border-t border-slate-200/70">${changesHtml}</ul>` : ''}
+      </div>
+    `;
+  }).join('');
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+async function clearAllSettingsLogs() {
+  if (!Array.isArray(settingsLogs) || settingsLogs.length === 0) return;
+  const total = settingsLogs.length;
+  if (typeof showAppConfirm === 'function' && !(await showAppConfirm(`Hapus semua ${total} catatan log pengaturan? Konfigurasi aplikasi tidak akan berubah.`, 'Bersihkan Log Pengaturan'))) {
+    return;
+  }
+  settingsLogs = [];
+  persistState(true);
+  updateSettingsLogBadge();
+  renderSettingsLogModal();
+  if (typeof showAppToast === 'function') {
+    showAppToast('Log Pengaturan Dibersihkan', `${total} catatan perubahan pengaturan telah dihapus.`, { tone: 'slate', duration: 3500 });
+  }
+}

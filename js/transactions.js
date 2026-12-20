@@ -1771,11 +1771,14 @@ function renderTransactions() {
 
   const filtered = getFilteredTransactions();
 
-  // Ringkasan Periode (Total Pemasukan & Pengeluaran tetap menghitung SELURUH data yang cocok)
+  // Ringkasan Periode mengikuti aturan Pengecualian Global agar selaras dengan Dasbor, Tren & Analisa
+  const effectiveFiltered = typeof getEffectiveTransactions === 'function'
+    ? getEffectiveTransactions('global', filtered)
+    : filtered;
   let periodInflow = 0;
   let periodOutflow = 0;
 
-  filtered.forEach(tx => {
+  effectiveFiltered.forEach(tx => {
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
 
@@ -1887,9 +1890,13 @@ function renderTransactions() {
   filtered.forEach(tx => {
     const dk = tx.date || '';
     if (!dailySummaryMap[dk]) dailySummaryMap[dk] = { inSum: 0, outSum: 0, count: 0 };
+    dailySummaryMap[dk].count++;
+  });
+  effectiveFiltered.forEach(tx => {
+    const dk = tx.date || '';
+    if (!dailySummaryMap[dk]) dailySummaryMap[dk] = { inSum: 0, outSum: 0, count: 0 };
     const amt = parseFloat(tx.amount) || 0;
     const fee = parseFloat(tx.adminFee) || 0;
-    dailySummaryMap[dk].count++;
     if (tx.type === 'income') dailySummaryMap[dk].inSum += amt;
     else if (tx.type === 'expense') dailySummaryMap[dk].outSum += amt;
     else if (tx.type === 'transfer' && fee > 0) dailySummaryMap[dk].outSum += fee;
@@ -1948,6 +1955,13 @@ function renderTransactions() {
     const isExpense = tx.type === 'expense';
     const isTransfer = tx.type === 'transfer';
     const isSelected = selectedTxIds.has(tx.id);
+    const exclState = typeof getTxGlobalExclusionState === 'function' ? getTxGlobalExclusionState(tx) : 'none';
+    const exclIconTooltip = exclState === 'partial'
+      ? 'Sebagian kategori/subkategori split dikecualikan dari perhitungan global'
+      : 'Dikecualikan dari perhitungan global';
+    const exclIconHtml = exclState !== 'none'
+      ? `<span class="inline-flex items-center justify-center w-5 h-5 rounded-md ${exclState === 'partial' ? 'bg-amber-50 text-amber-600 border border-amber-200/80' : 'bg-slate-100 text-slate-500 border border-slate-200/90'} shrink-0 align-middle" data-tooltip="${exclIconTooltip}" aria-label="${exclIconTooltip}"><i data-lucide="eye-off" class="w-3 h-3"></i></span>`
+      : '';
 
     let sourceColHtml = escapeHtml(acc);
     let categoryColHtml = '';
@@ -1962,7 +1976,7 @@ function renderTransactions() {
           ${escapeHtml(acc)} <i data-lucide="arrow-right" class="w-3.5 h-3.5 text-sky-600/80 inline shrink-0"></i> ${escapeHtml(toAcc)}
         </span>
       `;
-      categoryColHtml = `<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-sky-50/70 text-sky-800 border border-sky-200/60">Transfer</span>`;
+      categoryColHtml = `<span class="inline-flex items-center gap-1">${exclIconHtml}<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-sky-50/70 text-sky-800 border border-sky-200/60">Transfer</span></span>`;
       subcatColHtml = `<span class="text-slate-400">Pindah Dana</span>`;
       amountColHtml = `
         <span class="text-sky-700 font-bold whitespace-nowrap tabular-nums">${isGlobalPrivacyActive() ? '⇄ Rp ••••••' : `⇄ ${formatCurrency(tx.amount)}`}</span>
@@ -1977,6 +1991,7 @@ function renderTransactions() {
       });
       categoryColHtml = `
         <div class="inline-flex items-center gap-1 flex-wrap">
+          ${exclIconHtml}
           <span class="px-2 py-0.5 rounded-md text-[11px] font-semibold border ${isExpense ? 'bg-rose-50/60 text-rose-800 border-rose-200/60' : 'bg-emerald-50/60 text-emerald-800 border-emerald-200/60'}">Split (${tx.splits.length} Kategori)</span>
         </div>
       `;
@@ -1985,7 +2000,7 @@ function renderTransactions() {
     } else {
       const cat = categories.find(c => c.id === tx.categoryId)?.name || 'Kategori Lain';
       const singleHide = isExpense ? hideOut : hideIn;
-      categoryColHtml = `<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold border ${isExpense ? 'bg-rose-50/60 text-rose-800 border-rose-200/60' : 'bg-emerald-50/60 text-emerald-800 border-emerald-200/60'}">${escapeHtml(cat)}</span>`;
+      categoryColHtml = `<span class="inline-flex items-center gap-1">${exclIconHtml}<span class="px-2 py-0.5 rounded-md text-[11px] font-semibold border ${isExpense ? 'bg-rose-50/60 text-rose-800 border-rose-200/60' : 'bg-emerald-50/60 text-emerald-800 border-emerald-200/60'}">${escapeHtml(cat)}</span></span>`;
       amountColHtml = `<span class="${isExpense ? 'text-rose-700' : 'text-emerald-700'} font-bold whitespace-nowrap tabular-nums">${singleHide ? 'Rp ••••••' : `${isExpense ? '-' : '+'}${formatCurrency(tx.amount)}`}</span>`;
     }
 
@@ -4363,10 +4378,35 @@ function recordTxEditLog(beforeTx, afterTx, source = 'edit') {
     txDate: String(afterTx.date || getLocalDateStr()).slice(0, 10),
     txType: afterTx.type || 'expense',
     txLabel: firstNoteLine || fallbackLabel || 'Transaksi',
-    source: source === 'bulk' ? 'bulk' : 'edit',
+    source: source === 'bulk' ? 'bulk' : (source === 'conflict' ? 'conflict' : 'edit'),
     changes
   };
 
+  txEditLogs.unshift(entry);
+  const limit = typeof TX_EDIT_LOG_LIMIT !== 'undefined' ? TX_EDIT_LOG_LIMIT : 150;
+  if (txEditLogs.length > limit) {
+    txEditLogs = txEditLogs.slice(0, limit);
+  }
+  return entry;
+}
+
+function recordTxConflictLog(txRef, label, changes = []) {
+  if (typeof txEditLogs === 'undefined' || !Array.isArray(txEditLogs)) return null;
+  const cleanChanges = (Array.isArray(changes) ? changes : [changes])
+    .map(c => String(c || '').trim())
+    .filter(Boolean);
+  if (cleanChanges.length === 0) return null;
+  const ref = txRef && typeof txRef === 'object' ? txRef : {};
+  const entry = {
+    id: 'txlog-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    timestamp: new Date().toISOString(),
+    txId: String(ref.id || ''),
+    txDate: String(ref.date || getLocalDateStr()).slice(0, 10),
+    txType: (ref.type === 'income' || ref.type === 'transfer' || ref.type === 'expense') ? ref.type : 'expense',
+    txLabel: String(label || ref.note || ref.subcategory || 'Konflik Transaksi').split('\n')[0].trim(),
+    source: 'conflict',
+    changes: cleanChanges
+  };
   txEditLogs.unshift(entry);
   const limit = typeof TX_EDIT_LOG_LIMIT !== 'undefined' ? TX_EDIT_LOG_LIMIT : 150;
   if (txEditLogs.length > limit) {
@@ -4403,7 +4443,7 @@ function renderTxEditLogModal() {
   const items = (typeof txEditLogs !== 'undefined' && Array.isArray(txEditLogs)) ? txEditLogs : [];
   if (summaryEl) {
     summaryEl.textContent = items.length > 0
-      ? `${items.length} riwayat perubahan transaksi tercatat.`
+      ? `${items.length} riwayat perubahan & konflik transaksi tercatat.`
       : 'Belum ada riwayat edit transaksi.';
   }
   if (clearBtn) clearBtn.disabled = items.length === 0;
@@ -4415,7 +4455,7 @@ function renderTxEditLogModal() {
           <i data-lucide="history" class="w-6 h-6"></i>
         </div>
         <p class="text-sm font-bold text-slate-600">Belum ada log edit transaksi</p>
-        <p class="text-xs text-slate-400">Setiap kali transaksi yang sudah ada diubah (satuan maupun massal), ringkasan perubahannya akan tercatat di sini.</p>
+        <p class="text-xs text-slate-400">Setiap kali transaksi diubah (satuan, massal, atau hasil resolusi konflik), ringkasan perubahannya akan tercatat di sini.</p>
       </div>
     `;
     if (typeof lucide !== 'undefined') lucide.createIcons();
@@ -4434,7 +4474,9 @@ function renderTxEditLogModal() {
       : (log.txType === 'transfer' ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-rose-50 text-rose-700 border-rose-200');
     const sourceBadge = log.source === 'bulk'
       ? '<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold">Edit Massal</span>'
-      : '';
+      : (log.source === 'conflict'
+        ? '<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">Konflik Sync</span>'
+        : '');
     const changesHtml = (Array.isArray(log.changes) ? log.changes : [])
       .map(ch => `<li class="text-[11px] text-slate-600 leading-snug">• ${escapeHtml(ch)}</li>`)
       .join('');

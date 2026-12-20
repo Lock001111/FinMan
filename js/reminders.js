@@ -1610,6 +1610,7 @@ function saveRecurringBill(e) {
   let savedId = id && id.trim() !== '' ? String(id) : '';
   if (savedId) {
     const idx = recurringBills.findIndex(r => String(r.id) === savedId);
+    const prevBill = idx !== -1 ? recurringBills[idx] : null;
     if (idx !== -1) {
       recurringBills[idx] = {
         ...recurringBills[idx],
@@ -1617,12 +1618,27 @@ function saveRecurringBill(e) {
         id: savedId
       };
     }
+    if (typeof recordSettingsLog === 'function' && prevBill) {
+      const diffs = [];
+      if (prevBill.name !== billData.name) diffs.push(`Nama: "${prevBill.name}" → "${billData.name}"`);
+      if (Number(prevBill.amount || 0) !== Number(billData.amount || 0)) diffs.push(`Nominal: ${formatCurrency(prevBill.amount || 0)} → ${formatCurrency(billData.amount || 0)}`);
+      if ((prevBill.customDueDate || '') !== (billData.customDueDate || '')) diffs.push(`Jatuh Tempo: ${prevBill.customDueDate || '-'} → ${billData.customDueDate || '-'}`);
+      if (Boolean(prevBill.notify) !== Boolean(billData.notify)) diffs.push(`Notifikasi: ${prevBill.notify ? 'Aktif' : 'Nonaktif'} → ${billData.notify ? 'Aktif' : 'Nonaktif'}`);
+      if (diffs.length > 0) recordSettingsLog('Pengingat Tagihan', 'edit', billData.name, diffs);
+    }
   } else {
     savedId = 'rec-' + Date.now() + '-' + Math.random().toString().slice(2, 6);
     recurringBills.unshift({
       id: savedId,
       ...billData
     });
+    if (typeof recordSettingsLog === 'function') {
+      recordSettingsLog('Pengingat Tagihan', 'add', billData.name, [
+        `Nominal: ${formatCurrency(billData.amount || 0)}`,
+        `Jatuh Tempo: ${billData.customDueDate || '-'}`,
+        `Siklus: ${billData.cycleType}`
+      ]);
+    }
   }
 
   persistState(true);
@@ -2003,9 +2019,13 @@ async function checkWeeklyReconcileNotification(options = {}) {
 }
 
 async function deleteRecurringBill(id) {
+  const target = recurringBills.find(r => String(r.id) === String(id));
   if (await showAppConfirm('Hapus pengingat tagihan berulang ini?', 'Hapus Reminder')) {
     // Hapus HANYA item yang memiliki ID bersangkutan
     recurringBills = recurringBills.filter(r => String(r.id) !== String(id));
+    if (typeof recordSettingsLog === 'function' && target) {
+      recordSettingsLog('Pengingat Tagihan', 'delete', target.name || String(id), ['Pengingat tagihan dihapus']);
+    }
     persistState(true);
     renderRecurringBillsWidget();
     if (typeof renderSubscriptionTrackerCard === 'function') renderSubscriptionTrackerCard();

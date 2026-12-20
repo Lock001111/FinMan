@@ -27,6 +27,7 @@ function buildBackupPayload() {
       deletedTransactions: deletedTransactions,
       reconcileLogs: reconcileLogs,
       txEditLogs: typeof txEditLogs !== 'undefined' ? txEditLogs : [],
+      settingsLogs: typeof settingsLogs !== 'undefined' ? settingsLogs : [],
       exclusionConfig: typeof normalizeExclusionConfig === 'function'
         ? normalizeExclusionConfig(typeof exclusionConfig !== 'undefined' ? exclusionConfig : null)
         : (typeof exclusionConfig !== 'undefined' ? exclusionConfig : undefined),
@@ -173,6 +174,12 @@ function updateBackupConfig() {
     backupSnapshots = backupSnapshots.slice(0, backupConfig.retentionLimit);
   }
 
+  if (typeof recordSettingsLog === 'function') {
+    recordSettingsLog('Cadangan Lokal', 'edit', 'Pengaturan Auto-Backup', [
+      `Frekuensi: ${backupConfig.frequency}`,
+      `Retensi: ${backupConfig.retention}${backupConfig.retention === 'auto_remove' ? ` (maks ${backupConfig.retentionLimit})` : ''}`
+    ]);
+  }
   toggleRetentionLimitUI();
   persistState(true);
   renderBackupSettingsView();
@@ -250,6 +257,9 @@ function executeRestore() {
   reconcileLogs = Array.isArray(pendingRestoreData.data.reconcileLogs) ? pendingRestoreData.data.reconcileLogs : [];
   if (typeof txEditLogs !== 'undefined') {
     txEditLogs = Array.isArray(pendingRestoreData.data.txEditLogs) ? pendingRestoreData.data.txEditLogs : [];
+  }
+  if (typeof settingsLogs !== 'undefined') {
+    settingsLogs = Array.isArray(pendingRestoreData.data.settingsLogs) ? pendingRestoreData.data.settingsLogs : [];
   }
 	  
   if (pendingRestoreData.data.backupConfig) {

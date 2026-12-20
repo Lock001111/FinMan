@@ -113,7 +113,8 @@ function collectLiveAppManualMetadata() {
   const knownSettingKeywords = [
     'rekening', 'kategori', 'pengingat', 'parameter', 'target tabungan',
     'aset investasi', 'template transaksi', 'preferensi default', 'jadwal gajian',
-    'kunci layar', 'cadangan', 'backup', 'manual book', 'buku panduan'
+    'pengecualian', 'kunci layar', 'cadangan', 'backup', 'manual book', 'buku panduan',
+    'android', 'widget'
   ];
   const newlyDetectedSettings = settingModules.filter(sm => {
     const low = sm.title.toLowerCase();
@@ -143,7 +144,12 @@ function collectLiveAppManualMetadata() {
       cloudStatus: hasCloudSession ? `Terhubung${cloudEmail ? ` (${cloudEmail})` : ''}` : 'Belum Login / Lokal',
       appLockStatus: isAppLockEnabled ? 'Aktif (PIN Terpasang)' : 'Nonaktif',
       fsBackupStatus: isFsConnected ? 'Terhubung ke File Explorer' : 'Belum Dihubungkan',
-      themeStatus: (typeof uiPrefs !== 'undefined' && uiPrefs?.darkMode) ? 'Mode Gelap (Dark)' : 'Mode Terang (Light)'
+      themeStatus: (typeof uiPrefs !== 'undefined' && uiPrefs?.darkMode) ? 'Mode Gelap (Dark)' : 'Mode Terang (Light)',
+      globalExclCount: (typeof exclusionConfig !== 'undefined' && exclusionConfig?.global)
+        ? ((exclusionConfig.global.txIds?.length || 0) + (exclusionConfig.global.categoryIds?.length || 0) + (exclusionConfig.global.subcategoryKeys?.length || 0))
+        : 0,
+      globalExclEnabled: typeof exclusionConfig !== 'undefined' && Boolean(exclusionConfig?.global?.enabled),
+      settingsLogCount: Array.isArray(typeof settingsLogs !== 'undefined' ? settingsLogs : null) ? settingsLogs.length : 0
     }
   };
 }
@@ -239,7 +245,9 @@ function buildManualBookDocument(edition = 'full') {
           ['Template Cepat & Saran Diabaikan', `Gunakan chip Template Transaksi Cepat di bagian atas form untuk mengisi form dalam 1 klik (${s.tplCount} template aktif). Sistem juga mendeteksi transaksi rutin untuk disarankan jadi template; saran yang Anda abaikan tersimpan rapi di daftar "Saran Template Diabaikan" (${s.dismissedTplCount} tersimpan) bila suatu saat ingin diaktifkan.`],
           ['Split Transaksi (Multi-Kategori)', 'Centang "Split Transaksi" untuk memecah satu nominal pembayaran (misalnya struk minimarket) ke beberapa kategori/subkategori berbeda secara akurat.'],
           ['Parameter Kustom Panduan Catatan', 'Saat memilih subkategori yang terhubung dengan Parameter Kustom, panel panduan otomatis muncul sehingga Anda dapat mengisi angka volume/unit (mis. Liter BBM, kWh Listrik) yang diformat menjadi catatan terstruktur (• Nama: Nilai Unit).'],
-          ['Aksi Massal, Swipe & Tempat Sampah', 'Filter daftar transaksi berdasarkan Bulan, Rekening, Kategori, Nominal, atau Kata Kunci/Tag. Centang beberapa transaksi untuk Ubah Rekening/Kategori Massal. Di HP, geser kartu transaksi ke kiri untuk Edit/Hapus cepat. Transaksi yang dihapus masuk ke Tempat Sampah selama 30 hari sebelum dihapus permanen.']
+          ['Aksi Massal, Swipe & Tempat Sampah', 'Filter daftar transaksi berdasarkan Bulan, Rekening, Kategori, Nominal, atau Kata Kunci/Tag. Centang beberapa transaksi untuk Ubah Rekening/Kategori Massal. Di HP, geser kartu transaksi ke kiri untuk Edit/Hapus cepat. Transaksi yang dihapus masuk ke Tempat Sampah selama 30 hari sebelum dihapus permanen.'],
+          ['Keyboard/Numpad & Dropdown Dinamis', 'Saat mengetik nominal di numpad atau membuka daftar pilihan Kategori/Subkategori pada layar HP (maupun Widget Quick-Add), posisi input otomatis bergeser ke atas dan daftar dropdown menyesuaikan arah atas/bawah agar tidak tertutup keyboard.'],
+          ['Penanda Pengecualian & Log Konflik', 'Transaksi, kategori, atau subkategori yang masuk daftar Pengecualian Global ditandai ikon mata dicoret kecil (tanpa teks tambahan) pada baris transaksi dan nominalnya otomatis dikeluarkan dari ringkasan & subtotal harian agar serasi dengan menu Analisa. Log Transaksi kini juga mencatat riwayat resolusi Konflik Sync (lencana "Konflik Sync") di samping riwayat edit biasa.']
         ],
         tips: [
           'Di kolom Keterangan, tekan Enter untuk langsung menyimpan transaksi, atau Shift+Enter untuk membuat baris baru.',
@@ -247,12 +255,12 @@ function buildManualBookDocument(edition = 'full') {
         ]
       },
       compact: {
-        overview: 'Pencatatan cepat via Form 2-Kolom, Numpad Mobile, Long-Press Auto-Advance, Template, & Split.',
+        overview: 'Pencatatan cepat via Form 2-Kolom, Numpad Dinamis, Long-Press Auto-Advance, Template, & Split.',
         steps: [
           ['Long-Press Auto-Advance', 'Tekan tahan tombol "+" / Catat Transaksi → Nominal (Selesai/Enter) → Kategori → Subkategori → Keterangan → Enter Simpan otomatis.'],
           ['Template & Saran', `${s.tplCount} template aktif; saran rutin yang ditolak bisa dipulihkan via "Saran Diabaikan".`],
           ['Split & Parameter', 'Aktifkan Split untuk pecah kategori; isi panel Parameter jika subkategori punya unit khusus.'],
-          ['Kelola Daftar', 'Gunakan Filter, Ubah Massal (checkbox), Swipe kiri (HP), & Tempat Sampah 30 hari.']
+          ['Pengecualian & Log', 'Item yang dikecualikan tampil dengan ikon mata dicoret & tidak dihitung di ringkasan. Log Transaksi ikut merekam Konflik Sync.']
         ],
         tips: ['Auto-advance otomatis berhenti jika Anda menyentuh Tag, Split, Transfer, atau Parameter Kustom.']
       }
@@ -329,17 +337,19 @@ function buildManualBookDocument(edition = 'full') {
           ['Rasio Tabungan & Dana Darurat', 'Rasio Tabungan mengukur persentase pemasukan yang tersisa setelah pengeluaran. Ketahanan Dana Darurat menghitung berapa bulan saldo likuid Anda mampu menutup rata-rata pengeluaran wajib/tetap.'],
           ['Evaluasi Belanja & Habit Tracker', 'Menampilkan jumlah Hari Bebas Belanja, Hari/Bulan Terboros, rata-rata belanja per hari/bulan aktif, dan distribusi blok waktu kas (awal/tengah/akhir bulan).'],
           ['Drill-Down Interaktif', 'Klik segmen grafik donat/batang atau baris kategori mana pun untuk membuka pop-up daftar transaksi penyusunnya secara langsung.'],
+          ['Pengecualian Analisa (Simulasi)', 'Tersedia kontainer khusus "Pengecualian Analisa" untuk menyimulasikan laporan tanpa kategori, subkategori, atau transaksi tertentu secara lokal di tab Analisa. Tekan tombol "Tambah" bertab (Kategori/Subkategori & Transaksi) untuk memilih item. Lencana menampilkan rasio aktif/total (mis. 2/3) dan berubah warna saat fitur sedang nonaktif.'],
           ['Jadwal Gajian & Siklus Tutup Buku Kustom', `Atur di Pengaturan apakah laporan bulanan mengikuti tanggal 1–akhir bulan atau tanggal gajian khusus Anda (saat ini: ${s.cycleLabel}).`]
         ],
         tips: [
-          'Jika Anda menerima gaji setiap tanggal 25, atur siklus tutup buku ke Tanggal 25 agar "Bulan Ini" menghitung periode 25 bulan lalu hingga 24 bulan ini.'
+          'Jika Anda menerima gaji setiap tanggal 25, atur siklus tutup buku ke Tanggal 25 agar "Bulan Ini" menghitung periode 25 bulan lalu hingga 24 bulan ini.',
+          'Pengecualian Analisa bersifat simulasi lokal sementara dan tidak mengubah saldo rekening ataupun data utama.'
         ]
       },
       compact: {
-        overview: 'Menghitung Rasio Tabungan, Dana Darurat, perbandingan MoM/YoY, Evaluasi Belanja & Drill-down transaksi.',
+        overview: 'Menghitung Rasio Tabungan, Dana Darurat, perbandingan MoM/YoY, Pengecualian Analisa & Drill-down transaksi.',
         steps: [
           ['Cakupan', 'Beralih antara Bulanan (MoM + YoY) dan Tahunan di bagian atas Analisis Cerdas.'],
-          ['Indikator Inti', 'Rasio Tabungan = (Masuk - Keluar) / Masuk; Dana Darurat = Kas Likuid / Beban Rutin Bulanan.'],
+          ['Pengecualian Analisa', 'Aktifkan di kontainer khusus; badge menampilkan rasio aktif/total (mis. 2/3) sesuai periode aktif.'],
           ['Siklus Gajian', `Ubah tanggal mulai bulan laporan di Pengaturan (aktif: ${s.cycleLabel}).`]
         ],
         tips: ['Klik grafik atau kategori untuk langsung mengintip transaksi detailnya.']
@@ -414,8 +424,8 @@ function buildManualBookDocument(edition = 'full') {
       full: {
         overview: `Saat ini tersimpan ${s.billCount} pengingat tagihan, ${s.goalCount} target tabungan, dan ${s.invCount} aset investasi/non-likuid yang terintegrasi dengan pencatatan transaksi & kekayaan bersih.`,
         steps: [
-          ['Pengingat Tagihan (Reminder)', 'Catat tagihan rutin (bulanan, mingguan, tahunan, atau sekali bayar) beserta tanggal jatuh tempo dan rekening pembayarannya. Gunakan Kalender Jatuh Tempo untuk melihat jadwal tagihan satu bulan penuh.'],
-          ['Bayar Tagihan 1-Klik', 'Saat menekan "Bayar" pada kartu reminder jatuh tempo, FinTrack otomatis mencatat transaksi pengeluaran dan memajukan tanggal jatuh tempo berikutnya.'],
+          ['Pengingat Tagihan & Notifikasi Android', 'Catat tagihan rutin (bulanan, mingguan, tahunan, atau sekali bayar) beserta tanggal jatuh tempo dan rekening pembayarannya. Gunakan Kalender Jatuh Tempo untuk melihat jadwal sebulan penuh. Di aplikasi Android native, pengingat latar belakang berjalan otomatis untuk tagihan jatuh tempo (termasuk pengulangan H+1 s.d. H+7) dan pengingat rekonsiliasi mingguan.'],
+          ['Bayar Tagihan 1-Klik & Widget 2×1', 'Saat menekan "Bayar" pada kartu reminder jatuh tempo — atau saat mencentang konfirmasi pembayaran tagihan di form Catat Cepat Widget Android — FinTrack mencatat transaksi pengeluaran sekaligus memajukan tanggal jatuh tempo berikutnya secara otomatis (termasuk saat sinkronisasi latar belakang ke Google Drive).'],
           ['Target Tabungan (Sinking Funds)', 'Buat target dana khusus (mis. Dana Darurat, Liburan, Beli Gadget), lalu lakukan Setor/Tarik dana agar progres persentase dan estimasi waktu tercapai selalu terbarui.'],
           ['Aset Investasi & Non-Likuid', 'Catat aset seperti Reksa Dana, Saham, Emas, atau Properti beserta nilai modal awal dan pembaruan nilai terkini untuk menghitung selisih imbal hasil (gain/loss) dan menambahkannya ke Total Kekayaan Bersih.']
         ],
@@ -424,9 +434,9 @@ function buildManualBookDocument(edition = 'full') {
         ]
       },
       compact: {
-        overview: `Kelola ${s.billCount} tagihan rutin, ${s.goalCount} target tabungan, dan ${s.invCount} aset investasi/non-likuid.`,
+        overview: `Kelola ${s.billCount} tagihan rutin (terhubung Widget Android), ${s.goalCount} target tabungan, dan ${s.invCount} aset investasi/non-likuid.`,
         steps: [
-          ['Reminder Tagihan', 'Jadwalkan jatuh tempo & bayar 1-klik yang langsung membuat transaksi pengeluaran.'],
+          ['Reminder & Widget', 'Jadwalkan jatuh tempo, notifikasi latar belakang (H+1 s.d. H+7), & bayar 1-klik atau via Widget yang langsung memajukan jadwal.'],
           ['Target Tabungan', 'Setor/Tarik dana terpisah dari kas harian untuk memantau progres tiap tujuan.'],
           ['Aset & Investasi', 'Catat modal beli & update valuasi terkini untuk memantau total kekayaan bersih.']
         ],
@@ -447,7 +457,9 @@ function buildManualBookDocument(edition = 'full') {
           ['Ekspor Laporan Analisa + Tren Visual', 'Pilih cakupan Bulanan, Tahunan, atau Tahunan Lengkap 12 Bulan, lalu centang opsi "Sertakan Analisa Tren". Sistem otomatis memfilter tren yang relevan dan menampilkannya di PDF dengan urutan: Gambar Grafik Visual → Analisa & Penjelasan → Tabel Data Rinci (bebas tumpang tindih header).'],
           ['Impor Mutasi Bank (CSV / Excel)', 'Impor berkas mutasi CSV/Excel dari aplikasi bank atau catatan lama menggunakan Pemeta Kolom (Mapper) dan pratinjau duplikat sebelum disimpan.'],
           ['Kunci Layar Aplikasi (AppLock PIN)', `Aktifkan PIN 4–6 digit dan jeda kunci otomatis di Pengaturan (status saat ini: ${s.appLockStatus}). Lupa PIN dapat dipulihkan aman melalui verifikasi akun Google terhubung.`],
-          ['Sinkronisasi Cloud Google Drive (E2EE)', `Masukkan Google OAuth Client ID & PIN Enkripsi Anda (status saat ini: ${s.cloudStatus}). Perubahan lokal otomatis diunggah dengan jeda cerdas. Jika sesi token kedaluwarsa saat aplikasi ditinggal lama ("Perlu Refresh"), sistem akan memperbarui token otomatis saat Anda kembali dan berinteraksi pertama kali di aplikasi tanpa perlu pindah-pindah menu. Tersedia pula Resolusi Konflik aman dan maksimal 5 versi Snapshot Cloud untuk rollback.`],
+          ['Pengecualian Global & Penomoran Pengaturan', `Seluruh modul Pengaturan diberi nomor berurutan satu baris rapi (1. Rekening & Sumber Dana s.d. 14. Aplikasi Android Native). Pada bagian 10. Pengecualian Transaksi (Global) (${s.globalExclEnabled ? 'Aktif' : 'Nonaktif'}, ${s.globalExclCount} aturan), gunakan tombol "Tambah" bertab untuk memilih item yang dikecualikan dari Transaksi, Saldo, Anggaran, Analisa, Tren, hingga Ekspor. Tombol hapus semua pada daftar pengecualian tampil ringkas berupa ikon.`],
+          ['Sinkronisasi Cloud Google Drive (E2EE) & Konflik Accordion', `Masukkan Google OAuth Client ID & PIN Enkripsi Anda (status saat ini: ${s.cloudStatus}). Perubahan lokal diunggah ke Google Drive pribadi Anda sendiri sehingga data tiap pengguna terpisah aman di akun masing-masing. Saat terjadi konflik, popup perbandingan menampilkan ringkasan satu baris (mis. "1 Trx • 1 Atur") dan accordion yang dapat dibuka untuk membandingkan detail Lokal (HP Ini) vs Cloud (Drive). Pesan hasil Gabung Cerdas membedakan jumlah item yang benar-benar berubah/ditambahkan dari total seluruh transaksi di database.`],
+          ['Log Perubahan & Konflik Pengaturan', `Akses ikon Riwayat di header menu Pengaturan (${s.settingsLogCount} catatan saat ini) untuk meninjau setiap penambahan, pengubahan, penghapusan, maupun resolusi konflik pengaturan. Log ini ikut disinkronkan ke Google Drive dan cadangan lokal sama seperti Log Transaksi.`],
           ['Auto-Backup File Explorer & Cadangan Lokal', `Hubungkan 1 file .backup di folder komputer Anda (status: ${s.fsBackupStatus}) untuk penimpaan otomatis berkala, atau unduh cadangan terenkripsi kapan saja secara manual.`]
         ],
         tips: [
@@ -456,12 +468,12 @@ function buildManualBookDocument(edition = 'full') {
         ]
       },
       compact: {
-        overview: 'Ekspor laporan PDF/Excel (+ Grafik Tren), Impor mutasi bank, AppLock PIN, & Cloud Sync E2EE.',
+        overview: 'Ekspor laporan PDF/Excel (+ Grafik Tren), Impor mutasi bank, Pengecualian Global, AppLock PIN, Log Pengaturan & Cloud Sync E2EE.',
         steps: [
           ['Ekspor + Tren', 'Tersedia pratinjau A4 & Excel; opsi "Sertakan Analisa Tren" otomatis menyusun Grafik → Penjelasan → Tabel.'],
-          ['Impor Bank', 'Upload CSV/Excel eksternal lalu petakan kolom Tanggal, Catatan, & Nominal.'],
-          ['Cloud Sync E2EE', `Status: ${s.cloudStatus}. Auto-refresh jalan otomatis di interaksi pertama saat kembali; tersedia Rollback 5 Snapshot.`],
-          ['Keamanan & Backup', `AppLock: ${s.appLockStatus} · Auto-Backup PC: ${s.fsBackupStatus}.`]
+          ['Pengecualian & Tata Letak', `Pengaturan 1–14 rapi; Pengecualian Global (${s.globalExclEnabled ? 'Aktif' : 'Nonaktif'}, ${s.globalExclCount} aturan) memakai mode pilihan tombol Tambah.`],
+          ['Cloud Sync & Konflik', `Status: ${s.cloudStatus}. Komparasi konflik mendukung accordion Lokal vs Cloud; ringkasan merge memisahkan perubahan vs total DB.`],
+          ['Log & Keamanan', `Log Pengaturan: ${s.settingsLogCount} catatan (sinkron Drive) · AppLock: ${s.appLockStatus} · Auto-Backup: ${s.fsBackupStatus}.`]
         ],
         tips: ['Manual Book ini selalu memuat status versi & daftar fitur terbaru aplikasi Anda secara otomatis.']
       }
@@ -492,7 +504,7 @@ function buildManualBookDocument(edition = 'full') {
     });
   }
   autoDiscoveredSteps.push(['Versi & Tema Aplikasi', `${meta.version} · Tampilan: ${s.themeStatus} · Siklus Laporan: ${s.cycleLabel}`]);
-  autoDiscoveredSteps.push(['Inventaris Data Aktif', `${s.activeAccCount} Rekening · ${s.expCatCount + s.incCatCount} Kategori · ${s.paramCount} Parameter · ${s.tplCount} Template · ${s.billCount} Pengingat · ${s.goalCount} Target · ${s.invCount} Investasi`]);
+  autoDiscoveredSteps.push(['Inventaris Data Aktif', `${s.activeAccCount} Rekening · ${s.expCatCount + s.incCatCount} Kategori · ${s.paramCount} Parameter · ${s.tplCount} Template · ${s.billCount} Pengingat · ${s.goalCount} Target · ${s.invCount} Investasi · ${s.globalExclCount} Aturan Pengecualian · ${s.settingsLogCount} Log Pengaturan`]);
   autoDiscoveredSteps.push(['Menu & Modul Terdeteksi', meta.navTabs.map(t => t.label).join(', ') || 'Semua modul standar aktif']);
   autoDiscoveredSteps.push(['Layanan Sinkronisasi & Proteksi', `Google Drive: ${s.cloudStatus} · AppLock: ${s.appLockStatus} · File Explorer Backup: ${s.fsBackupStatus}`]);
 

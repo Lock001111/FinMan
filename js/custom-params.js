@@ -414,15 +414,22 @@ function saveCustomParameter(e) {
     return;
   }
 
+  const catObj = Array.isArray(categories) ? categories.find(c => c.id === categoryId) : null;
+  const paramLabel = `${catObj ? catObj.name : categoryId} • ${subcategory}`;
   if (id && id.trim() !== '') {
     const idx = customParameters.findIndex(cp => String(cp.id) === String(id));
     if (idx !== -1) {
+      const prevParams = (customParameters[idx].parameters || []).map(p => (typeof p === 'string' ? p : `${p.name}${p.unit ? ` (${p.unit})` : ''}`)).join(', ');
       customParameters[idx] = {
         id: String(id),
         categoryId,
         subcategory,
         parameters: paramsList
       };
+      if (typeof recordSettingsLog === 'function') {
+        const nextParams = paramsList.map(p => (typeof p === 'string' ? p : `${p.name}${p.unit ? ` (${p.unit})` : ''}`)).join(', ');
+        recordSettingsLog('Parameter Kustom', 'edit', paramLabel, [`Parameter: [${prevParams || '-'}] → [${nextParams || '-'}]`]);
+      }
     }
   } else {
     customParameters.unshift({
@@ -431,6 +438,10 @@ function saveCustomParameter(e) {
       subcategory,
       parameters: paramsList
     });
+    if (typeof recordSettingsLog === 'function') {
+      const nextParams = paramsList.map(p => (typeof p === 'string' ? p : `${p.name}${p.unit ? ` (${p.unit})` : ''}`)).join(', ');
+      recordSettingsLog('Parameter Kustom', 'add', paramLabel, [`Parameter: ${nextParams || '-'}`]);
+    }
   }
 
   persistState(true);
@@ -440,8 +451,13 @@ function saveCustomParameter(e) {
 }
 
 async function deleteCustomParameter(id) {
+  const target = customParameters.find(cp => String(cp.id) === String(id));
   if (await showAppConfirm('Hapus pengaturan parameter kustom untuk subkategori ini?', 'Hapus Parameter')) {
     customParameters = customParameters.filter(cp => String(cp.id) !== String(id));
+    if (typeof recordSettingsLog === 'function' && target) {
+      const catObj = Array.isArray(categories) ? categories.find(c => c.id === target.categoryId) : null;
+      recordSettingsLog('Parameter Kustom', 'delete', `${catObj ? catObj.name : target.categoryId} • ${target.subcategory}`, ['Konfigurasi parameter dihapus']);
+    }
     persistState(true);
     renderCustomParameters();
   }

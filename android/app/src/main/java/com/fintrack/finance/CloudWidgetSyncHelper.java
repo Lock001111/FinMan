@@ -284,6 +284,29 @@ public final class CloudWidgetSyncHelper {
                     toPushIds.add(tid);
                     cloudTxIds.add(tid);
                     if (!wid.isEmpty()) cloudTxIds.add(wid);
+
+                    // Majukan jadwal tagihan/reminder langsung di payload Cloud sebelum diunggah
+                    if ("expense".equals(cleanType)) {
+                        JSONArray cloudBills = data.optJSONArray("recurringBills");
+                        if (cloudBills != null && cloudBills.length() > 0) {
+                            String payingBillId = raw.optString("payingRecurringBillId", "");
+                            if (payingBillId != null && !payingBillId.isEmpty() && !"null".equalsIgnoreCase(payingBillId)) {
+                                String txDateClean = cleanTx.optString("date", WidgetDataStore.getTodayLocalDateStr());
+                                String txAccClean = cleanTx.optString("accountId", "");
+                                JSONArray updatedBills = new JSONArray();
+                                for (int bIdx = 0; bIdx < cloudBills.length(); bIdx++) {
+                                    JSONObject b = cloudBills.optJSONObject(bIdx);
+                                    if (b == null) continue;
+                                    if (payingBillId.equals(b.optString("id", ""))) {
+                                        boolean removeOnce = WidgetDataStore.advanceBillObject(b, txDateClean, amount, txAccClean);
+                                        if (removeOnce) continue;
+                                    }
+                                    updatedBills.put(b);
+                                }
+                                data.put("recurringBills", updatedBills);
+                            }
+                        }
+                    }
                 }
 
                 if (!alreadySyncedIds.isEmpty() && toPushTxs.isEmpty()) {
@@ -1096,6 +1119,69 @@ public final class CloudWidgetSyncHelper {
             widgetBudgets = prevSnap.optJSONArray("budgets");
         }
 
+        JSONArray widgetBills = new JSONArray();
+        JSONArray billsArr = data.optJSONArray("recurringBills");
+        if (billsArr != null) {
+            for (int i = 0; i < billsArr.length(); i++) {
+                JSONObject b = billsArr.optJSONObject(i);
+                if (b == null) continue;
+                JSONObject out = new JSONObject();
+                String computedDue = WidgetDataStore.resolveBillDueDate(b, todayStr);
+                out.put("id", b.optString("id", ""));
+                out.put("name", b.optString("name", ""));
+                out.put("amount", b.optDouble("amount", 0d));
+                out.put("categoryId", b.optString("categoryId", ""));
+                out.put("subcategory", b.optString("subcategory", ""));
+                out.put("accountId", b.optString("accountId", ""));
+                out.put("dueDate", computedDue);
+                out.put("customDueDate", b.optString("customDueDate", ""));
+                out.put("cycleType", b.optString("cycleType", "monthly"));
+                out.put("cycleInterval", Math.max(1, b.optInt("cycleInterval", 1)));
+                out.put("dueDay", Math.min(31, Math.max(1, b.optInt("dueDay", 1))));
+                out.put("dueMonth", Math.min(12, Math.max(1, b.optInt("dueMonth", 1))));
+                out.put("validityDays", Math.max(1, b.optInt("validityDays", 28)));
+                out.put("lastPaidDate", b.optString("lastPaidDate", ""));
+                widgetBills.put(out);
+            }
+        } else if (prevSnap != null && prevSnap.optJSONArray("recurringBills") != null) {
+            widgetBills = prevSnap.optJSONArray("recurringBills");
+        }
+
+        JSONArray widgetCustomParams = new JSONArray();
+        JSONArray cpArr = data.optJSONArray("customParameters");
+        if (cpArr != null) {
+            for (int i = 0; i < cpArr.length(); i++) {
+                JSONObject cp = cpArr.optJSONObject(i);
+                if (cp == null) continue;
+                JSONObject out = new JSONObject();
+                out.put("id", cp.optString("id", ""));
+                out.put("categoryId", cp.optString("categoryId", ""));
+                out.put("subcategory", cp.optString("subcategory", ""));
+                JSONArray paramsRaw = cp.optJSONArray("parameters");
+                JSONArray paramsOut = new JSONArray();
+                if (paramsRaw != null) {
+                    for (int j = 0; j < paramsRaw.length(); j++) {
+                        Object pItem = paramsRaw.opt(j);
+                        JSONObject pObj = new JSONObject();
+                        if (pItem instanceof String) {
+                            pObj.put("name", (String) pItem);
+                            pObj.put("unit", "");
+                        } else if (pItem instanceof JSONObject) {
+                            pObj.put("name", ((JSONObject) pItem).optString("name", ""));
+                            pObj.put("unit", ((JSONObject) pItem).optString("unit", ""));
+                        } else {
+                            continue;
+                        }
+                        paramsOut.put(pObj);
+                    }
+                }
+                out.put("parameters", paramsOut);
+                widgetCustomParams.put(out);
+            }
+        } else if (prevSnap != null && prevSnap.optJSONArray("customParameters") != null) {
+            widgetCustomParams = prevSnap.optJSONArray("customParameters");
+        }
+
         JSONObject root = new JSONObject();
         root.put("metrics", metrics);
         root.put("accounts", activeAccounts);
@@ -1103,6 +1189,8 @@ public final class CloudWidgetSyncHelper {
         root.put("transactions", cappedTxs);
         root.put("quickTemplates", widgetTpls);
         root.put("topExpenseCategories", topCatsArr);
+        root.put("recurringBills", widgetBills);
+        root.put("customParameters", widgetCustomParams);
         root.put("budgets", widgetBudgets);
         if (prevSnap != null && prevSnap.optJSONObject("appMeta") != null) {
             root.put("appMeta", prevSnap.optJSONObject("appMeta"));

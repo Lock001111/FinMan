@@ -55,11 +55,28 @@ function saveAccount(e) {
   if (id) {
     // Mode Edit: Simpan persis sesuai ketikan user
     const idx = accounts.findIndex(a => a.id === id);
+    const prevAcc = idx !== -1 ? { ...accounts[idx] } : null;
     if (idx !== -1) accounts[idx] = { id, name, type, initialBalance, isHidden, showOnDashboard, isArchived };
+    if (typeof recordSettingsLog === 'function' && prevAcc) {
+      const diffs = [];
+      if (prevAcc.name !== name) diffs.push(`Nama: "${prevAcc.name}" → "${name}"`);
+      if (prevAcc.type !== type) diffs.push(`Tipe: ${prevAcc.type} → ${type}`);
+      if (Number(prevAcc.initialBalance) !== Number(initialBalance)) diffs.push(`Saldo Awal: ${formatCurrency(prevAcc.initialBalance || 0)} → ${formatCurrency(initialBalance)}`);
+      if (Boolean(prevAcc.isHidden) !== Boolean(isHidden)) diffs.push(`Sembunyikan Saldo: ${prevAcc.isHidden ? 'Ya' : 'Tidak'} → ${isHidden ? 'Ya' : 'Tidak'}`);
+      if (Boolean(prevAcc.showOnDashboard) !== Boolean(showOnDashboard)) diffs.push(`Tampil di Dashboard: ${prevAcc.showOnDashboard ? 'Ya' : 'Tidak'} → ${showOnDashboard ? 'Ya' : 'Tidak'}`);
+      if (Boolean(prevAcc.isArchived) !== Boolean(isArchived)) diffs.push(`Arsip: ${prevAcc.isArchived ? 'Ya' : 'Tidak'} → ${isArchived ? 'Ya' : 'Tidak'}`);
+      if (diffs.length > 0) recordSettingsLog('Rekening', 'edit', name, diffs);
+    }
   } else {
     // Mode Baru: Terapkan Smart Title Case
     const formattedName = toSmartTitleCase(name);
     accounts.push({ id: 'acc-' + Date.now(), name: formattedName, type, initialBalance, isHidden, showOnDashboard, isArchived });
+    if (typeof recordSettingsLog === 'function') {
+      recordSettingsLog('Rekening', 'add', formattedName, [
+        `Tipe: ${type}`,
+        `Saldo Awal: ${formatCurrency(initialBalance)}`
+      ]);
+    }
   }
 
   if (txPreferences && accounts.some(a => !a.isArchived)) {
@@ -113,6 +130,9 @@ async function toggleAccountArchive(id) {
     if (txPreferences.defaultTransferToAccountId === acc.id) txPreferences.defaultTransferToAccountId = '';
   }
 
+  if (typeof recordSettingsLog === 'function') {
+    recordSettingsLog('Rekening', 'edit', acc.name, [nextState ? 'Dipindahkan ke arsip rekening' : 'Diaktifkan kembali dari arsip']);
+  }
   persistState(true);
   renderAll();
   if (typeof showAppToast === 'function') {
@@ -184,6 +204,11 @@ async function deleteAccount(id) {
     }
 
     accounts = remaining;
+    if (typeof recordSettingsLog === 'function') {
+      recordSettingsLog('Rekening', 'delete', targetAcc.name, [
+        totalRefs > 0 ? `${totalRefs} transaksi dialihkan ke "${fallbackAcc.name}"` : 'Rekening tanpa transaksi dihapus permanen'
+      ]);
+    }
     persistState(true);
     renderAll();
   }
@@ -251,6 +276,16 @@ function saveCategory(e) {
     // Mode Edit: Biarkan subkategori dan nama persis seperti editan user
     const subcategories = subsRaw ? subsRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
     if (idx !== -1) categories[idx] = { id, name, type, expenseClass, subcategories };
+    if (typeof recordSettingsLog === 'function' && prevCat) {
+      const diffs = [];
+      if (prevCat.name !== name) diffs.push(`Nama: "${prevCat.name}" → "${name}"`);
+      if (prevCat.type !== type) diffs.push(`Tipe: ${prevCat.type} → ${type}`);
+      if ((prevCat.expenseClass || 'dynamic') !== expenseClass) diffs.push(`Klasifikasi: ${prevCat.expenseClass || 'dynamic'} → ${expenseClass}`);
+      const oldSubs = (prevCat.subcategories || []).join(', ');
+      const newSubs = subcategories.join(', ');
+      if (oldSubs !== newSubs) diffs.push(`Subkategori: [${oldSubs || '-'}] → [${newSubs || '-'}]`);
+      if (diffs.length > 0) recordSettingsLog('Kategori', 'edit', name, diffs);
+    }
   } else {
     // Mode Baru: Terapkan Smart Title Case pada nama dan subkategori
     const formattedName = toSmartTitleCase(name);
@@ -258,6 +293,12 @@ function saveCategory(e) {
     const subcategories = formattedSubs ? formattedSubs.split(',').map(s => s.trim()).filter(Boolean) : [];
 
     categories.push({ id: 'cat-' + Date.now(), name: formattedName, type, expenseClass, subcategories });
+    if (typeof recordSettingsLog === 'function') {
+      recordSettingsLog('Kategori', 'add', formattedName, [
+        `Tipe: ${type === 'income' ? 'Pemasukan' : 'Pengeluaran'}`,
+        subcategories.length > 0 ? `Subkategori: ${subcategories.join(', ')}` : 'Tanpa subkategori'
+      ]);
+    }
   }
 
   persistState(true);
@@ -333,6 +374,11 @@ async function deleteCategory(id) {
     }
 
     categories = remainingAll;
+    if (typeof recordSettingsLog === 'function') {
+      recordSettingsLog('Kategori', 'delete', targetCat.name, [
+        totalRefs > 0 ? `${totalRefs} transaksi dialihkan ke "${fallbackCat.name}"` : 'Kategori tanpa transaksi dihapus'
+      ]);
+    }
     persistState(true);
     renderAll();
   }
@@ -700,6 +746,7 @@ function renderSettings() {
   if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.renderAndroidNativeSettingsUI === 'function') {
     NativeBridge.renderAndroidNativeSettingsUI();
   }
+  if (typeof updateSettingsLogBadge === 'function') updateSettingsLogBadge();
   lucide.createIcons();
 }
 
@@ -792,6 +839,10 @@ function updateCustomPaydayPreference() {
   setVal('analysis-month-picker', activeMonth);
   setVal('budget-month-selector', activeMonth);
 
+  if (typeof recordSettingsLog === 'function') {
+    const labelText = nextSpec ? nextSpec.shortLabel : `Tgl ${uiPrefs.customPaydayDate}`;
+    recordSettingsLog('Siklus Gajian', 'edit', labelText, [`Mode siklus laporan diubah ke ${nextSpec && nextSpec.isCustom ? labelText : 'Kalender Standar (Tgl 1)'}`]);
+  }
   persistState(true);
   renderAll();
 

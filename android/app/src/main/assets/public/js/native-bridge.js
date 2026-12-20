@@ -679,7 +679,12 @@
             subcategory: String(r.subcategory || ''),
             accountId: r.accountId ? String(r.accountId) : '',
             dueDate: dueDateStr || '',
+            customDueDate: r.customDueDate || '',
             cycleType: resolved.cycleType || 'monthly',
+            cycleInterval: Math.max(1, parseInt(resolved.cycleInterval, 10) || 1),
+            dueDay: Math.min(31, Math.max(1, parseInt(resolved.dueDay, 10) || 1)),
+            dueMonth: Math.min(12, Math.max(1, parseInt(resolved.dueMonth, 10) || 1)),
+            validityDays: Math.max(1, parseInt(resolved.validityDays, 10) || 28),
             lastPaidDate: r.lastPaidDate || ''
           };
         })

@@ -2429,10 +2429,16 @@
           </h2>
           <p class="text-[11px] text-slate-500 mt-0.5">Nomor urut mengikuti posisi tampilan dari atas ke bawah. Atur urutan kartu sesuai kebutuhan Anda.</p>
         </div>
-        <button type="button" onclick="openSettingsLayoutModal()" class="h-9 px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
-          <i data-lucide="layout-grid" class="w-4 h-4"></i>
-          <span>Atur Tata Letak</span>
-        </button>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="btn-open-settings-log" onclick="openSettingsLogModal()" data-tooltip="Log Perubahan &amp; Konflik Pengaturan" aria-label="Log Perubahan dan Konflik Pengaturan" class="relative h-9 w-9 inline-flex items-center justify-center rounded-xl bg-white hover:bg-slate-50 text-slate-600 hover:text-emerald-700 border border-slate-200 shadow-2xs transition shrink-0">
+            <i data-lucide="history" class="w-4 h-4"></i>
+            <span id="settings-log-badge-count" class="hidden absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-600 text-white text-[10px] font-bold leading-none inline-flex items-center justify-center tabular-nums shadow-xs">0</span>
+          </button>
+          <button type="button" onclick="openSettingsLayoutModal()" class="h-9 px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
+            <i data-lucide="layout-grid" class="w-4 h-4"></i>
+            <span>Atur Tata Letak</span>
+          </button>
+        </div>
       </div>
 
       <div id="settings-sections-root" class="flex flex-col gap-6">
@@ -4466,18 +4472,18 @@
   </div>
 
   <!-- MODAL KOMPARASI & PENYELESAIAN KONFLIK DATA (VISUAL DIFF) -->
-  <div id="sync-conflict-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[140] hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-3xl max-w-xl w-full p-5 sm:p-6 shadow-2xl space-y-4 border border-rose-100 flex flex-col max-h-[90vh]">
+  <div id="sync-conflict-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[140] hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-3xl max-w-xl w-full p-4 sm:p-6 shadow-2xl border border-rose-100 flex flex-col max-h-[90dvh] overflow-hidden gap-3">
       
       <!-- Header Pop-up -->
-      <div class="shrink-0 flex items-start justify-between border-b border-slate-100 pb-3">
-        <div class="flex items-center gap-3">
-          <div class="p-2.5 bg-rose-50 text-rose-600 rounded-2xl shrink-0">
-            <i data-lucide="git-merge" class="w-6 h-6"></i>
+      <div class="shrink-0 flex items-start justify-between gap-2.5 border-b border-slate-100 pb-3">
+        <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div class="p-2 sm:p-2.5 bg-rose-50 text-rose-600 rounded-2xl shrink-0">
+            <i data-lucide="git-merge" class="w-5 h-5 sm:w-6 sm:h-6"></i>
           </div>
-          <div>
-            <h3 class="text-base font-bold text-slate-900 leading-tight">Konflik Data Terdeteksi!</h3>
-            <p class="text-xs text-slate-500 mt-0.5">Data Cloud diubah perangkat lain dan perangkat ini juga memiliki perubahan baru.</p>
+          <div class="min-w-0">
+            <h3 class="text-sm sm:text-base font-bold text-slate-900 leading-tight">Konflik Data Terdeteksi!</h3>
+            <p class="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">Data Cloud diubah perangkat lain dan perangkat ini juga memiliki perubahan baru.</p>
           </div>
         </div>
         <button type="button" onclick="cancelSyncConflict()" data-tooltip="Tutup Sementara" aria-label="Tutup Sementara" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
@@ -4485,93 +4491,97 @@
         </button>
       </div>
 
-      <!-- Ringkasan Komparasi Berdampingan (Side-by-Side Summary) -->
-      <div class="shrink-0 grid grid-cols-2 gap-3 text-xs">
-        <!-- Kolom Data Lokal -->
-        <div class="p-3 bg-emerald-50/60 border border-emerald-200 rounded-2xl space-y-1">
-          <div class="flex items-center justify-between">
-            <span class="font-bold text-emerald-900 text-xs">Perangkat Ini (Lokal)</span>
-            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-          </div>
-          <div class="text-[11px] text-slate-500">Terakhir diedit: <span id="conflict-local-time" class="font-semibold text-slate-700">-</span></div>
-          <div class="text-[11px] text-slate-500">Total Transaksi: <strong id="conflict-local-count" class="text-emerald-700">0</strong></div>
-          <div class="text-[11px] text-slate-500">Kekayaan Bersih: <strong id="conflict-local-balance" class="text-slate-800">Rp 0</strong></div>
-        </div>
-
-        <!-- Kolom Data Cloud -->
-        <div class="p-3 bg-blue-50/60 border border-blue-200 rounded-2xl space-y-1">
-          <div class="flex items-center justify-between">
-            <span class="font-bold text-blue-900 text-xs">Google Drive (Cloud)</span>
-            <span class="w-2 h-2 rounded-full bg-blue-500"></span>
-          </div>
-          <div class="text-[11px] text-slate-500">Terakhir diunggah: <span id="conflict-cloud-time" class="font-semibold text-slate-700">-</span></div>
-          <div class="text-[11px] text-slate-500">Total Transaksi: <strong id="conflict-cloud-count" class="text-blue-700">0</strong></div>
-          <div class="text-[11px] text-slate-500">Kekayaan Bersih: <strong id="conflict-cloud-balance" class="text-slate-800">Rp 0</strong></div>
-        </div>
-      </div>
-
-      <!-- Rincian Daftar Perbedaan Transaksi & Pengaturan (Scrollable) -->
-      <div class="shrink-0 flex items-center justify-between px-1 text-xs">
-        <span class="font-bold text-slate-700 flex items-center gap-1.5">
-          <i data-lucide="layers" class="w-3.5 h-3.5 text-slate-400"></i>
-          <span>Perbedaan Transaksi &amp; Pengaturan:</span>
-        </span>
-        <span id="conflict-diff-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">0 Perbedaan</span>
-      </div>
-
-      <div class="flex-1 min-h-[140px] max-h-56 overflow-y-auto space-y-2 pr-1 divide-y divide-slate-100 border border-slate-200 rounded-2xl p-2.5 bg-slate-50/40 text-xs" id="conflict-diff-list"></div>
-
-      <!-- Pilihan Tindakan & Tombol Batal -->
-      <div class="shrink-0 pt-2 space-y-2 border-t border-slate-100">
-        <div id="conflict-smart-merge-box" class="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-2.5 space-y-2">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <div class="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
-                <i data-lucide="git-merge" class="w-3.5 h-3.5 text-indigo-600 shrink-0"></i>
-                <span>Gabung Cerdas (Disarankan)</span>
-              </div>
-              <p id="conflict-smart-merge-summary" class="text-[10px] text-indigo-800/90 leading-snug mt-0.5">
-                Menyimpan transaksi &amp; catatan unik dari kedua perangkat tanpa menghapus data salah satu sisi.
-              </p>
+      <!-- Konten utama scrollable agar footer selalu rapi & tidak terpotong di layar pendek -->
+      <div class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5 pb-1">
+        <!-- Ringkasan Komparasi Berdampingan (Side-by-Side Summary) -->
+        <div class="grid grid-cols-2 gap-2 sm:gap-3 text-xs">
+          <!-- Kolom Data Lokal -->
+          <div class="p-2.5 sm:p-3 bg-emerald-50/60 border border-emerald-200 rounded-2xl space-y-1 min-w-0">
+            <div class="flex items-center justify-between gap-1">
+              <span class="font-bold text-emerald-900 text-[11px] sm:text-xs truncate">HP Ini (Lokal)</span>
+              <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
             </div>
-            <button type="button" id="btn-conflict-smart-merge" onclick="resolveConflictSmartMerge()" class="shrink-0 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded-xl shadow-xs transition whitespace-nowrap">
-              Gabung &amp; Simpan
+            <div class="text-[10px] sm:text-[11px] text-slate-500 leading-tight">Diedit: <span id="conflict-local-time" class="font-semibold text-slate-700">-</span></div>
+            <div class="text-[10px] sm:text-[11px] text-slate-500 leading-tight">Total: <strong id="conflict-local-count" class="text-emerald-700">0</strong></div>
+            <div class="text-[10px] sm:text-[11px] text-slate-500 leading-tight">Kekayaan: <strong id="conflict-local-balance" class="text-slate-800">Rp 0</strong></div>
+          </div>
+
+          <!-- Kolom Data Cloud -->
+          <div class="p-2.5 sm:p-3 bg-blue-50/60 border border-blue-200 rounded-2xl space-y-1 min-w-0">
+            <div class="flex items-center justify-between gap-1">
+              <span class="font-bold text-blue-900 text-[11px] sm:text-xs truncate">Cloud (Drive)</span>
+              <span class="w-2 h-2 rounded-full bg-blue-500 shrink-0"></span>
+            </div>
+            <div class="text-[10px] sm:text-[11px] text-slate-500 leading-tight">Diunggah: <span id="conflict-cloud-time" class="font-semibold text-slate-700">-</span></div>
+            <div class="text-[10px] sm:text-[11px] text-slate-500 leading-tight">Total: <strong id="conflict-cloud-count" class="text-blue-700">0</strong></div>
+            <div class="text-[10px] sm:text-[11px] text-slate-500 leading-tight">Kekayaan: <strong id="conflict-cloud-balance" class="text-slate-800">Rp 0</strong></div>
+          </div>
+        </div>
+
+        <!-- Rincian Daftar Perbedaan Transaksi & Pengaturan (Accordion) -->
+        <div class="flex items-center justify-between gap-2 px-0.5 text-xs">
+          <span class="font-bold text-slate-700 flex items-center gap-1.5 min-w-0">
+            <i data-lucide="layers" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
+            <span class="truncate text-[11px] sm:text-xs">Daftar Perbedaan:</span>
+          </span>
+          <span id="conflict-diff-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 whitespace-nowrap shrink-0 tabular-nums">0 Beda</span>
+        </div>
+
+        <div class="min-h-[110px] max-h-56 overflow-y-auto space-y-1.5 pr-1 border border-slate-200 rounded-2xl p-2 bg-slate-50/40 text-xs" id="conflict-diff-list"></div>
+
+        <!-- Pilihan Tindakan -->
+        <div class="space-y-2.5 pt-1 border-t border-slate-100">
+          <div id="conflict-smart-merge-box" class="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-2.5 sm:p-3 space-y-2.5">
+            <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+              <div class="min-w-0">
+                <div class="text-xs font-extrabold text-indigo-950 flex items-center gap-1.5">
+                  <i data-lucide="git-merge" class="w-3.5 h-3.5 text-indigo-600 shrink-0"></i>
+                  <span>Gabung Cerdas (Disarankan)</span>
+                </div>
+                <p id="conflict-smart-merge-summary" class="text-[10px] sm:text-[11px] text-indigo-800/90 leading-snug mt-0.5">
+                  Menyimpan transaksi &amp; catatan unik dari kedua perangkat tanpa menghapus data salah satu sisi.
+                </p>
+              </div>
+              <button type="button" id="btn-conflict-smart-merge" onclick="resolveConflictSmartMerge()" class="shrink-0 w-full sm:w-auto px-3.5 py-2 sm:py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded-xl shadow-xs transition whitespace-nowrap">
+                Gabung &amp; Simpan
+              </button>
+            </div>
+            <div id="conflict-tiebreaker-wrap" class="hidden flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2 pt-2 border-t border-indigo-200/70">
+              <label for="conflict-merge-policy" class="text-[10px] sm:text-[11px] font-semibold text-indigo-900 leading-tight">Jika item sama diubah di kedua sisi:</label>
+              <select id="conflict-merge-policy" onchange="onConflictMergePolicyChange()" class="w-full sm:w-auto min-w-0 text-[11px] font-bold bg-white border border-indigo-200 rounded-lg px-2.5 py-1.5 text-indigo-900 outline-none focus:ring-2 focus:ring-indigo-400/30">
+                <option value="latest">Ambil yang terbaru (otomatis)</option>
+                <option value="local">Utamakan data HP ini (Lokal)</option>
+                <option value="cloud">Utamakan data Cloud (Drive)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button type="button" onclick="resolveConflictKeepLocal()" class="w-full text-left p-2.5 border-2 border-emerald-500 bg-emerald-50 hover:bg-emerald-100 rounded-xl transition flex justify-between items-center shadow-xs">
+              <div class="min-w-0">
+                <span class="text-xs font-bold text-emerald-950 block">Gunakan Data HP Ini</span>
+                <span class="text-[10px] text-emerald-700 leading-tight block">Unggah data HP ini ke Cloud.</span>
+              </div>
+              <i data-lucide="cloud-upload" class="w-4 h-4 text-emerald-600 shrink-0 ml-2"></i>
+            </button>
+
+            <button type="button" onclick="resolveConflictKeepCloud()" class="w-full text-left p-2.5 border-2 border-blue-500 bg-blue-50 hover:bg-blue-100 rounded-xl transition flex justify-between items-center shadow-xs">
+              <div class="min-w-0">
+                <span class="text-xs font-bold text-blue-950 block">Gunakan Data Cloud</span>
+                <span class="text-[10px] text-blue-700 leading-tight block">Unduh Cloud &amp; timpa data HP ini.</span>
+              </div>
+              <i data-lucide="cloud-download" class="w-4 h-4 text-blue-600 shrink-0 ml-2"></i>
             </button>
           </div>
-          <div id="conflict-tiebreaker-wrap" class="hidden flex items-center justify-between gap-2 pt-1.5 border-t border-indigo-200/70">
-            <label for="conflict-merge-policy" class="text-[10px] font-semibold text-indigo-900">Jika item sama diubah di kedua sisi:</label>
-            <select id="conflict-merge-policy" onchange="onConflictMergePolicyChange()" class="text-[10px] font-bold bg-white border border-indigo-200 rounded-lg px-2 py-1 text-indigo-900 outline-none focus:ring-2 focus:ring-indigo-400/30">
-              <option value="latest">Ambil yang terbaru (otomatis)</option>
-              <option value="local">Utamakan data HP ini (Lokal)</option>
-              <option value="cloud">Utamakan data Cloud (Drive)</option>
-            </select>
-          </div>
         </div>
+      </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <button type="button" onclick="resolveConflictKeepLocal()" class="w-full text-left p-2.5 border-2 border-emerald-500 bg-emerald-50 hover:bg-emerald-100 rounded-xl transition flex justify-between items-center shadow-xs">
-            <div>
-              <span class="text-xs font-bold text-emerald-950 block">Gunakan Data Perangkat Ini</span>
-              <span class="text-[10px] text-emerald-700 leading-tight block">Unggah data HP ini dan perbarui data di Cloud.</span>
-            </div>
-            <i data-lucide="cloud-upload" class="w-4 h-4 text-emerald-600 shrink-0 ml-2"></i>
-          </button>
-
-          <button type="button" onclick="resolveConflictKeepCloud()" class="w-full text-left p-2.5 border-2 border-blue-500 bg-blue-50 hover:bg-blue-100 rounded-xl transition flex justify-between items-center shadow-xs">
-            <div>
-              <span class="text-xs font-bold text-blue-950 block">Gunakan Data Cloud (Drive)</span>
-              <span class="text-[10px] text-blue-700 leading-tight block">Unduh data Cloud dan batalkan perubahan di HP ini.</span>
-            </div>
-            <i data-lucide="cloud-download" class="w-4 h-4 text-blue-600 shrink-0 ml-2"></i>
-          </button>
-        </div>
-
-        <div class="flex items-center justify-between pt-1">
-          <span class="text-[10px] text-slate-400">Auto-sinkronisasi dibekukan sampai Anda memilih salah satu.</span>
-          <button type="button" onclick="cancelSyncConflict()" class="px-4 py-1.5 text-xs font-bold text-slate-600 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition">
-            Batal (Tinjau Nanti)
-          </button>
-        </div>
+      <!-- Footer tetap di bawah dengan ruang aman -->
+      <div class="shrink-0 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 pt-2.5 border-t border-slate-100">
+        <span class="text-[10px] text-slate-400 leading-snug text-center sm:text-left">Auto-sinkronisasi dibekukan sampai Anda memilih salah satu tindakan.</span>
+        <button type="button" onclick="cancelSyncConflict()" class="w-full sm:w-auto px-4 py-2 sm:py-1.5 text-xs font-bold text-slate-600 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl transition whitespace-nowrap shrink-0">
+          Batal (Tinjau Nanti)
+        </button>
       </div>
 
     </div>
@@ -5151,6 +5161,31 @@
       </div>
 
       <div id="tx-edit-log-list" class="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5"></div>
+    </div>
+  </div>
+
+  <!-- MODAL RIWAYAT LOG PERUBAHAN & KONFLIK PENGATURAN -->
+  <div id="settings-log-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92dvh] flex flex-col">
+      <div class="shrink-0 flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+        <div class="min-w-0">
+          <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
+            <i data-lucide="history" class="w-5 h-5 text-emerald-600 shrink-0"></i>
+            <span>Log Pengaturan</span>
+          </h3>
+          <p id="settings-log-summary-text" class="text-xs text-slate-500 mt-0.5">Riwayat penambahan, perubahan, penghapusan, dan konflik pengaturan.</p>
+        </div>
+        <button type="button" onclick="closeModal('settings-log-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+
+      <div class="shrink-0 flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-2.5 rounded-xl border border-slate-200/80">
+        <span class="text-[11px] font-medium text-slate-500">Menampilkan hingga 150 riwayat terbaru (tersinkron ke Cloud).</span>
+        <button type="button" id="btn-settings-log-clear" onclick="clearAllSettingsLogs()" class="h-8 px-3 rounded-lg bg-rose-50 hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed text-rose-700 border border-rose-200 text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
+          <i data-lucide="trash-2" class="w-3.5 h-3.5"></i> Bersihkan Log
+        </button>
+      </div>
+
+      <div id="settings-log-list" class="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5"></div>
     </div>
   </div>
 
