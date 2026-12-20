@@ -123,6 +123,17 @@ function syncAllFiles(version) {
     raw.replace(/(<string\s+name=["']app_version["']>)[^<]*(<\/string>)/, `$1${vTag}$2`)
   )) updatedFiles.push('android/app/src/main/res/values/strings.xml');
 
+  // 8. src-tauri/tauri.conf.json & src-tauri/Cargo.toml
+  if (replaceIfExists('src-tauri/tauri.conf.json', (raw) => {
+    const conf = JSON.parse(raw);
+    conf.version = cleanVer;
+    return JSON.stringify(conf, null, 2) + '\n';
+  })) updatedFiles.push('src-tauri/tauri.conf.json');
+
+  if (replaceIfExists('src-tauri/Cargo.toml', (raw) =>
+    raw.replace(/(\[package\][\s\S]*?^version\s*=\s*")[^"]+(")/m, `$1${cleanVer}$2`)
+  )) updatedFiles.push('src-tauri/Cargo.toml');
+
   return { version: cleanVer, tag: vTag, versionCode, updatedFiles };
 }
 

@@ -734,6 +734,7 @@ function renderSettings() {
   applySettingBackupCollapseUI();
   applySettingManualCollapseUI();
   applySettingAndroidCollapseUI();
+  applySettingDesktopCollapseUI();
 	  
   // Render daftar pengingat tagihan, target tabungan, aset investasi & template cepat di pengaturan
   renderRecurringBillsWidget();
@@ -745,6 +746,9 @@ function renderSettings() {
   renderBackupSettingsView();
   if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.renderAndroidNativeSettingsUI === 'function') {
     NativeBridge.renderAndroidNativeSettingsUI();
+  }
+  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.renderDesktopSettingsUI === 'function') {
+    DesktopBridge.renderDesktopSettingsUI();
   }
   if (typeof updateSettingsLogBadge === 'function') updateSettingsLogBadge();
   lucide.createIcons();
@@ -969,5 +973,16 @@ function toggleSettingAndroidCollapse() {
 function applySettingAndroidCollapseUI() {
   syncSettingCardCollapseState('setting-android-body', 'icon-chevron-android-setting', 'header-android-setting', isSettingAndroidCollapsed);
 }
-	
-	
+
+let isSettingDesktopCollapsed = JSON.parse(localStorage.getItem('vf_setting_desktop_collapsed') || 'false');
+
+function toggleSettingDesktopCollapse() {
+  isSettingDesktopCollapsed = !isSettingDesktopCollapsed;
+  localStorage.setItem('vf_setting_desktop_collapsed', JSON.stringify(isSettingDesktopCollapsed));
+  applySettingDesktopCollapseUI();
+}
+
+function applySettingDesktopCollapseUI() {
+  syncSettingCardCollapseState('setting-desktop-body', 'icon-chevron-desktop-setting', 'header-desktop-setting', isSettingDesktopCollapsed);
+}
+

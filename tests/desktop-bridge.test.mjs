@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.resolve(__dirname, '..');
+
+function loadDesktopBridgeInContext(windowMock) {
+  const code = fs.readFileSync(path.join(rootDir, 'js', 'desktop-bridge.js'), 'utf8');
+  const ctx = vm.createContext({
+    window: windowMock,
+    globalThis: windowMock,
+    document: {
+      getElementById: () => null,
+      documentElement: { classList: { add() {} } },
+      body: { classList: { add() {} } }
+    },
+    localStorage: {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {}
+    },
+    console,
+    setTimeout,
+    clearTimeout,
+    fetch: async () => ({ ok: false, status: 500 })
+  });
+  vm.runInContext(code, ctx);
+  return ctx.window;
+}
+
+test('isTauriDesktopRuntime() returns false outside Tauri and true inside Tauri v2', () => {
+  const webWin = {};
+  loadDesktopBridgeInContext(webWin);
+  assert.equal(webWin.isTauriDesktopRuntime(), false);
+  assert.equal(webWin.DesktopBridge.isTauriDesktopRuntime(), false);
+
+  const tauriWin = { __TAURI_INTERNALS__: { invoke: async () => ({}) } };
+  loadDesktopBridgeInContext(tauriWin);
+  assert.equal(tauriWin.isTauriDesktopRuntime(), true);
+  assert.equal(tauriWin.DesktopBridge.isTauriDesktopRuntime(), true);
+});
+
+test('package.json, src-tauri/tauri.conf.json, and src-tauri/Cargo.toml versions match exactly', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri', 'tauri.conf.json'), 'utf8'));
+  const cargoToml = fs.readFileSync(path.join(rootDir, 'src-tauri', 'Cargo.toml'), 'utf8');
+  const cargoMatch = cargoToml.match(/\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m);
+
+  assert.ok(cargoMatch, 'Cargo.toml must declare [package].version');
+  assert.equal(tauriConf.version, pkg.version, 'tauri.conf.json version must match package.json');
+  assert.equal(cargoMatch[1], pkg.version, 'Cargo.toml version must match package.json');
+});
+
+test('src-tauri/capabilities/default.json uses explicit autostart permissions without wildcards', () => {
+  const cap = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri', 'capabilities', 'default.json'), 'utf8'));
+  assert.ok(Array.isArray(cap.permissions), 'permissions must be an array');
+  for (const required of [
+    'core:default',
+    'notification:default',
+    'opener:default',
+    'autostart:allow-enable',
+    'autostart:allow-disable',
+    'autostart:allow-is-enabled'
+  ]) {
+    assert.ok(cap.permissions.includes(required), `Missing required permission: ${required}`);
+  }
+  assert.ok(!cap.permissions.some(p => String(p).includes('autostart:default')), 'Must not use autostart:default wildcard');
+  assert.ok(!cap.permissions.some(p => String(p).includes('*')), 'Must not use wildcard permissions');
+});
+
+test('tauri.conf.json enables global Tauri, NSIS/MSI bundles, and installMode both', () => {
+  const conf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri', 'tauri.conf.json'), 'utf8'));
+  assert.equal(conf.app?.withGlobalTauri, true);
+  assert.equal(conf.bundle?.active, true);
+  assert.deepEqual(conf.bundle?.targets, ['nsis', 'msi']);
+  assert.equal(conf.bundle?.windows?.nsis?.installMode, 'both');
+});
+
+test('src-tauri/src/lib.rs contains required Windows anti-error safeguards', () => {
+  const rs = fs.readFileSync(path.join(rootDir, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+  assert.ok(rs.includes('.disable_drag_drop_handler()'), 'Must disable drag-drop handler for WebView2');
+  assert.ok(rs.includes('.on_new_window('), 'Must intercept OAuth popups via on_new_window');
+  assert.ok(rs.includes('0x0800_0000'), 'Must hide Windows console windows via CREATE_NO_WINDOW');
+  assert.ok(rs.includes('curl.exe'), 'Must include Windows Schannel curl.exe fallback');
+  assert.ok(rs.includes('-Verb RunAs'), 'Must elevate installer/restart via PowerShell RunAs');
+  assert.ok(rs.includes('#[cfg(target_os = "windows")]'), 'Must cfg-gate Windows helpers');
+  assert.ok(rs.includes('window-state.json'), 'Must persist maximized window state');
+});
+
+test('all required Tauri icons exist in src-tauri/icons/', () => {
+  for (const name of ['32x32.png', '128x128.png', '128x128@2x.png', 'icon.png', 'icon.ico']) {
+    const p = path.join(rootDir, 'src-tauri', 'icons', name);
+    assert.ok(fs.existsSync(p) && fs.statSync(p).size > 0, `Missing or empty icon: ${name}`);
+  }
+});
+
+test('desktop OAuth uses fixed http://localhost:14200 via tauri-plugin-localhost', () => {
+  const cargoToml = fs.readFileSync(path.join(rootDir, 'src-tauri', 'Cargo.toml'), 'utf8');
+  const cap = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri', 'capabilities', 'default.json'), 'utf8'));
+  const rs = fs.readFileSync(path.join(rootDir, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const cloudSync = fs.readFileSync(path.join(rootDir, 'js', 'cloud-sync.js'), 'utf8');
+  const appLock = fs.readFileSync(path.join(rootDir, 'js', 'applock-fs.js'), 'utf8');
+
+  assert.ok(cargoToml.includes('tauri-plugin-localhost = "2"'), 'Cargo.toml must include tauri-plugin-localhost');
+  assert.ok(cap.remote?.urls?.includes('http://localhost:14200'), 'capabilities must allow http://localhost:14200');
+  assert.ok(cap.remote?.urls?.includes('http://localhost:14200/*'), 'capabilities must allow http://localhost:14200/*');
+  assert.ok(rs.includes('LOCALHOST_PORT: u16 = 14200'), 'lib.rs must define LOCALHOST_PORT = 14200');
+  assert.ok(rs.includes('tauri_plugin_localhost::Builder::new(LOCALHOST_PORT)'), 'lib.rs must register tauri-plugin-localhost');
+  assert.ok(html.includes('http://localhost:14200'), 'index.html must mention http://localhost:14200');
+  assert.ok(!cloudSync.includes('tauri.localhost'), 'cloud-sync.js must not instruct adding tauri.localhost');
+  assert.ok(!appLock.includes('tauri.localhost'), 'applock-fs.js must not instruct adding tauri.localhost');
+});
+

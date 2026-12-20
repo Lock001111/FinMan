@@ -2029,7 +2029,12 @@ function initGdriveAuth(callback) {
             customErrCb(tokenResponse || { error: 'auth_failed' });
           } else {
             setSyncBadge('error', 'Login Gagal');
-            showAppAlert("Gagal autentikasi Google: " + (tokenResponse?.error || 'Tidak diketahui'));
+            const rawErr = String(tokenResponse?.error || 'Tidak diketahui');
+            const isTauriWin = typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime();
+            const originHint = (isTauriWin && /origin|unauthorized|invalid_client|mismatch|access_denied/i.test(rawErr))
+              ? '\n\nUntuk Windows Desktop (Tauri), tambahkan http://localhost:14200 ke "Authorized JavaScript origins" pada OAuth 2.0 Client ID Anda di Google Cloud Console.'
+              : '';
+            showAppAlert("Gagal autentikasi Google: " + rawErr + originHint);
           }
           return;
         }
@@ -2161,11 +2166,19 @@ async function loginGdrive(onAfterLogin = null, forceSelectAccount = false) {
   if (!ok) return;
 
   activeGdriveTokenErrorCallback = (err) => {
-    const errType = String(err?.type || '');
+    const errType = String(err?.type || err?.error || '');
+    const isTauriWin = typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime();
     if (errType === 'popup_failed_to_open') {
-      showAppAlert('Pop-up login Google diblokir oleh browser. Izinkan pop-up untuk situs ini atau klik ulang tombol Login.');
+      showAppAlert(
+        isTauriWin
+          ? 'Pop-up login Google tidak dapat dibuka di WebView2. Pastikan origin http://localhost:14200 sudah ditambahkan di Google Cloud Console, lalu klik ulang Login.'
+          : 'Pop-up login Google diblokir oleh browser. Izinkan pop-up untuk situs ini atau klik ulang tombol Login.'
+      );
     } else if (errType !== 'popup_closed') {
       setSyncBadge('error', 'Login Gagal');
+      if (isTauriWin) {
+        showAppAlert(`Gagal login Google di Windows Desktop (${errType || 'auth_failed'}).\n\nPastikan http://localhost:14200 terdaftar di "Authorized JavaScript origins" pada Google Cloud Console OAuth 2.0 Client ID Anda.`);
+      }
     }
     if (isGdriveSessionActive()) {
       updateSyncBadgeForRefreshNeeded();

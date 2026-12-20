@@ -400,6 +400,11 @@ function showBudgetOverrunNotification(info) {
       `Pengeluaran ${formatCurrency(info.totalSpent)} melewati batas ${formatCurrency(info.limitAmount)}.`,
       { tag: `fintrack-budget-${info.catName}`, extra: { action: 'budget' } }
     ).catch(() => {});
+  } else if (typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime()) {
+    DesktopBridge.sendDesktopNotification(
+      `FinTrack: Anggaran "${info.catName}" Terlampaui (${info.pct}%)`,
+      `Pengeluaran ${formatCurrency(info.totalSpent)} melewati batas ${formatCurrency(info.limitAmount)}.`
+    ).catch(() => {});
   }
 
   openModal('budget-overrun-modal');

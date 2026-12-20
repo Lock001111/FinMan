@@ -52,6 +52,13 @@ window.addEventListener('DOMContentLoaded', async () => {
         })
     );
   }
+  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.init === 'function') {
+    backgroundStartupTasks.push(
+      Promise.resolve(DesktopBridge.init()).catch((deskErr) => {
+        console.warn('Gagal menginisialisasi DesktopBridge:', deskErr);
+      })
+    );
+  }
   backgroundStartupTasks.push(
     Promise.resolve(initFsAutoBackup()).catch(() => {})
   );

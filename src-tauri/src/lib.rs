@@ -1,0 +1,1241 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::NewWindowResponse,
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartManagerExt};
+use tauri_plugin_opener::OpenerExt;
+
+const MAIN_WINDOW_LABEL: &str = "main";
+const APP_NAME: &str = "FinTrack";
+const INSTALLER_FILE_PREFIX: &str = "FinTrack";
+const AUTOSTART_ARG: &str = "--autostart";
+const USER_AGENT: &str = "FinTrack-Desktop-Updater/1.0";
+const LOCALHOST_PORT: u16 = 14200;
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct WindowState {
+    maximized: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct DesktopPrefs {
+    minimize_to_tray: bool,
+}
+
+impl Default for DesktopPrefs {
+    fn default() -> Self {
+        Self {
+            minimize_to_tray: true,
+        }
+    }
+}
+
+struct DesktopRuntimeState {
+    minimize_to_tray: Mutex<bool>,
+    is_exiting: Mutex<bool>,
+    last_installer_path: Mutex<Option<String>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopInfo {
+    is_tauri: bool,
+    os: String,
+    arch: String,
+    version: String,
+    app_name: String,
+    identifier: String,
+    autostart_enabled: bool,
+    minimize_to_tray: bool,
+    started_hidden: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReleaseAssetInfo {
+    name: String,
+    download_url: String,
+    size: u64,
+    kind: String, // "nsis" | "msi"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GithubReleaseInfo {
+    repo: String,
+    tag_name: String,
+    version: String,
+    release_name: String,
+    body: String,
+    html_url: String,
+    published_at: String,
+    prerelease: bool,
+    asset: Option<ReleaseAssetInfo>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgressEvent {
+    status: String, // "checking" | "downloading" | "launching" | "error" | "done"
+    progress_pct: u8,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    message: String,
+    file_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallResult {
+    ok: bool,
+    file_path: String,
+    message: String,
+}
+
+fn app_data_file(app: &AppHandle, file_name: &str) -> Option<PathBuf> {
+    let dir = app.path().app_data_dir().ok()?;
+    let _ = fs::create_dir_all(&dir);
+    Some(dir.join(file_name))
+}
+
+fn load_window_state(app: &AppHandle) -> WindowState {
+    app_data_file(app, "window-state.json")
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str::<WindowState>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_window_state(app: &AppHandle, state: &WindowState) {
+    if let Some(p) = app_data_file(app, "window-state.json") {
+        if let Ok(raw) = serde_json::to_string_pretty(state) {
+            let _ = fs::write(p, raw);
+        }
+    }
+}
+
+fn load_desktop_prefs(app: &AppHandle) -> DesktopPrefs {
+    app_data_file(app, "desktop-prefs.json")
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|raw| serde_json::from_str::<DesktopPrefs>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_desktop_prefs(app: &AppHandle, prefs: &DesktopPrefs) {
+    if let Some(p) = app_data_file(app, "desktop-prefs.json") {
+        if let Ok(raw) = serde_json::to_string_pretty(prefs) {
+            let _ = fs::write(p, raw);
+        }
+    }
+}
+
+fn is_allowed_popup_url(url: &tauri::Url) -> bool {
+    let raw = url.as_str();
+    if raw.eq_ignore_ascii_case("about:blank") || url.scheme() == "about" {
+        return true;
+    }
+    let Some(host) = url.host_str().map(|h| h.to_ascii_lowercase()) else {
+        return false;
+    };
+    matches!(
+        host.as_str(),
+        "accounts.google.com"
+            | "apis.google.com"
+            | "firebaseapp.com"
+            | "web.app"
+            | "tauri.localhost"
+            | "localhost"
+            | "127.0.0.1"
+    ) || host.ends_with(".firebaseapp.com")
+        || host.ends_with(".web.app")
+}
+
+fn focus_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+fn emit_update_progress(
+    app: &AppHandle,
+    status: &str,
+    progress_pct: u8,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    message: impl Into<String>,
+    file_path: Option<String>,
+) {
+    let _ = app.emit(
+        "desktop-update-progress",
+        UpdateProgressEvent {
+            status: status.to_string(),
+            progress_pct: progress_pct.min(100),
+            downloaded_bytes,
+            total_bytes,
+            message: message.into(),
+            file_path,
+        },
+    );
+}
+
+fn validate_repo_slug(input: &str) -> Result<String, String> {
+    let cleaned = input
+        .trim()
+        .trim_start_matches("https://github.com/")
+        .trim_start_matches("http://github.com/")
+        .trim_start_matches("https://www.github.com/")
+        .trim_start_matches("http://www.github.com/")
+        .trim_end_matches(".git")
+        .trim_matches('/');
+    let parts: Vec<&str> = cleaned.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.len() != 2 {
+        return Err("Format repositori GitHub tidak valid. Gunakan format owner/nama-repo.".to_string());
+    }
+    let valid_part = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 100
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    if !valid_part(parts[0]) || !valid_part(parts[1]) {
+        return Err("Nama owner atau repositori GitHub mengandung karakter yang tidak diizinkan.".to_string());
+    }
+    Ok(format!("{}/{}", parts[0], parts[1]))
+}
+
+fn validate_download_url(raw_url: &str) -> Result<String, String> {
+    let trimmed = raw_url.trim();
+    let parsed = tauri::Url::parse(trimmed)
+        .map_err(|_| "URL unduhan rilis tidak valid.".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("URL unduhan wajib menggunakan protokol HTTPS.".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .map(|h| h.to_ascii_lowercase())
+        .unwrap_or_default();
+    let allowed = host == "github.com"
+        || host.ends_with(".github.com")
+        || host == "githubusercontent.com"
+        || host.ends_with(".githubusercontent.com");
+    if !allowed {
+        return Err(
+            "URL unduhan ditolak karena bukan berasal dari domain resmi github.com / githubusercontent.com."
+                .to_string(),
+        );
+    }
+    Ok(trimmed.to_string())
+}
+
+fn normalize_semver(ver: &str) -> String {
+    let s = ver.trim().trim_start_matches(['v', 'V']);
+    let mut nums = Vec::new();
+    for part in s.split(['.', '-', '+']) {
+        if nums.len() >= 3 {
+            break;
+        }
+        if let Ok(n) = part.parse::<u32>() {
+            nums.push(n);
+        } else {
+            break;
+        }
+    }
+    while nums.len() < 3 {
+        nums.push(0);
+    }
+    format!("{}.{}.{}", nums[0], nums[1], nums[2])
+}
+
+fn parse_semver_tuple(ver: &str) -> (u32, u32, u32) {
+    let norm = normalize_semver(ver);
+    let parts: Vec<u32> = norm.split('.').filter_map(|p| p.parse::<u32>().ok()).collect();
+    (
+        *parts.first().unwrap_or(&0),
+        *parts.get(1).unwrap_or(&0),
+        *parts.get(2).unwrap_or(&0),
+    )
+}
+
+fn sanitize_version_for_filename(ver: &str) -> String {
+    let v = normalize_semver(ver);
+    v.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
+        .collect()
+}
+
+fn build_ureq_agent(timeout_secs: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(12))
+        .timeout_read(Duration::from_secs(timeout_secs))
+        .timeout_write(Duration::from_secs(15))
+        .build()
+}
+
+#[cfg(target_os = "windows")]
+fn system_curl_path() -> PathBuf {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
+    let candidate = PathBuf::from(root).join("System32").join("curl.exe");
+    if candidate.exists() {
+        candidate
+    } else {
+        PathBuf::from("curl.exe")
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn fetch_json_with_windows_curl(url: &str) -> Result<serde_json::Value, String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    let output = Command::new(system_curl_path())
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "-sSLf",
+            "--max-time",
+            "25",
+            "--retry",
+            "1",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            &format!("User-Agent: {USER_AGENT}"),
+            url,
+        ])
+        .output()
+        .map_err(|e| format!("Gagal menjalankan curl.exe sistem: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("Permintaan curl.exe gagal (kode {:?}).", output.status.code())
+        } else {
+            format!("Permintaan curl.exe gagal: {stderr}")
+        });
+    }
+
+    serde_json::from_slice::<serde_json::Value>(&output.stdout)
+        .map_err(|e| format!("Respon JSON GitHub tidak valid: {e}"))
+}
+
+fn fetch_github_json(url: &str) -> Result<serde_json::Value, String> {
+    let agent = build_ureq_agent(20);
+    let mut last_err = String::new();
+
+    for attempt in 0..2 {
+        let resp = agent
+            .get(url)
+            .set("Accept", "application/vnd.github+json")
+            .set("User-Agent", USER_AGENT)
+            .set("Connection", "close")
+            .call();
+
+        match resp {
+            Ok(r) => {
+                return r
+                    .into_json::<serde_json::Value>()
+                    .map_err(|e| format!("Gagal membaca respon JSON GitHub: {e}"));
+            }
+            Err(ureq::Error::Status(code, r)) => {
+                let body = r.into_string().unwrap_or_default();
+                if code == 404 {
+                    return Err("Rilis GitHub tidak ditemukan (HTTP 404). Pastikan repositori publik & sudah memiliki Release.".to_string());
+                }
+                if code == 403 {
+                    return Err("Akses API GitHub dibatasi sementara (HTTP 403 / rate limit). Coba beberapa menit lagi.".to_string());
+                }
+                last_err = format!("HTTP {code} dari GitHub API: {}", body.chars().take(180).collect::<String>());
+                break;
+            }
+            Err(e) => {
+                last_err = e.to_string();
+                if attempt == 0 {
+                    std::thread::sleep(Duration::from_millis(650));
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        match fetch_json_with_windows_curl(url) {
+            Ok(val) => return Ok(val),
+            Err(curl_err) => {
+                return Err(format!("{last_err} | Fallback Schannel: {curl_err}"));
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    Err(format!("Gagal menghubungi GitHub API: {last_err}"))
+}
+
+fn pick_windows_asset(assets: &[serde_json::Value]) -> Option<ReleaseAssetInfo> {
+    let mut nsis_asset: Option<ReleaseAssetInfo> = None;
+    let mut msi_asset: Option<ReleaseAssetInfo> = None;
+
+    for a in assets {
+        let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let lower = name.to_ascii_lowercase();
+        let url = a
+            .get("browser_download_url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let size = a.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+        if name.is_empty() || url.is_empty() || validate_download_url(url).is_err() {
+            continue;
+        }
+        if lower.ends_with(".exe") && nsis_asset.is_none() {
+            nsis_asset = Some(ReleaseAssetInfo {
+                name: name.to_string(),
+                download_url: url.to_string(),
+                size,
+                kind: "nsis".to_string(),
+            });
+        } else if lower.ends_with(".msi") && msi_asset.is_none() {
+            msi_asset = Some(ReleaseAssetInfo {
+                name: name.to_string(),
+                download_url: url.to_string(),
+                size,
+                kind: "msi".to_string(),
+            });
+        }
+    }
+
+    nsis_asset.or(msi_asset)
+}
+
+fn pick_best_release(repo: &str, json_val: serde_json::Value) -> Result<GithubReleaseInfo, String> {
+    let list: Vec<serde_json::Value> = if let Some(arr) = json_val.as_array() {
+        arr.clone()
+    } else if json_val.is_object() {
+        vec![json_val]
+    } else {
+        vec![]
+    };
+
+    let mut candidates: Vec<&serde_json::Value> = list
+        .iter()
+        .filter(|r| {
+            let is_draft = r.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
+            let tag = r.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            !is_draft && !tag.is_empty()
+        })
+        .collect();
+
+    if candidates.is_empty() {
+        return Err("Belum ada GitHub Release publik pada repositori ini.".to_string());
+    }
+
+    candidates.sort_by(|a, b| {
+        let ta = a.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+        let tb = b.get("tag_name").and_then(|v| v.as_str()).unwrap_or("");
+        let cmp = parse_semver_tuple(tb).cmp(&parse_semver_tuple(ta));
+        if cmp != std::cmp::Ordering::Equal {
+            return cmp;
+        }
+        let pa = a.get("prerelease").and_then(|v| v.as_bool()).unwrap_or(false);
+        let pb = b.get("prerelease").and_then(|v| v.as_bool()).unwrap_or(false);
+        if pa != pb {
+            return pa.cmp(&pb);
+        }
+        let a_win = a
+            .get("assets")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| pick_windows_asset(arr))
+            .is_some();
+        let b_win = b
+            .get("assets")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| pick_windows_asset(arr))
+            .is_some();
+        b_win.cmp(&a_win)
+    });
+
+    let chosen = candidates[0];
+    let tag_name = chosen
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let version = normalize_semver(&tag_name);
+    let release_name = chosen
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&tag_name)
+        .to_string();
+    let body = chosen
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let html_url = chosen
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let published_at = chosen
+        .get("published_at")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let prerelease = chosen
+        .get("prerelease")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let asset = chosen
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .and_then(|arr| pick_windows_asset(arr));
+
+    Ok(GithubReleaseInfo {
+        repo: repo.to_string(),
+        tag_name,
+        version,
+        release_name,
+        body,
+        html_url,
+        published_at,
+        prerelease,
+        asset,
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn download_with_windows_curl(
+    app: &AppHandle,
+    url: &str,
+    dest_path: &Path,
+    expected_size: u64,
+) -> Result<u64, String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let _ = fs::remove_file(dest_path);
+    let mut child = Command::new(system_curl_path())
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "-sSLf",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "300",
+            "--retry",
+            "2",
+            "-A",
+            USER_AGENT,
+            "-o",
+            &dest_path.to_string_lossy(),
+            url,
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Gagal memulai curl.exe sistem: {e}"))?;
+
+    let mut last_emit = Instant::now();
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|e| format!("Gagal memantau unduhan curl.exe: {e}"))?
+        {
+            if status.success() {
+                let final_size = fs::metadata(dest_path).map(|m| m.len()).unwrap_or(0);
+                if final_size == 0 {
+                    return Err("File installer hasil unduhan kosong.".to_string());
+                }
+                emit_update_progress(
+                    app,
+                    "downloading",
+                    100,
+                    final_size,
+                    if expected_size > 0 { expected_size } else { final_size },
+                    "Unduhan selesai, menyiapkan pemasangan...",
+                    Some(dest_path.to_string_lossy().to_string()),
+                );
+                return Ok(final_size);
+            } else {
+                let mut err_text = String::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    use std::io::Read;
+                    let _ = stderr.read_to_string(&mut err_text);
+                }
+                let trimmed = err_text.trim();
+                return Err(if trimmed.is_empty() {
+                    format!("Unduhan via curl.exe gagal (kode {:?}).", status.code())
+                } else {
+                    format!("Unduhan via curl.exe gagal: {trimmed}")
+                });
+            }
+        }
+
+        if last_emit.elapsed() >= Duration::from_millis(220) {
+            let cur_size = fs::metadata(dest_path).map(|m| m.len()).unwrap_or(0);
+            let pct = if expected_size > 0 {
+                ((cur_size.saturating_mul(100)) / expected_size).min(99) as u8
+            } else {
+                0
+            };
+            emit_update_progress(
+                app,
+                "downloading",
+                pct,
+                cur_size,
+                expected_size,
+                "Mengunduh installer Windows (fallback TLS sistem)...",
+                Some(dest_path.to_string_lossy().to_string()),
+            );
+            last_emit = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(180));
+    }
+}
+
+fn download_installer_to_temp(
+    app: &AppHandle,
+    url: &str,
+    version: &str,
+    ext: &str,
+    expected_size: u64,
+) -> Result<PathBuf, String> {
+    let valid_url = validate_download_url(url)?;
+    let safe_ext = if ext.eq_ignore_ascii_case("msi") { "msi" } else { "exe" };
+    let safe_ver = sanitize_version_for_filename(version);
+    let file_name = format!("{INSTALLER_FILE_PREFIX}-v{safe_ver}-windows-setup.{safe_ext}");
+    let dest_path = std::env::temp_dir().join(file_name);
+
+    emit_update_progress(
+        app,
+        "downloading",
+        0,
+        0,
+        expected_size,
+        "Menghubungi server GitHub untuk mengunduh installer...",
+        Some(dest_path.to_string_lossy().to_string()),
+    );
+
+    let agent = build_ureq_agent(120);
+    let mut last_err = String::new();
+
+    for attempt in 0..2 {
+        let resp = agent
+            .get(&valid_url)
+            .set("User-Agent", USER_AGENT)
+            .set("Connection", "close")
+            .call();
+
+        match resp {
+            Ok(r) => {
+                let header_len = r
+                    .header("content-length")
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(0);
+                let total = if header_len > 0 { header_len } else { expected_size };
+
+                let mut reader = r.into_reader();
+                let mut file = fs::File::create(&dest_path)
+                    .map_err(|e| format!("Gagal membuat file installer sementara: {e}"))?;
+                let mut buf = [0u8; 32 * 1024];
+                let mut downloaded: u64 = 0;
+                let mut last_emit = Instant::now();
+                let mut read_failed: Option<String> = None;
+
+                loop {
+                    use std::io::{Read, Write};
+                    match reader.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            if let Err(e) = file.write_all(&buf[..n]) {
+                                read_failed = Some(format!("Gagal menulis file installer: {e}"));
+                                break;
+                            }
+                            downloaded += n as u64;
+                            if last_emit.elapsed() >= Duration::from_millis(160) {
+                                let pct = if total > 0 {
+                                    ((downloaded.saturating_mul(100)) / total).min(99) as u8
+                                } else {
+                                    0
+                                };
+                                emit_update_progress(
+                                    app,
+                                    "downloading",
+                                    pct,
+                                    downloaded,
+                                    total,
+                                    "Mengunduh installer Windows...",
+                                    Some(dest_path.to_string_lossy().to_string()),
+                                );
+                                last_emit = Instant::now();
+                            }
+                        }
+                        Err(e) => {
+                            read_failed = Some(e.to_string());
+                            break;
+                        }
+                    }
+                }
+
+                if read_failed.is_none() && downloaded > 0 {
+                    emit_update_progress(
+                        app,
+                        "downloading",
+                        100,
+                        downloaded,
+                        if total > 0 { total } else { downloaded },
+                        "Unduhan selesai, menyiapkan pemasangan...",
+                        Some(dest_path.to_string_lossy().to_string()),
+                    );
+                    return Ok(dest_path);
+                }
+
+                last_err = read_failed.unwrap_or_else(|| "File installer kosong.".to_string());
+                if attempt == 0 {
+                    std::thread::sleep(Duration::from_millis(700));
+                }
+            }
+            Err(e) => {
+                last_err = e.to_string();
+                if attempt == 0 {
+                    std::thread::sleep(Duration::from_millis(700));
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        match download_with_windows_curl(app, &valid_url, &dest_path, expected_size) {
+            Ok(_) => return Ok(dest_path),
+            Err(curl_err) => {
+                return Err(format!("{last_err} | Fallback Schannel: {curl_err}"));
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    Err(format!("Gagal mengunduh installer: {last_err}"))
+}
+
+#[cfg(target_os = "windows")]
+fn ps_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+#[cfg(target_os = "windows")]
+fn launch_elevated_windows_command(target_path: &Path, args: &[String]) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    let file_quoted = ps_single_quote(&target_path.to_string_lossy());
+    let arg_part = if args.is_empty() {
+        String::new()
+    } else {
+        let joined = args
+            .iter()
+            .map(|a| ps_single_quote(a))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(" -ArgumentList @({joined})")
+    };
+
+    let script = format!(
+        "$ErrorActionPreference='Stop'; Start-Process -FilePath {file_quoted}{arg_part} -Verb RunAs"
+    );
+
+    let output = Command::new("powershell.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .map_err(|e| format!("Gagal memanggil PowerShell untuk izin Administrator (UAC): {e}"))?;
+
+    if output.status.success() {
+        return Ok(());
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let combined = if !stderr.is_empty() { stderr } else { stdout };
+    let low = combined.to_ascii_lowercase();
+
+    if low.contains("1223")
+        || low.contains("canceled")
+        || low.contains("cancelled")
+        || low.contains("dibatalkan")
+        || low.contains("operation was canceled by the user")
+    {
+        return Err(
+            "Permintaan izin Administrator (UAC) dibatalkan oleh pengguna. Anda dapat mencoba lagi atau membuka lokasi file installer secara manual."
+                .to_string(),
+        );
+    }
+
+    Err(if combined.is_empty() {
+        format!(
+            "Elevasi Administrator (UAC) gagal dijalankan (kode {:?}).",
+            output.status.code()
+        )
+    } else {
+        combined
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn launch_elevated_windows_command(_target_path: &Path, _args: &[String]) -> Result<(), String> {
+    Err("Elevasi Administrator (UAC) hanya tersedia pada sistem operasi Windows.".to_string())
+}
+
+#[tauri::command]
+fn get_desktop_info(app: AppHandle, state: tauri::State<'_, DesktopRuntimeState>) -> DesktopInfo {
+    let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+    let minimize_to_tray = *state.minimize_to_tray.lock().unwrap_or_else(|e| e.into_inner());
+    let started_hidden = std::env::args().any(|a| a == AUTOSTART_ARG);
+    let cfg = app.config();
+
+    DesktopInfo {
+        is_tauri: true,
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        version: cfg.version.clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string()),
+        app_name: cfg.product_name.clone().unwrap_or_else(|| APP_NAME.to_string()),
+        identifier: cfg.identifier.clone(),
+        autostart_enabled,
+        minimize_to_tray,
+        started_hidden,
+    }
+}
+
+#[tauri::command]
+fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|e| format!("Gagal membaca status Autostart: {e}"))
+}
+
+#[tauri::command]
+fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let mgr = app.autolaunch();
+    if enabled {
+        mgr.enable()
+            .map_err(|e| format!("Gagal mengaktifkan Autostart Windows: {e}"))?;
+    } else {
+        mgr.disable()
+            .map_err(|e| format!("Gagal menonaktifkan Autostart Windows: {e}"))?;
+    }
+    Ok(mgr.is_enabled().unwrap_or(enabled))
+}
+
+#[tauri::command]
+fn get_minimize_to_tray(state: tauri::State<'_, DesktopRuntimeState>) -> bool {
+    *state.minimize_to_tray.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[tauri::command]
+fn set_minimize_to_tray(
+    app: AppHandle,
+    state: tauri::State<'_, DesktopRuntimeState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    {
+        let mut guard = state.minimize_to_tray.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = enabled;
+    }
+    save_desktop_prefs(
+        &app,
+        &DesktopPrefs {
+            minimize_to_tray: enabled,
+        },
+    );
+    Ok(enabled)
+}
+
+#[tauri::command]
+async fn check_github_release(repo: String) -> Result<GithubReleaseInfo, String> {
+    let clean_repo = validate_repo_slug(&repo)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let list_url = format!("https://api.github.com/repos/{clean_repo}/releases?per_page=20");
+        match fetch_github_json(&list_url) {
+            Ok(val) => pick_best_release(&clean_repo, val),
+            Err(list_err) => {
+                let latest_url = format!("https://api.github.com/repos/{clean_repo}/releases/latest");
+                match fetch_github_json(&latest_url) {
+                    Ok(val) => pick_best_release(&clean_repo, val),
+                    Err(_) => Err(list_err),
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("Tugas pemeriksaan rilis terhenti: {e}"))?
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: AppHandle,
+    download_url: String,
+    version: String,
+    kind: String,
+    expected_size: Option<u64>,
+) -> Result<InstallResult, String> {
+    let app_clone = app.clone();
+    let expected = expected_size.unwrap_or(0);
+    let ext = if kind.eq_ignore_ascii_case("msi") || download_url.to_ascii_lowercase().ends_with(".msi") {
+        "msi".to_string()
+    } else {
+        "exe".to_string()
+    };
+
+    let dest_path = tauri::async_runtime::spawn_blocking(move || {
+        download_installer_to_temp(&app_clone, &download_url, &version, &ext, expected)
+    })
+    .await
+    .map_err(|e| format!("Proses unduhan terhenti: {e}"))?
+    .map_err(|err| {
+        emit_update_progress(&app, "error", 0, 0, expected, err.clone(), None);
+        err
+    })?;
+
+    let path_str = dest_path.to_string_lossy().to_string();
+    {
+        let st = app.state::<DesktopRuntimeState>();
+        let mut last = st.last_installer_path.lock().unwrap_or_else(|e| e.into_inner());
+        *last = Some(path_str.clone());
+    }
+
+    emit_update_progress(
+        &app,
+        "launching",
+        100,
+        expected,
+        expected,
+        "Meminta izin Administrator (UAC) untuk menjalankan installer...",
+        Some(path_str.clone()),
+    );
+
+    let launch_res = if dest_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.eq_ignore_ascii_case("msi"))
+        .unwrap_or(false)
+    {
+        let msiexec = PathBuf::from("msiexec.exe");
+        launch_elevated_windows_command(&msiexec, &["/i".to_string(), path_str.clone()])
+    } else {
+        launch_elevated_windows_command(&dest_path, &[])
+    };
+
+    match launch_res {
+        Ok(()) => {
+            emit_update_progress(
+                &app,
+                "done",
+                100,
+                expected,
+                expected,
+                "Installer dijalankan. Aplikasi akan ditutup untuk menyelesaikan pembaruan.",
+                Some(path_str.clone()),
+            );
+            let app_exit = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(600));
+                app_exit.exit(0);
+            });
+            Ok(InstallResult {
+                ok: true,
+                file_path: path_str,
+                message: "Installer berhasil dijalankan dengan izin Administrator.".to_string(),
+            })
+        }
+        Err(err) => {
+            emit_update_progress(&app, "error", 100, expected, expected, err.clone(), Some(path_str));
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+fn open_installer_folder(
+    state: tauri::State<'_, DesktopRuntimeState>,
+    file_path: Option<String>,
+) -> Result<String, String> {
+    let resolved = file_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| state.last_installer_path.lock().unwrap_or_else(|e| e.into_inner()).clone());
+
+    let Some(path_str) = resolved else {
+        return Err("Belum ada file installer yang diunduh di sesi ini.".to_string());
+    };
+    let path = PathBuf::from(&path_str);
+    if !path.exists() {
+        return Err(format!("File installer tidak ditemukan di: {path_str}"));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        Command::new("explorer.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .arg(format!("/select,{path_str}"))
+            .spawn()
+            .map_err(|e| format!("Gagal membuka Windows Explorer: {e}"))?;
+        return Ok(path_str);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Membuka lokasi installer di Explorer hanya tersedia pada Windows.".to_string())
+    }
+}
+
+#[tauri::command]
+fn restart_desktop_as_admin(app: AppHandle) -> Result<(), String> {
+    let current_exe = std::env::current_exe()
+        .map_err(|e| format!("Gagal mendeteksi lokasi executable aplikasi: {e}"))?;
+    launch_elevated_windows_command(&current_exe, &[])?;
+
+    let app_exit = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        app_exit.exit(0);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn send_desktop_notification(app: AppHandle, title: String, body: String) -> Result<bool, String> {
+    let clean_title = if title.trim().is_empty() {
+        APP_NAME.to_string()
+    } else {
+        title.trim().to_string()
+    };
+    let clean_body = body.trim().to_string();
+
+    #[cfg(target_os = "windows")]
+    {
+        use tauri_winrt_notification::{Duration as ToastDuration, Sound, Toast};
+        let app_id = app.config().identifier.as_str();
+        let primary = Toast::new(app_id)
+            .title(&clean_title)
+            .text1(&clean_body)
+            .sound(Some(Sound::Default))
+            .duration(ToastDuration::Short)
+            .show();
+        if primary.is_ok() {
+            return Ok(true);
+        }
+        Toast::new(Toast::POWERSHELL_APP_ID)
+            .title(&clean_title)
+            .text1(&clean_body)
+            .sound(Some(Sound::Default))
+            .duration(ToastDuration::Short)
+            .show()
+            .map_err(|e| format!("Gagal menampilkan notifikasi Windows: {e:?}"))?;
+        return Ok(true);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, clean_title, clean_body);
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(url.trim()).map_err(|_| "URL tidak valid.".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("Hanya tautan http:// atau https:// yang diizinkan.".to_string());
+    }
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|e| format!("Gagal membuka browser eksternal: {e}"))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let mut builder = tauri::Builder::default();
+    #[cfg(not(dev))]
+    {
+        builder = builder.plugin(tauri_plugin_localhost::Builder::new(LOCALHOST_PORT).build());
+    }
+
+    builder
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            focus_main_window(app);
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![AUTOSTART_ARG]),
+        ))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(DesktopRuntimeState {
+            minimize_to_tray: Mutex::new(true),
+            is_exiting: Mutex::new(false),
+            last_installer_path: Mutex::new(None),
+        })
+        .setup(|app| {
+            let app_handle = app.handle().clone();
+            let prefs = load_desktop_prefs(&app_handle);
+            {
+                let st = app.state::<DesktopRuntimeState>();
+                let mut m = st.minimize_to_tray.lock().unwrap_or_else(|e| e.into_inner());
+                *m = prefs.minimize_to_tray;
+            }
+
+            let win_state = load_window_state(&app_handle);
+            let started_hidden = std::env::args().any(|a| a == AUTOSTART_ARG);
+            let opener_handle = app_handle.clone();
+
+            let main_url = if cfg!(dev) {
+                WebviewUrl::App("index.html".into())
+            } else {
+                let localhost_url = tauri::Url::parse(&format!("http://localhost:{LOCALHOST_PORT}"))
+                    .map_err(|e| format!("URL localhost tidak valid: {e}"))?;
+                WebviewUrl::External(localhost_url)
+            };
+
+            let mut win_builder = WebviewWindowBuilder::new(
+                app,
+                MAIN_WINDOW_LABEL,
+                main_url,
+            )
+            .title(APP_NAME)
+            .inner_size(1200.0, 800.0)
+            .min_inner_size(420.0, 560.0)
+            .center()
+            .visible(!started_hidden)
+            .disable_drag_drop_handler()
+            .on_new_window(move |url, _features| {
+                if is_allowed_popup_url(&url) {
+                    NewWindowResponse::Allow
+                } else {
+                    if matches!(url.scheme(), "http" | "https") {
+                        let _ = opener_handle.opener().open_url(url.as_str(), None::<&str>);
+                    }
+                    NewWindowResponse::Deny
+                }
+            });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                win_builder = win_builder.icon(icon)?;
+            }
+
+            let window = win_builder.build()?;
+            if win_state.maximized && !started_hidden {
+                let _ = window.maximize();
+            }
+
+            // System Tray
+            let open_item = MenuItem::with_id(app, "open", "Buka FinTrack", true, None::<&str>)?;
+            let quick_add_item = MenuItem::with_id(app, "quick_add", "Catat Transaksi Cepat", true, None::<&str>)?;
+            let settings_item = MenuItem::with_id(app, "settings", "Pengaturan", true, None::<&str>)?;
+            let exit_item = MenuItem::with_id(app, "exit", "Keluar (Exit)", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&open_item, &quick_add_item, &settings_item, &exit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("fintrack-tray")
+                .menu(&tray_menu)
+                .tooltip("FinTrack - Pengelola Keuangan Pribadi")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => focus_main_window(app),
+                    "quick_add" => {
+                        focus_main_window(app);
+                        let _ = app.emit("fintrack-tray-quick-add", ());
+                    }
+                    "settings" => {
+                        focus_main_window(app);
+                        let _ = app.emit("fintrack-tray-open-settings", ());
+                    }
+                    "exit" => {
+                        let st = app.state::<DesktopRuntimeState>();
+                        let mut exiting = st.is_exiting.lock().unwrap_or_else(|e| e.into_inner());
+                        *exiting = true;
+                        drop(exiting);
+                        if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                            let maximized = win.is_maximized().unwrap_or(false);
+                            save_window_state(app, &WindowState { maximized });
+                        }
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        focus_main_window(tray.app_handle());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _tray = tray_builder.build(app)?;
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != MAIN_WINDOW_LABEL {
+                return;
+            }
+            match event {
+                WindowEvent::Resized(_) => {
+                    if let Ok(maximized) = window.is_maximized() {
+                        if let Ok(minimized) = window.is_minimized() {
+                            if !minimized {
+                                save_window_state(window.app_handle(), &WindowState { maximized });
+                            }
+                        }
+                    }
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    let app = window.app_handle();
+                    let st = app.state::<DesktopRuntimeState>();
+                    let is_exiting = *st.is_exiting.lock().unwrap_or_else(|e| e.into_inner());
+                    let minimize_to_tray = *st.minimize_to_tray.lock().unwrap_or_else(|e| e.into_inner());
+
+                    if let Ok(maximized) = window.is_maximized() {
+                        save_window_state(app, &WindowState { maximized });
+                    }
+
+                    if !is_exiting && minimize_to_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+                _ => {}
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_desktop_info,
+            get_autostart_enabled,
+            set_autostart_enabled,
+            get_minimize_to_tray,
+            set_minimize_to_tray,
+            check_github_release,
+            download_and_install_update,
+            open_installer_folder,
+            restart_desktop_as_admin,
+            send_desktop_notification,
+            open_external_url
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running FinTrack desktop application");
+}

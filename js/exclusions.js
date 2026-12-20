@@ -14,7 +14,8 @@ const DEFAULT_SETTINGS_LAYOUT = [
   { id: 'applock', label: 'Kunci Layar Aplikasi (PIN AppLock)' },
   { id: 'backup', label: 'Cadangan & Pemulihan Data (Backup & Restore)' },
   { id: 'manual', label: 'Buku Panduan Aplikasi (Manual Book)' },
-  { id: 'android_native', label: 'Aplikasi Android Native, Widget & Pembaruan APK' }
+  { id: 'android_native', label: 'Aplikasi Android Native, Widget & Pembaruan APK' },
+  { id: 'windows_desktop', label: 'Aplikasi Windows Desktop (Tauri) & Pembaruan' }
 ];
 
 const EXCLUSION_PAGE_SIZE = 25;

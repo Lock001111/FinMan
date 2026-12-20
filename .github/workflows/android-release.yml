@@ -33,7 +33,7 @@ permissions:
 
 jobs:
   build-android-release:
-    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip ci]')
     runs-on: ubuntu-latest
 
     steps:
@@ -64,15 +64,13 @@ jobs:
           else
             node scripts/version-manager.mjs --auto-ci
           fi
-        env:
-          GITHUB_OUTPUT: ${{ github.output }}
 
       - name: Commit Auto-Bumped Version Files
         if: steps.ver.outputs.changed == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json package-lock.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml
+          git add package.json package-lock.json sw.js js/pwa-numpad.js index.html js/manual-book.js js/manual-diagrams.js js/import-export.js android/app/build.gradle android/app/src/main/res/values/strings.xml src-tauri/tauri.conf.json src-tauri/Cargo.toml
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): auto-bump version to ${{ steps.ver.outputs.tag }} [skip ci]"
             git push

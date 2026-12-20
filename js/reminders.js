@@ -1786,6 +1786,10 @@ async function sendSystemNotification(title, body, tag, options = {}) {
     });
   }
 
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime()) {
+    return await DesktopBridge.sendDesktopNotification(title, body);
+  }
+
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
   try {
     if ('serviceWorker' in navigator) {

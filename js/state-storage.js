@@ -518,7 +518,8 @@ const allModalIds = [
   'investment-history-modal',
   'dismissed-tpl-suggestions-modal',
   'manual-book-modal',
-  'pwa-update-success-modal'
+  'pwa-update-success-modal',
+  'desktop-update-modal'
 ];
 
 // Data Siklus Tagihan Berulang Berbasis Masa Berlaku Hari

@@ -1,0 +1,807 @@
+// ==================== FinTrack Windows Desktop Bridge (Tauri v2) ====================
+// Jembatan runtime aman untuk aplikasi Windows Desktop berbasis Tauri v2:
+// System Tray, Single Instance, Autostart, Minimize to Tray, Native Windows Toast,
+// OAuth Popup Allowlist, serta Auto-Updater GitHub Releases tahan-banting (Schannel + UAC).
+
+(function (global) {
+  'use strict';
+
+  const DESKTOP_REPO_KEY = 'vf_desktop_github_repo';
+  const ANDROID_REPO_FALLBACK_KEY = 'vf_android_github_repo';
+  const AUTO_CHECK_DESKTOP_KEY = 'vf_desktop_auto_check_update';
+
+  let desktopListenersInitialized = false;
+  let lastDesktopCheckAt = 0;
+  let cachedDesktopRelease = null;
+  let lastInstallerPath = '';
+  let lastUpdateState = {
+    status: 'idle', // idle | checking | available | up_to_date | no_asset | downloading | launching | done | error
+    progressPct: 0,
+    downloadedBytes: 0,
+    totalBytes: 0,
+    message: '',
+    error: '',
+    filePath: ''
+  };
+  const progressSubscribers = new Set();
+
+  function isTauriDesktopRuntime() {
+    try {
+      if (typeof window === 'undefined') return false;
+      return Boolean(
+        window.__TAURI_INTERNALS__ ||
+        (window.__TAURI__ && (window.__TAURI__.core || window.__TAURI__.invoke))
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getTauriInvoke() {
+    if (!isTauriDesktopRuntime()) return null;
+    try {
+      if (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === 'function') {
+        return window.__TAURI__.core.invoke.bind(window.__TAURI__.core);
+      }
+      if (window.__TAURI__ && typeof window.__TAURI__.invoke === 'function') {
+        return window.__TAURI__.invoke.bind(window.__TAURI__);
+      }
+      if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
+        return window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function getTauriListen() {
+    if (!isTauriDesktopRuntime()) return null;
+    try {
+      if (window.__TAURI__ && window.__TAURI__.event && typeof window.__TAURI__.event.listen === 'function') {
+        return window.__TAURI__.event.listen.bind(window.__TAURI__.event);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async function invokeDesktop(cmd, args) {
+    const invoke = getTauriInvoke();
+    if (!invoke) {
+      throw new Error('Perintah desktop hanya tersedia pada aplikasi Windows FinTrack (Tauri).');
+    }
+    return await invoke(cmd, args || {});
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '0 B';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function parseSemver(verStr) {
+    const m = String(verStr || '').trim().match(/(\d+)\.(\d+)(?:\.(\d+))?/);
+    if (!m) return null;
+    return [parseInt(m[1], 10) || 0, parseInt(m[2], 10) || 0, parseInt(m[3] || '0', 10) || 0];
+  }
+
+  function compareDesktopSemver(a, b) {
+    if (typeof compareSemver === 'function') return compareSemver(a, b);
+    const pa = parseSemver(a);
+    const pb = parseSemver(b);
+    if (!pa || !pb) return String(a || '').localeCompare(String(b || ''));
+    for (let i = 0; i < 3; i++) {
+      if (pa[i] > pb[i]) return 1;
+      if (pa[i] < pb[i]) return -1;
+    }
+    return 0;
+  }
+
+  function getInstalledVersionFallback() {
+    const raw = typeof APP_VERSION !== 'undefined' && APP_VERSION ? String(APP_VERSION).trim() : 'v1.5.10';
+    return raw.startsWith('v') ? raw : `v${raw}`;
+  }
+
+  function normalizeRepoSlug(slug) {
+    let clean = String(slug || '')
+      .trim()
+      .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/^\/+|\/+$/g, '');
+    const parts = clean.split('/').filter(Boolean);
+    if (parts.length >= 2) clean = `${parts[0]}/${parts[1]}`;
+    return clean;
+  }
+
+  function getDesktopRepoSlug() {
+    try {
+      const own = (localStorage.getItem(DESKTOP_REPO_KEY) || '').trim();
+      if (own) return own;
+      return (localStorage.getItem(ANDROID_REPO_FALLBACK_KEY) || '').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function setDesktopRepoSlug(slug) {
+    const clean = normalizeRepoSlug(slug);
+    try {
+      if (clean) localStorage.setItem(DESKTOP_REPO_KEY, clean);
+      else localStorage.removeItem(DESKTOP_REPO_KEY);
+    } catch (_) {}
+    renderDesktopSettingsUI();
+    return clean;
+  }
+
+  function isAutoDesktopUpdateCheckEnabled() {
+    try {
+      return localStorage.getItem(AUTO_CHECK_DESKTOP_KEY) !== 'false';
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function setAutoDesktopUpdateCheckEnabled(enabled) {
+    try {
+      localStorage.setItem(AUTO_CHECK_DESKTOP_KEY, enabled ? 'true' : 'false');
+    } catch (_) {}
+    renderDesktopSettingsUI();
+    return Boolean(enabled);
+  }
+
+  // ==================== EXPORTED CORE TAURI API ====================
+  async function getDesktopInfo() {
+    if (!isTauriDesktopRuntime()) {
+      return {
+        isTauri: false,
+        os: 'web',
+        arch: 'web',
+        version: getInstalledVersionFallback().replace(/^v/, ''),
+        appName: 'FinTrack',
+        identifier: 'com.fintrack.finance',
+        autostartEnabled: false,
+        minimizeToTray: false,
+        startedHidden: false
+      };
+    }
+    try {
+      return await invokeDesktop('get_desktop_info');
+    } catch (_) {
+      return {
+        isTauri: true,
+        os: 'windows',
+        arch: 'unknown',
+        version: getInstalledVersionFallback().replace(/^v/, ''),
+        appName: 'FinTrack',
+        identifier: 'com.fintrack.finance',
+        autostartEnabled: false,
+        minimizeToTray: true,
+        startedHidden: false
+      };
+    }
+  }
+
+  async function getAutostartEnabled() {
+    if (!isTauriDesktopRuntime()) return false;
+    try {
+      return Boolean(await invokeDesktop('get_autostart_enabled'));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function setAutostartEnabled(enabled) {
+    if (!isTauriDesktopRuntime()) return false;
+    return Boolean(await invokeDesktop('set_autostart_enabled', { enabled: Boolean(enabled) }));
+  }
+
+  async function getMinimizeToTray() {
+    if (!isTauriDesktopRuntime()) return false;
+    try {
+      return Boolean(await invokeDesktop('get_minimize_to_tray'));
+    } catch (_) {
+      return true;
+    }
+  }
+
+  async function setMinimizeToTray(enabled) {
+    if (!isTauriDesktopRuntime()) return false;
+    return Boolean(await invokeDesktop('set_minimize_to_tray', { enabled: Boolean(enabled) }));
+  }
+
+  async function sendDesktopNotification(title, body) {
+    if (!isTauriDesktopRuntime()) return false;
+    try {
+      return Boolean(await invokeDesktop('send_desktop_notification', {
+        title: String(title || 'FinTrack'),
+        body: String(body || '')
+      }));
+    } catch (err) {
+      console.warn('Gagal menampilkan Windows Toast:', err);
+      return false;
+    }
+  }
+
+  async function openDesktopExternalUrl(url) {
+    const clean = String(url || '').trim();
+    if (!clean) return false;
+    if (isTauriDesktopRuntime()) {
+      try {
+        await invokeDesktop('open_external_url', { url: clean });
+        return true;
+      } catch (err) {
+        console.warn('Gagal membuka URL via opener Tauri:', err);
+      }
+    }
+    try {
+      window.open(clean, '_blank', 'noopener,noreferrer');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function openDesktopInstallerFolder(filePath) {
+    if (!isTauriDesktopRuntime()) return { ok: false, error: 'Hanya tersedia di aplikasi Windows Desktop.' };
+    const target = String(filePath || lastInstallerPath || '').trim();
+    try {
+      const openedPath = await invokeDesktop('open_installer_folder', { filePath: target || null });
+      return { ok: true, filePath: String(openedPath || target) };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err || 'Gagal membuka folder installer.') };
+    }
+  }
+
+  async function restartDesktopAsAdmin() {
+    if (!isTauriDesktopRuntime()) {
+      return { ok: false, error: 'Fitur Mulai Ulang sebagai Admin hanya tersedia pada aplikasi Windows Desktop.' };
+    }
+    try {
+      await invokeDesktop('restart_desktop_as_admin');
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err || 'Elevasi Administrator (UAC) dibatalkan atau gagal.') };
+    }
+  }
+
+  function notifyProgressSubscribers(payload) {
+    progressSubscribers.forEach(fn => {
+      try { fn(payload); } catch (_) {}
+    });
+  }
+
+  function subscribeDesktopUpdateProgress(callback) {
+    if (typeof callback !== 'function') return () => {};
+    progressSubscribers.add(callback);
+    return () => {
+      progressSubscribers.delete(callback);
+    };
+  }
+
+  function updateLocalProgressState(next) {
+    lastUpdateState = { ...lastUpdateState, ...next };
+    if (next && next.filePath) {
+      lastInstallerPath = String(next.filePath);
+    }
+    notifyProgressSubscribers(lastUpdateState);
+    renderDesktopUpdateModalUI();
+    renderDesktopStatusLine();
+  }
+
+  async function checkDesktopGithubRelease(repoInput, options = {}) {
+    const repo = normalizeRepoSlug(repoInput || getDesktopRepoSlug());
+    const silent = Boolean(options && options.silent);
+    const bypassCooldown = Boolean(options && options.bypassCooldown);
+
+    if (!repo || !repo.includes('/')) {
+      const errMsg = 'Isi nama repositori GitHub dengan format owner/nama-repo terlebih dahulu.';
+      updateLocalProgressState({ status: 'error', message: '', error: errMsg });
+      if (!silent && typeof showAppAlert === 'function') {
+        showAppAlert(errMsg, 'Repositori Belum Diisi');
+      }
+      return null;
+    }
+
+    const now = Date.now();
+    if (silent && !bypassCooldown && lastDesktopCheckAt > 0 && now - lastDesktopCheckAt < 5 * 60 * 1000) {
+      return cachedDesktopRelease;
+    }
+    lastDesktopCheckAt = now;
+
+    updateLocalProgressState({
+      status: 'checking',
+      progressPct: 0,
+      message: `Memeriksa rilis terbaru di ${repo}...`,
+      error: ''
+    });
+
+    try {
+      let info;
+      if (isTauriDesktopRuntime()) {
+        info = await invokeDesktop('check_github_release', { repo });
+      } else {
+        const res = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=10`, {
+          headers: { Accept: 'application/vnd.github+json' }
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status} dari GitHub API`);
+        const list = await res.json();
+        const chosen = Array.isArray(list) ? list.find(r => r && !r.draft && r.tag_name) : null;
+        if (!chosen) throw new Error('Belum ada GitHub Release publik pada repositori ini.');
+        const assets = Array.isArray(chosen.assets) ? chosen.assets : [];
+        const exeAsset = assets.find(a => /\.exe$/i.test(a?.name || ''));
+        const msiAsset = assets.find(a => /\.msi$/i.test(a?.name || ''));
+        const picked = exeAsset || msiAsset || null;
+        info = {
+          repo,
+          tagName: String(chosen.tag_name || ''),
+          version: String(chosen.tag_name || '').replace(/^v/i, ''),
+          releaseName: String(chosen.name || chosen.tag_name || ''),
+          body: String(chosen.body || ''),
+          htmlUrl: String(chosen.html_url || ''),
+          publishedAt: String(chosen.published_at || ''),
+          prerelease: Boolean(chosen.prerelease),
+          asset: picked ? {
+            name: String(picked.name || ''),
+            downloadUrl: String(picked.browser_download_url || ''),
+            size: Number(picked.size) || 0,
+            kind: /\.msi$/i.test(picked.name || '') ? 'msi' : 'nsis'
+          } : null
+        };
+      }
+
+      const desktopInfo = await getDesktopInfo();
+      const installedVer = `v${String(desktopInfo.version || '').replace(/^v/i, '') || getInstalledVersionFallback().replace(/^v/i, '')}`;
+      const isNewer = compareDesktopSemver(info.tagName || info.version, installedVer) > 0;
+      cachedDesktopRelease = { ...info, installedVer, isNewer };
+
+      if (isNewer) {
+        if (info.asset) {
+          updateLocalProgressState({
+            status: 'available',
+            message: `Tersedia versi baru ${info.tagName} (${formatBytes(info.asset.size)}). Terpasang: ${installedVer}.`,
+            error: ''
+          });
+          if (silent && isTauriDesktopRuntime()) {
+            sendDesktopNotification(
+              `FinTrack ${info.tagName} Tersedia`,
+              `Pembaruan Windows Desktop siap dipasang (versi Anda: ${installedVer}).`
+            );
+          }
+          if (!silent) openDesktopUpdateModal();
+        } else {
+          updateLocalProgressState({
+            status: 'no_asset',
+            message: `Versi ${info.tagName} ditemukan, namun aset installer (.exe/.msi) belum tersedia di rilis ini.`,
+            error: ''
+          });
+          if (!silent) openDesktopUpdateModal();
+        }
+      } else {
+        updateLocalProgressState({
+          status: 'up_to_date',
+          message: `FinTrack ${installedVer} sudah merupakan versi terbaru.`,
+          error: ''
+        });
+        if (!silent && typeof showAppToast === 'function') {
+          showAppToast('Versi Sudah Terbaru', `FinTrack ${installedVer} sudah paling baru.`, { tone: 'emerald', duration: 3500 });
+        }
+      }
+      return cachedDesktopRelease;
+    } catch (err) {
+      const msg = String(err?.message || err || 'Gagal memeriksa GitHub Releases.');
+      updateLocalProgressState({
+        status: 'error',
+        message: '',
+        error: msg
+      });
+      if (!silent) {
+        openDesktopUpdateModal();
+      }
+      return null;
+    }
+  }
+
+  async function downloadAndInstallDesktopUpdate(releaseInfo) {
+    const rel = releaseInfo || cachedDesktopRelease;
+    if (!rel || !rel.asset || !rel.asset.downloadUrl) {
+      const msg = 'Aset installer Windows (.exe/.msi) belum tersedia pada rilis ini.';
+      updateLocalProgressState({ status: 'no_asset', message: msg, error: '' });
+      return { ok: false, error: msg };
+    }
+    if (!isTauriDesktopRuntime()) {
+      await openDesktopExternalUrl(rel.asset.downloadUrl || rel.htmlUrl);
+      return { ok: true, external: true };
+    }
+
+    updateLocalProgressState({
+      status: 'downloading',
+      progressPct: 0,
+      downloadedBytes: 0,
+      totalBytes: Number(rel.asset.size) || 0,
+      message: 'Menyiapkan unduhan installer Windows...',
+      error: ''
+    });
+
+    try {
+      const res = await invokeDesktop('download_and_install_update', {
+        downloadUrl: rel.asset.downloadUrl,
+        version: rel.version || rel.tagName || '0.0.0',
+        kind: rel.asset.kind || 'nsis',
+        expectedSize: Number(rel.asset.size) || 0
+      });
+      if (res && res.filePath) {
+        lastInstallerPath = String(res.filePath);
+      }
+      updateLocalProgressState({
+        status: 'done',
+        progressPct: 100,
+        message: res?.message || 'Installer dijalankan. Aplikasi akan ditutup untuk pembaruan.',
+        error: '',
+        filePath: res?.filePath || lastInstallerPath
+      });
+      return { ok: true, ...res };
+    } catch (err) {
+      const errMsg = String(err?.message || err || 'Gagal mengunduh atau menjalankan installer.');
+      updateLocalProgressState({
+        status: 'error',
+        message: '',
+        error: errMsg,
+        filePath: lastInstallerPath
+      });
+      return { ok: false, error: errMsg };
+    }
+  }
+
+  // ==================== UI SETTINGS & UPDATE MODAL ====================
+  function renderDesktopStatusLine() {
+    const statusEl = document.getElementById('desktop-update-status-text');
+    if (!statusEl) return;
+    const st = lastUpdateState;
+    if (st.status === 'error' && st.error) {
+      statusEl.className = 'text-[11px] font-medium text-rose-700 leading-relaxed min-w-0 flex-1 break-words [overflow-wrap:anywhere]';
+      statusEl.textContent = st.error;
+    } else if (st.status === 'available') {
+      statusEl.className = 'text-[11px] font-semibold text-emerald-700 leading-relaxed min-w-0 flex-1 break-words [overflow-wrap:anywhere]';
+      statusEl.textContent = st.message;
+    } else if (st.status === 'no_asset') {
+      statusEl.className = 'text-[11px] font-semibold text-amber-700 leading-relaxed min-w-0 flex-1 break-words [overflow-wrap:anywhere]';
+      statusEl.textContent = st.message;
+    } else if (st.message) {
+      statusEl.className = 'text-[11px] font-medium text-slate-600 leading-relaxed min-w-0 flex-1 break-words [overflow-wrap:anywhere]';
+      statusEl.textContent = st.message;
+    } else {
+      statusEl.className = 'text-[11px] font-medium text-slate-500 leading-relaxed min-w-0 flex-1 break-words [overflow-wrap:anywhere]';
+      statusEl.textContent = 'Isi repositori GitHub untuk memeriksa rilis installer Windows (.exe/.msi).';
+    }
+  }
+
+  async function renderDesktopSettingsUI() {
+    const card = document.getElementById('setting-desktop-card');
+    if (!card) return;
+
+    const isDesktop = isTauriDesktopRuntime();
+    const envBadge = document.getElementById('desktop-env-badge');
+    const verBadge = document.getElementById('desktop-version-label');
+    const autoStartChk = document.getElementById('desktop-autostart-chk');
+    const minTrayChk = document.getElementById('desktop-minimize-tray-chk');
+    const autoCheckChk = document.getElementById('desktop-auto-check-update-chk');
+    const repoInp = document.getElementById('desktop-github-repo-input');
+    const runAdminBtn = document.getElementById('btn-desktop-settings-admin');
+    const testToastBtn = document.getElementById('btn-desktop-test-toast');
+    const gdriveDesktopNote = document.getElementById('gdrive-desktop-auth-note');
+
+    if (repoInp && document.activeElement !== repoInp) {
+      repoInp.value = getDesktopRepoSlug();
+    }
+    if (autoCheckChk) {
+      autoCheckChk.checked = isAutoDesktopUpdateCheckEnabled();
+    }
+    if (gdriveDesktopNote) {
+      gdriveDesktopNote.classList.toggle('hidden', !isDesktop);
+    }
+
+    if (envBadge) {
+      envBadge.textContent = isDesktop ? 'Windows Desktop Aktif' : 'Khusus Windows Desktop';
+      envBadge.className = isDesktop
+        ? 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap shrink-0'
+        : 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0';
+    }
+
+    if (isDesktop) {
+      const info = await getDesktopInfo();
+      if (verBadge) verBadge.textContent = `v${String(info.version || '').replace(/^v/i, '')}`;
+      if (autoStartChk) {
+        autoStartChk.disabled = false;
+        autoStartChk.checked = Boolean(info.autostartEnabled);
+      }
+      if (minTrayChk) {
+        minTrayChk.disabled = false;
+        minTrayChk.checked = Boolean(info.minimizeToTray);
+      }
+      if (runAdminBtn) runAdminBtn.disabled = false;
+      if (testToastBtn) testToastBtn.disabled = false;
+    } else {
+      if (verBadge) verBadge.textContent = getInstalledVersionFallback();
+      if (autoStartChk) {
+        autoStartChk.checked = false;
+        autoStartChk.disabled = true;
+      }
+      if (minTrayChk) {
+        minTrayChk.checked = false;
+        minTrayChk.disabled = true;
+      }
+      if (runAdminBtn) runAdminBtn.disabled = true;
+      if (testToastBtn) testToastBtn.disabled = true;
+    }
+
+    renderDesktopStatusLine();
+  }
+
+  function renderDesktopUpdateModalUI() {
+    const modal = document.getElementById('desktop-update-modal');
+    if (!modal) return;
+
+    const rel = cachedDesktopRelease;
+    const st = lastUpdateState;
+    const titleEl = document.getElementById('desktop-update-modal-title');
+    const subEl = document.getElementById('desktop-update-modal-subtitle');
+    const statusBox = document.getElementById('desktop-update-status-box');
+    const statusText = document.getElementById('desktop-update-modal-status-text');
+    const errorBox = document.getElementById('desktop-update-error-box');
+    const errorText = document.getElementById('desktop-update-modal-error-text');
+    const notesWrap = document.getElementById('desktop-update-notes-wrap');
+    const notesText = document.getElementById('desktop-update-notes-text');
+    const progressWrap = document.getElementById('desktop-update-progress-wrap');
+    const progressBar = document.getElementById('desktop-update-progress-bar');
+    const progressDetail = document.getElementById('desktop-update-progress-detail');
+    const progressPct = document.getElementById('desktop-update-progress-pct');
+    const noAssetWarn = document.getElementById('desktop-update-no-asset-warn');
+
+    const btnInstall = document.getElementById('btn-desktop-update-install');
+    const btnFolder = document.getElementById('btn-desktop-update-open-folder');
+    const btnAdmin = document.getElementById('btn-desktop-update-run-admin');
+    const btnBrowser = document.getElementById('btn-desktop-update-browser');
+
+    if (titleEl) {
+      titleEl.textContent = rel && rel.isNewer
+        ? `Pembaruan Tersedia: ${rel.tagName}`
+        : 'Pembaruan Aplikasi Windows';
+    }
+    if (subEl) {
+      if (rel) {
+        subEl.textContent = `Terpasang: ${rel.installedVer || getInstalledVersionFallback()} · Rilis GitHub: ${rel.tagName || '-'}${rel.asset ? ` · ${rel.asset.name}` : ''}`;
+      } else {
+        subEl.textContent = `Versi terpasang: ${getInstalledVersionFallback()}`;
+      }
+    }
+
+    const isError = st.status === 'error' && Boolean(st.error);
+    const isBusy = st.status === 'checking' || st.status === 'downloading' || st.status === 'launching';
+    const isNoAsset = st.status === 'no_asset' || Boolean(rel && rel.isNewer && !rel.asset);
+
+    if (statusBox && statusText) {
+      statusBox.classList.toggle('hidden', isError || (!st.message && st.status === 'idle'));
+      statusText.textContent = st.message || '';
+    }
+    if (errorBox && errorText) {
+      errorBox.classList.toggle('hidden', !isError);
+      errorText.textContent = st.error || '';
+    }
+    if (noAssetWarn) {
+      noAssetWarn.classList.toggle('hidden', !isNoAsset || isError);
+    }
+
+    if (notesWrap && notesText) {
+      const body = String(rel?.body || '').trim();
+      notesWrap.classList.toggle('hidden', !body);
+      notesText.textContent = body;
+    }
+
+    if (progressWrap && progressBar && progressDetail && progressPct) {
+      const showProg = st.status === 'downloading' || st.status === 'launching' || st.status === 'done';
+      progressWrap.classList.toggle('hidden', !showProg);
+      const pct = Math.max(0, Math.min(100, Number(st.progressPct) || 0));
+      progressBar.style.width = `${pct}%`;
+      progressPct.textContent = `${pct}%`;
+      if (st.totalBytes > 0) {
+        progressDetail.textContent = `${formatBytes(st.downloadedBytes)} / ${formatBytes(st.totalBytes)}`;
+      } else if (st.downloadedBytes > 0) {
+        progressDetail.textContent = `${formatBytes(st.downloadedBytes)} diunduh`;
+      } else {
+        progressDetail.textContent = st.status === 'launching' ? 'Meminta izin Administrator (UAC)...' : 'Menyiapkan unduhan...';
+      }
+    }
+
+    if (btnInstall) {
+      const canInstall = Boolean(rel && rel.isNewer && rel.asset && !isBusy);
+      btnInstall.classList.toggle('hidden', !(rel && rel.isNewer && rel.asset));
+      btnInstall.disabled = !canInstall;
+      btnInstall.textContent = st.status === 'downloading'
+        ? 'Mengunduh...'
+        : (st.status === 'launching' ? 'Menjalankan...' : (isError ? 'Coba Unduh & Pasang Lagi' : 'Unduh & Pasang'));
+    }
+
+    const hasInstallerFile = Boolean(st.filePath || lastInstallerPath);
+    if (btnFolder) {
+      btnFolder.classList.toggle('hidden', !(isError && isTauriDesktopRuntime()) && !hasInstallerFile);
+    }
+    if (btnAdmin) {
+      btnAdmin.classList.toggle('hidden', !(isError && isTauriDesktopRuntime()));
+    }
+    if (btnBrowser) {
+      const hasUrl = Boolean(rel && (rel.asset?.downloadUrl || rel.htmlUrl));
+      btnBrowser.classList.toggle('hidden', !hasUrl);
+    }
+  }
+
+  function openDesktopUpdateModal() {
+    renderDesktopUpdateModalUI();
+    if (typeof openModal === 'function') openModal('desktop-update-modal');
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+  }
+
+  async function handleDesktopAutostartToggle(checked) {
+    if (!isTauriDesktopRuntime()) return;
+    try {
+      const result = await setAutostartEnabled(Boolean(checked));
+      if (typeof showAppToast === 'function') {
+        showAppToast(
+          result ? 'Autostart Windows Aktif' : 'Autostart Windows Nonaktif',
+          result ? 'FinTrack akan otomatis berjalan di System Tray saat Windows dinyalakan.' : 'FinTrack tidak akan berjalan otomatis saat startup.',
+          { tone: result ? 'emerald' : 'slate', duration: 3500 }
+        );
+      }
+    } catch (err) {
+      if (typeof showAppAlert === 'function') {
+        showAppAlert(String(err?.message || err || 'Gagal mengubah pengaturan Autostart Windows.'));
+      }
+    }
+    renderDesktopSettingsUI();
+  }
+
+  async function handleDesktopMinimizeToTrayToggle(checked) {
+    if (!isTauriDesktopRuntime()) return;
+    try {
+      const result = await setMinimizeToTray(Boolean(checked));
+      if (typeof showAppToast === 'function') {
+        showAppToast(
+          result ? 'Minimize to Tray Aktif' : 'Minimize to Tray Nonaktif',
+          result ? 'Menekan tombol tutup (X) akan menyembunyikan FinTrack ke System Tray.' : 'Menekan tombol tutup (X) akan menutup aplikasi sepenuhnya.',
+          { tone: result ? 'emerald' : 'slate', duration: 3500 }
+        );
+      }
+    } catch (err) {
+      if (typeof showAppAlert === 'function') {
+        showAppAlert(String(err?.message || err || 'Gagal mengubah pengaturan Minimize to Tray.'));
+      }
+    }
+    renderDesktopSettingsUI();
+  }
+
+  async function handleDesktopRunAsAdmin(fromSettings = false) {
+    const res = await restartDesktopAsAdmin();
+    if (!res.ok) {
+      const msg = res.error || 'Permintaan izin Administrator (UAC) dibatalkan atau gagal.';
+      if (fromSettings) {
+        updateLocalProgressState({ status: 'error', message: '', error: msg });
+        if (typeof showAppAlert === 'function') {
+          showAppAlert(msg, 'Gagal Mulai Ulang sebagai Admin');
+        }
+      } else {
+        updateLocalProgressState({ status: 'error', message: '', error: msg });
+      }
+    }
+    return res;
+  }
+
+  async function handleDesktopOpenFolder() {
+    const res = await openDesktopInstallerFolder(lastInstallerPath);
+    if (!res.ok) {
+      updateLocalProgressState({
+        status: 'error',
+        message: '',
+        error: res.error || 'Gagal membuka lokasi file installer.'
+      });
+    }
+  }
+
+  async function handleDesktopOpenBrowser() {
+    const url = cachedDesktopRelease?.asset?.downloadUrl || cachedDesktopRelease?.htmlUrl || '';
+    if (!url) return;
+    await openDesktopExternalUrl(url);
+  }
+
+  async function init() {
+    if (!isTauriDesktopRuntime()) {
+      renderDesktopSettingsUI();
+      return;
+    }
+    try {
+      document.documentElement.classList.add('ft-desktop-tauri');
+      if (document.body) document.body.classList.add('ft-desktop-tauri');
+    } catch (_) {}
+
+    if (!desktopListenersInitialized) {
+      desktopListenersInitialized = true;
+      const listen = getTauriListen();
+      if (listen) {
+        try {
+          await listen('desktop-update-progress', (event) => {
+            const p = event && event.payload ? event.payload : null;
+            if (!p) return;
+            updateLocalProgressState({
+              status: String(p.status || 'downloading'),
+              progressPct: Number(p.progressPct) || 0,
+              downloadedBytes: Number(p.downloadedBytes) || 0,
+              totalBytes: Number(p.totalBytes) || 0,
+              message: String(p.message || ''),
+              error: p.status === 'error' ? String(p.message || 'Gagal memperbarui aplikasi.') : '',
+              filePath: p.filePath ? String(p.filePath) : lastInstallerPath
+            });
+          });
+        } catch (_) {}
+        try {
+          await listen('fintrack-tray-quick-add', () => {
+            if (typeof openTransactionModal === 'function') {
+              openTransactionModal();
+            }
+          });
+        } catch (_) {}
+        try {
+          await listen('fintrack-tray-open-settings', () => {
+            if (typeof switchTab === 'function') {
+              switchTab('settings', false);
+            }
+          });
+        } catch (_) {}
+      }
+    }
+
+    renderDesktopSettingsUI();
+
+    if (isAutoDesktopUpdateCheckEnabled() && getDesktopRepoSlug()) {
+      setTimeout(() => {
+        checkDesktopGithubRelease(getDesktopRepoSlug(), { silent: true, bypassCooldown: true });
+      }, 5000);
+    }
+  }
+
+  const api = {
+    isTauriDesktopRuntime,
+    getDesktopInfo,
+    getAutostartEnabled,
+    setAutostartEnabled,
+    getMinimizeToTray,
+    setMinimizeToTray,
+    checkDesktopGithubRelease,
+    downloadAndInstallDesktopUpdate,
+    subscribeDesktopUpdateProgress,
+    openDesktopInstallerFolder,
+    restartDesktopAsAdmin,
+    sendDesktopNotification,
+    openDesktopExternalUrl,
+    getDesktopRepoSlug,
+    setDesktopRepoSlug,
+    isAutoDesktopUpdateCheckEnabled,
+    setAutoDesktopUpdateCheckEnabled,
+    openDesktopUpdateModal,
+    renderDesktopSettingsUI,
+    handleDesktopAutostartToggle,
+    handleDesktopMinimizeToTrayToggle,
+    handleDesktopRunAsAdmin,
+    handleDesktopOpenFolder,
+    handleDesktopOpenBrowser,
+    init
+  };
+
+  global.isTauriDesktopRuntime = isTauriDesktopRuntime;
+  global.DesktopBridge = api;
+  global.saveDesktopRepoSetting = function () {
+    const inp = document.getElementById('desktop-github-repo-input');
+    const val = inp ? inp.value.trim() : '';
+    setDesktopRepoSlug(val);
+  };
+  global.toggleDesktopAutoCheckUpdateSetting = function (checked) {
+    setAutoDesktopUpdateCheckEnabled(Boolean(checked));
+  };
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -317,7 +317,25 @@ async function forgotPinViaGoogle() {
     client_id: clientId,
     scope: 'https://www.googleapis.com/auth/drive.appdata',
     callback: async (res) => {
+      if (res && res.error) {
+        const isTauriWin = typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime();
+        showAppAlert(
+          `Verifikasi Google gagal (${res.error}).` +
+          (isTauriWin ? '\n\nPastikan http://localhost:14200 terdaftar di Authorized JavaScript origins pada Google Cloud Console.' : '')
+        );
+        return;
+      }
       await verifyGoogleAccountForPinReset(res?.access_token || '');
+    },
+    error_callback: (err) => {
+      const t = String(err?.type || 'auth_failed');
+      if (t !== 'popup_closed') {
+        const isTauriWin = typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime();
+        showAppAlert(
+          `Pop-up verifikasi Google gagal (${t}).` +
+          (isTauriWin ? '\n\nPastikan http://localhost:14200 terdaftar di Authorized JavaScript origins pada Google Cloud Console.' : '')
+        );
+      }
     }
   });
   tokenClient.requestAccessToken({ prompt: 'select_account' });

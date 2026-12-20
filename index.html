@@ -3167,6 +3167,13 @@
                   <span class="text-slate-600">APK Android langsung menggunakan Google Play Services bawaan HP tanpa perlu mengisi Client ID secara manual.</span>
                 </div>
               </div>
+              <div id="gdrive-desktop-auth-note" class="hidden sm:col-span-2 p-2.5 rounded-lg bg-white/90 border border-sky-200/80 text-[11px] text-sky-900 leading-relaxed flex items-start gap-2 min-w-0 overflow-hidden">
+                <i data-lucide="monitor" class="w-4 h-4 text-sky-600 shrink-0 mt-0.5"></i>
+                <div class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                  <span class="font-bold block">Mode Windows Desktop (Tauri WebView2)</span>
+                  <span class="text-slate-600">Pastikan <code class="font-mono text-[10px] bg-slate-100 px-1 rounded">http://localhost:14200</code> sudah ditambahkan pada <strong>Authorized JavaScript origins</strong> di Google Cloud Console OAuth 2.0 Client ID Anda (bukan <code class="font-mono text-[10px] bg-slate-100 px-1 rounded">tauri.localhost</code>).</span>
+                </div>
+              </div>
               <div>
                 <label class="font-semibold text-slate-700 block mb-1">PIN / Kata Sandi Enkripsi (Kunci Brankas):</label>
                 <input type="password" id="gdrive-encryption-pin" placeholder="Masukkan PIN/Password rahasia Anda" class="w-full h-9 border border-slate-300 rounded-lg px-3 bg-white font-semibold text-xs outline-none focus:ring-2 focus:ring-blue-500" oninput="saveGdrivePrefs({ fromInput: true })" onchange="saveGdrivePrefs({ fromUserBlur: true })" />
@@ -3520,6 +3527,101 @@
                       <span>Browser</span>
                     </a>
                   </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 15. APLIKASI WINDOWS DESKTOP (TAURI) & PEMBARUAN -->
+      <div id="setting-desktop-card" data-setting-card="windows_desktop" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div id="header-desktop-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingDesktopCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+            <div class="p-2.5 bg-sky-50 text-sky-700 border border-sky-200/70 rounded-xl group-hover:bg-sky-100 transition-colors duration-200 shrink-0">
+              <i data-lucide="monitor" class="w-5 h-5"></i>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 data-base-title="Aplikasi Windows Desktop (Tauri) &amp; Pembaruan" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-sky-700 transition-colors">15. Aplikasi Windows Desktop (Tauri) &amp; Pembaruan</h3>
+                <span id="desktop-env-badge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0">Khusus Windows Desktop</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5 truncate">Kontrol Autostart Windows, System Tray, Notifikasi Toast, Jalankan sebagai Admin &amp; Auto-Updater GitHub Releases.</p>
+            </div>
+          </div>
+
+          <button type="button" onclick="toggleSettingDesktopCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-sky-700 hover:bg-sky-50 hover:border-sky-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-desktop-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <span id="desktop-version-label" class="h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-mono font-semibold text-slate-700 inline-flex items-center whitespace-nowrap">v1.5.10</span>
+          </div>
+        </div>
+
+        <div id="setting-desktop-body" class="p-4 sm:p-6 space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Kontrol Sistem Windows -->
+            <div class="p-4 rounded-xl bg-sky-50/40 border border-sky-200/70 space-y-3 min-w-0">
+              <div>
+                <h4 class="text-xs sm:text-sm font-bold text-slate-900">Perilaku Sistem &amp; System Tray</h4>
+                <p class="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                  FinTrack berjalan dengan perlindungan single-instance, menyimpan status jendela layar penuh, dan mendukung notifikasi Toast native Windows.
+                </p>
+              </div>
+              <div class="space-y-2">
+                <label for="desktop-autostart-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="desktop-autostart-chk" onchange="DesktopBridge?.handleDesktopAutostartToggle(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0" />
+                  <span class="text-[11px] font-semibold text-slate-700 leading-snug">
+                    Jalankan otomatis saat Windows menyala (mulai tersembunyi di Tray)
+                  </span>
+                </label>
+                <label for="desktop-minimize-tray-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="desktop-minimize-tray-chk" onchange="DesktopBridge?.handleDesktopMinimizeToTrayToggle(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0" />
+                  <span class="text-[11px] font-semibold text-slate-700 leading-snug">
+                    Minimize to Tray saat tombol tutup (X) ditekan
+                  </span>
+                </label>
+              </div>
+              <div class="pt-1 flex flex-wrap items-center gap-2">
+                <button type="button" id="btn-desktop-test-toast" onclick="DesktopBridge?.sendDesktopNotification('FinTrack Windows', 'Notifikasi Toast native Windows aktif dan berjalan normal.')" class="h-9 px-3 rounded-xl bg-white hover:bg-sky-50 text-sky-800 border border-sky-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
+                  <i data-lucide="bell" class="w-3.5 h-3.5"></i> Tes Notifikasi
+                </button>
+                <button type="button" id="btn-desktop-settings-admin" onclick="DesktopBridge?.handleDesktopRunAsAdmin(true)" class="h-9 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
+                  <i data-lucide="shield" class="w-3.5 h-3.5"></i> Mulai Ulang sebagai Admin (Run as Admin)
+                </button>
+              </div>
+              <p class="text-[10.5px] text-slate-500 leading-relaxed">
+                Gunakan <strong>Run as Admin</strong> bila aplikasi terpasang di <code class="font-mono text-[10px]">C:\Program Files</code> dan pembaruan membutuhkan hak akses Administrator.
+              </p>
+            </div>
+
+            <!-- Auto-Updater GitHub Releases Windows -->
+            <div class="p-4 rounded-xl bg-slate-50/70 border border-slate-200/80 space-y-3 min-w-0 overflow-hidden">
+              <div>
+                <h4 class="text-xs sm:text-sm font-bold text-slate-900">Pembaruan Windows (GitHub Releases)</h4>
+                <p class="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                  Mendukung installer NSIS (<code class="font-mono text-[10px]">.exe</code>) &amp; MSI dengan fallback unduhan Schannel (<code class="font-mono text-[10px]">curl.exe</code>) dan elevasi UAC otomatis.
+                </p>
+              </div>
+              <div class="space-y-2.5 min-w-0">
+                <label for="desktop-github-repo-input" class="text-[11px] font-semibold text-slate-700 block">Repositori GitHub (format: owner/nama-repo):</label>
+                <div class="flex flex-col sm:flex-row gap-2 min-w-0">
+                  <input type="text" id="desktop-github-repo-input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="contoh: username/fintrack-app" onchange="saveDesktopRepoSetting()" class="flex-1 min-w-0 h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-sky-500" />
+                  <button type="button" onclick="saveDesktopRepoSetting(); DesktopBridge?.checkDesktopGithubRelease(undefined, { bypassCooldown: true })" class="h-9 px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
+                    <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Cek Update
+                  </button>
+                </div>
+                <label for="desktop-auto-check-update-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="desktop-auto-check-update-chk" onchange="toggleDesktopAutoCheckUpdateSetting(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0" />
+                  <span class="text-[11px] font-semibold text-slate-700 leading-snug">
+                    Cek pembaruan Windows otomatis setiap aplikasi dibuka
+                  </span>
+                </label>
+                <div class="flex items-start gap-2 min-w-0 overflow-hidden">
+                  <p id="desktop-update-status-text" class="text-[11px] text-slate-500 font-medium leading-relaxed min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                    Isi repositori GitHub untuk memeriksa rilis installer Windows (.exe/.msi).
+                  </p>
                 </div>
               </div>
             </div>
@@ -6199,6 +6301,96 @@
     </div>
   </div>
 
+  <!-- MODAL PEMBARUAN APLIKASI WINDOWS DESKTOP (TAURI v2) -->
+  <div id="desktop-update-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[125] hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full max-h-[90dvh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+      <!-- Header -->
+      <div class="shrink-0 flex items-start justify-between gap-3 p-4 sm:p-5 border-b border-slate-100 bg-slate-50/60">
+        <div class="flex items-start gap-2.5 min-w-0 flex-1">
+          <div class="p-2 bg-sky-50 text-sky-600 rounded-xl border border-sky-200/80 shrink-0">
+            <i data-lucide="download-cloud" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0 flex-1">
+            <h3 id="desktop-update-modal-title" class="text-sm sm:text-base font-bold text-slate-900 break-words">Pembaruan Aplikasi Windows</h3>
+            <p id="desktop-update-modal-subtitle" class="text-[11px] text-slate-500 mt-0.5 break-words [overflow-wrap:anywhere]">Memeriksa versi rilis terbaru...</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeModal('desktop-update-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Body -->
+      <div class="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-4 sm:p-5 space-y-3">
+        <!-- Info UAC Program Files -->
+        <div class="p-3 rounded-xl bg-sky-50/70 border border-sky-200/80 flex items-start gap-2 text-[11px] text-sky-900 min-w-0 overflow-hidden">
+          <i data-lucide="shield-check" class="w-4 h-4 text-sky-600 shrink-0 mt-0.5"></i>
+          <div class="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">
+            Installer akan otomatis meminta izin <strong>Administrator (UAC)</strong> agar dapat memperbarui instalasi di <code class="font-mono text-[10px]">C:\Program Files</code> dengan aman.
+          </div>
+        </div>
+
+        <!-- Status Box -->
+        <div id="desktop-update-status-box" class="hidden p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2 text-xs text-slate-700 min-w-0 overflow-hidden">
+          <i data-lucide="info" class="w-4 h-4 text-sky-600 shrink-0 mt-0.5"></i>
+          <div id="desktop-update-modal-status-text" class="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed"></div>
+        </div>
+
+        <!-- Warning No Asset -->
+        <div id="desktop-update-no-asset-warn" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2 text-[11px] text-amber-900 min-w-0 overflow-hidden">
+          <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i>
+          <div class="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">
+            Berkas installer Windows (<strong>.exe / .msi</strong>) belum tersedia pada rilis GitHub ini. Tunggu build GitHub Actions selesai atau buka halaman rilis lewat tombol <strong>Via Browser</strong>.
+          </div>
+        </div>
+
+        <!-- Error Box -->
+        <div id="desktop-update-error-box" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-2 text-[11px] text-rose-900 min-w-0 overflow-hidden">
+          <i data-lucide="alert-circle" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i>
+          <div id="desktop-update-modal-error-text" class="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed max-h-40 overflow-y-auto"></div>
+        </div>
+
+        <!-- Progress Bar -->
+        <div id="desktop-update-progress-wrap" class="hidden p-3 rounded-xl bg-white border border-sky-200 space-y-1.5 min-w-0 overflow-hidden">
+          <div class="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
+            <div id="desktop-update-progress-bar" class="h-full w-0 bg-sky-600 transition-all duration-150 rounded-full"></div>
+          </div>
+          <div class="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-600 tabular-nums">
+            <span id="desktop-update-progress-detail" class="min-w-0 truncate">Menyiapkan unduhan...</span>
+            <span id="desktop-update-progress-pct" class="font-bold text-sky-700 shrink-0">0%</span>
+          </div>
+        </div>
+
+        <!-- Release Notes -->
+        <div id="desktop-update-notes-wrap" class="hidden space-y-1 min-w-0 overflow-hidden">
+          <div class="text-[11px] font-bold text-slate-700">Catatan Rilis:</div>
+          <div id="desktop-update-notes-text" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed max-h-36 overflow-y-auto"></div>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="shrink-0 p-3.5 sm:p-4 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="btn-desktop-update-open-folder" onclick="DesktopBridge?.handleDesktopOpenFolder()" class="hidden h-9 px-3 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+            <i data-lucide="folder-open" class="w-3.5 h-3.5"></i> Buka Lokasi Installer (.exe)
+          </button>
+          <button type="button" id="btn-desktop-update-run-admin" onclick="DesktopBridge?.handleDesktopRunAsAdmin(false)" class="hidden h-9 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+            <i data-lucide="shield" class="w-3.5 h-3.5"></i> Mulai Ulang sebagai Admin (Run as Admin)
+          </button>
+          <button type="button" id="btn-desktop-update-browser" onclick="DesktopBridge?.handleDesktopOpenBrowser()" class="hidden h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+            <i data-lucide="external-link" class="w-3.5 h-3.5"></i> Via Browser
+          </button>
+        </div>
+        <div class="flex items-center gap-2 ml-auto">
+          <button type="button" onclick="closeModal('desktop-update-modal')" class="h-9 px-3.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition whitespace-nowrap">Tutup</button>
+          <button type="button" id="btn-desktop-update-install" onclick="DesktopBridge?.downloadAndInstallDesktopUpdate()" class="hidden h-9 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition whitespace-nowrap disabled:opacity-60">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i> Unduh &amp; Pasang
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== APPLICATION LOGIC ==================== -->
   <script src="./js/core-helpers.js?v=1.5.11"></script>
   <script src="./js/exclusions.js?v=1.5.11"></script>
@@ -6217,6 +6409,7 @@
   <script src="./js/navigation-ui.js?v=1.5.11"></script>
   <script src="./js/cloud-sync.js?v=1.5.11"></script>
   <script src="./js/applock-fs.js?v=1.5.11"></script>
+  <script src="./js/desktop-bridge.js?v=1.5.11"></script>
   <script src="./js/pwa-numpad.js?v=1.5.11"></script>
   <script src="./js/manual-diagrams.js?v=1.5.11"></script>
   <script src="./js/manual-tour.js?v=1.5.11"></script>

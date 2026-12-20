@@ -135,8 +135,9 @@ function safeSwUpdate(reg) {
 }
 
 const isRunningNativeAndroid = () => (typeof NativeBridge !== 'undefined' && typeof NativeBridge.isAndroidNative === 'function' && NativeBridge.isAndroidNative());
+const isRunningTauriDesktop = () => (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime());
 
-if ('serviceWorker' in navigator && !isRunningNativeAndroid()) {
+if ('serviceWorker' in navigator && !isRunningNativeAndroid() && !isRunningTauriDesktop()) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((registration) => {
       fetchAppVersionFromSW();

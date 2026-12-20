@@ -114,7 +114,7 @@ function collectLiveAppManualMetadata() {
     'rekening', 'kategori', 'pengingat', 'parameter', 'target tabungan',
     'aset investasi', 'template transaksi', 'preferensi default', 'jadwal gajian',
     'pengecualian', 'kunci layar', 'cadangan', 'backup', 'manual book', 'buku panduan',
-    'android', 'widget'
+    'android', 'widget', 'windows', 'desktop', 'tauri'
   ];
   const newlyDetectedSettings = settingModules.filter(sm => {
     const low = sm.title.toLowerCase();

@@ -1,0 +1,143 @@
+name: Build & Release FinTrack Windows Desktop (Tauri v2)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+    paths:
+      - 'src-tauri/**'
+      - 'js/**'
+      - 'index.html'
+      - 'manifest.json'
+      - 'sw.js'
+      - 'icon-512.png'
+      - 'icon-192.png'
+      - 'icon.svg'
+      - 'package.json'
+      - 'scripts/**'
+      - '.github/workflows/windows-tauri.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-tauri:
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip ci]')
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Rust Stable Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install NPM Dependencies
+        shell: pwsh
+        run: |
+          if (Test-Path package-lock.json) {
+            npm ci --ignore-scripts
+            if ($LASTEXITCODE -ne 0) { npm install --ignore-scripts --no-audit --no-fund }
+          } else {
+            npm install --ignore-scripts --no-audit --no-fund
+          }
+
+      - name: Sync Tauri Version & Export Env
+        id: ver
+        shell: pwsh
+        run: node scripts/sync-tauri-version.mjs
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+
+      - name: Prepare Clean Web Assets
+        run: node scripts/prepare-web.mjs
+
+      - name: Run Desktop Parity Tests
+        run: npm test
+
+      - name: Build Windows Installer (NSIS .exe & MSI)
+        run: npx --yes @tauri-apps/cli@2 build
+
+      - name: Collect Windows Installers
+        shell: pwsh
+        run: |
+          $outDir = "windows-release-out"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $ver = "${{ env.APP_VER }}"
+          if (-not $ver) { $ver = (Get-Content package.json | ConvertFrom-Json).version }
+
+          $nsisFiles = Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue
+          foreach ($f in $nsisFiles) {
+            $dest = Join-Path $outDir "FinTrack-v$ver-windows-setup.exe"
+            Copy-Item $f.FullName -Destination $dest -Force
+          }
+
+          $msiFiles = Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue
+          foreach ($f in $msiFiles) {
+            $dest = Join-Path $outDir "FinTrack-v$ver-windows-setup.msi"
+            Copy-Item $f.FullName -Destination $dest -Force
+          }
+
+          $collected = Get-ChildItem -Path $outDir -File
+          if ($collected.Count -eq 0) {
+            throw "Tidak ada file installer .exe atau .msi yang dihasilkan di bundle output."
+          }
+          $collected | Format-Table Name, Length
+
+      - name: Upload Windows Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fintrack-windows-installers-${{ steps.ver.outputs.tag }}
+          path: windows-release-out/*
+          retention-days: 14
+
+      - name: Publish Installers to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="v${APP_VER}"
+          fi
+          shopt -s nullglob
+          FILES=(windows-release-out/*.exe windows-release-out/*.msi)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "No installer files found to upload."
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists — uploading Windows installers with --clobber..."
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          else
+            echo "Creating GitHub Release $TAG with Windows installers..."
+            NOTES_FILE=$(mktemp)
+            cat <<EOF > "$NOTES_FILE"
+          ## FinTrack Windows Desktop ${TAG}
+
+          - Installer NSIS (.exe): Mendukung instalasi per-user maupun C:\\Program Files (installMode: both).
+          - Installer MSI (.msi): Alternatif deployment standar Windows.
+          - Pembaruan In-App: Dilengkapi fallback TLS Schannel (curl.exe) dan elevasi UAC otomatis.
+          EOF
+            gh release create "$TAG" "${FILES[@]}" \
+              --title "FinTrack ${TAG}" \
+              --notes-file "$NOTES_FILE" \
+              --generate-notes
+            rm -f "$NOTES_FILE"
+          fi
