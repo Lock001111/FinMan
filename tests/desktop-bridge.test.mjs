@@ -154,15 +154,21 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
   }
   assert.ok(cap.windows.includes('tray-popup') && cap.windows.includes('update'));
   assert.ok(cap.permissions.includes('core:window:allow-start-dragging'));
-  assert.ok(fs.existsSync(path.join(rootDir, 'tray-popup.html')), 'Standalone tray-popup.html must exist');
+  assert.ok(!fs.existsSync(path.join(rootDir, 'tray-popup.html')), 'Old tabbed tray-popup.html must be removed');
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.ok(html.includes('id="tray-bills-panel"'), 'index.html must include standalone tray-bills-panel');
+  assert.ok(html.includes('id="tray-balances-panel"'), 'index.html must include standalone tray-balances-panel');
+  assert.ok(!html.includes('id="ft-desktop-titlebar"'), 'Custom frameless titlebar must be removed in favor of native Windows titlebar');
   assert.equal(tauriConf.bundle?.windows?.nsis?.installerIcon, 'icons/icon.ico');
   assert.ok(rs.includes('PredefinedMenuItem::separator'), 'Tray menu must include separator before Exit');
   assert.ok(rs.includes('"Lihat Tagihan"'), 'Tray menu must include Lihat Tagihan item');
-  assert.ok(rs.includes('.decorations(false)'), 'Windows must use custom emerald/dark frameless title bar');
+  assert.ok(!rs.includes('.decorations(false)'), 'Windows must restore standard native title bar');
+  assert.ok(rs.includes('tray-mode=standby'), 'Tray popup must pre-warm index.html?tray-mode=standby');
+  assert.ok(rs.includes('fintrack-tray-show-view'), 'Tray popup must emit fintrack-tray-show-view');
+  assert.ok(rs.includes('fintrack-open-update-modal'), 'Update menu must open modal inside main window');
+  assert.ok(rs.includes("'/S'"), 'Updater must run NSIS silent in-place install with /S');
   assert.ok(rs.includes('TrayIconEvent::DoubleClick'), 'Tray must open main window on double-click');
   assert.ok(!rs.includes('"Buka FinTrack"'), 'Tray must not include Buka FinTrack item');
   assert.ok(rs.includes('DwmSetWindowAttribute'), 'Must sync Windows title bar color via DWM');
   assert.ok(wf.includes('workflow_run:'), 'Windows workflow must chain after Android release workflow');
 });
-
-

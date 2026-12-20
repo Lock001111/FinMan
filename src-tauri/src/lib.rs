@@ -243,8 +243,8 @@ fn build_app_webview_url(query: Option<&str>) -> Result<WebviewUrl, String> {
 fn tray_popup_spec(kind: &str) -> (&'static str, f64, f64, f64, f64) {
     match kind {
         "balances" => ("Saldo Sumber Dana — FinTrack", 460.0, 560.0, 360.0, 380.0),
-        "bills" => ("Tagihan Bulan Ini — FinTrack", 460.0, 540.0, 360.0, 360.0),
-        _ => ("Catat Transaksi — FinTrack", 540.0, 610.0, 420.0, 480.0),
+        "bills" => ("Tagihan Bulan Ini — FinTrack", 520.0, 580.0, 380.0, 400.0),
+        _ => ("Catat Transaksi — FinTrack", 680.0, 680.0, 440.0, 520.0),
     }
 }
 
@@ -254,7 +254,7 @@ fn ensure_tray_popup_window(app: &AppHandle, initial_mode: &str, visible: bool) 
     }
 
     let (title, width, height, min_w, min_h) = tray_popup_spec(initial_mode);
-    let url = build_page_webview_url("tray-popup.html", Some(&format!("mode={initial_mode}")))?;
+    let url = build_app_webview_url(Some("tray-mode=standby"))?;
     let dark_mode = app
         .try_state::<DesktopRuntimeState>()
         .map(|s| *s.dark_mode.lock().unwrap_or_else(|e| e.into_inner()))
@@ -266,7 +266,6 @@ fn ensure_tray_popup_window(app: &AppHandle, initial_mode: &str, visible: bool) 
         .inner_size(width, height)
         .min_inner_size(min_w, min_h)
         .center()
-        .decorations(false)
         .shadow(true)
         .resizable(true)
         .visible(visible)
@@ -311,20 +310,20 @@ fn open_or_focus_popup_window(app: &AppHandle, kind: &str) -> Result<(), String>
         let _ = win.center();
         apply_window_titlebar_theme(&win, dark_mode);
         let _ = win.emit(
-            "fintrack-tray-mode",
+            "fintrack-tray-show-view",
             serde_json::json!({ "mode": kind, "darkMode": dark_mode }),
         );
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
         if !existed {
-            // Ensure initial mode arrives cleanly right after first boot too.
+            // Re-emit once right after initial standby boot finishes mounting listeners.
             let win_clone = win.clone();
             let mode_owned = kind.to_string();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(120));
+                std::thread::sleep(Duration::from_millis(220));
                 let _ = win_clone.emit(
-                    "fintrack-tray-mode",
+                    "fintrack-tray-show-view",
                     serde_json::json!({ "mode": mode_owned, "darkMode": dark_mode }),
                 );
             });
@@ -332,52 +331,13 @@ fn open_or_focus_popup_window(app: &AppHandle, kind: &str) -> Result<(), String>
         return Ok(());
     }
 
-    if kind != "update" {
-        return Err("Jenis jendela pop-up tidak dikenal.".to_string());
-    }
-
-    if let Some(existing) = app.get_webview_window("update") {
-        apply_window_titlebar_theme(&existing, dark_mode);
-        let _ = existing.unminimize();
-        let _ = existing.show();
-        let _ = existing.set_focus();
+    if kind == "update" {
+        focus_main_window(app);
+        let _ = app.emit_to(MAIN_WINDOW_LABEL, "fintrack-open-update-modal", ());
         return Ok(());
     }
 
-    let url = build_app_webview_url(Some("tray-mode=update"))?;
-    let opener_handle = app.clone();
-
-    let mut builder = WebviewWindowBuilder::new(app, "update", url)
-        .title("Pembaruan FinTrack")
-        .inner_size(560.0, 520.0)
-        .min_inner_size(420.0, 380.0)
-        .center()
-        .decorations(false)
-        .shadow(true)
-        .resizable(true)
-        .theme(Some(if dark_mode { Theme::Dark } else { Theme::Light }))
-        .disable_drag_drop_handler()
-        .on_new_window(move |target_url, _features| {
-            if is_allowed_popup_url(&target_url) {
-                NewWindowResponse::Allow
-            } else {
-                if matches!(target_url.scheme(), "http" | "https") {
-                    let _ = opener_handle.opener().open_url(target_url.as_str(), None::<&str>);
-                }
-                NewWindowResponse::Deny
-            }
-        });
-
-    if let Some(icon) = app.default_window_icon().cloned() {
-        builder = builder.icon(icon).map_err(|e| format!("Gagal memasang ikon jendela: {e}"))?;
-    }
-
-    let win = builder
-        .build()
-        .map_err(|e| format!("Gagal membuka jendela update: {e}"))?;
-    apply_window_titlebar_theme(&win, dark_mode);
-    let _ = win.set_focus();
-    Ok(())
+    Err("Jenis jendela pop-up tidak dikenal.".to_string())
 }
 
 fn focus_main_window(app: &AppHandle) {
@@ -1017,6 +977,123 @@ fn launch_elevated_windows_command(_target_path: &Path, _args: &[String]) -> Res
     Err("Elevasi Administrator (UAC) hanya tersedia pada sistem operasi Windows.".to_string())
 }
 
+#[cfg(target_os = "windows")]
+fn is_install_dir_writable() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(dir) = exe.parent() else {
+        return false;
+    };
+    let probe = dir.join(format!(".ft-write-check-{}", std::process::id()));
+    match fs::write(&probe, b"ok") {
+        Ok(()) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn launch_silent_in_place_update_windows(installer_path: &Path, is_msi: bool) -> Result<bool, String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    let current_exe = std::env::current_exe()
+        .map_err(|e| format!("Gagal mendeteksi lokasi FinTrack.exe: {e}"))?;
+    let installer_str = ps_single_quote(&installer_path.to_string_lossy());
+    let exe_str = ps_single_quote(&current_exe.to_string_lossy());
+    let runner_path = if is_msi {
+        "'msiexec.exe'".to_string()
+    } else {
+        installer_str.clone()
+    };
+    let install_args = if is_msi {
+        format!("'/i', {}, '/passive', '/norestart'", installer_str)
+    } else {
+        "'/S'".to_string()
+    };
+
+    let ps_script = format!(
+        "$ErrorActionPreference = 'Stop'\r\n\
+Start-Sleep -Milliseconds 1200\r\n\
+$proc = Start-Process -FilePath {runner_path} -ArgumentList @({install_args}) -Wait -PassThru -WindowStyle Hidden\r\n\
+if ($proc.ExitCode -ne 0) {{ exit $proc.ExitCode }}\r\n\
+Start-Sleep -Milliseconds 900\r\n\
+if (Test-Path {exe_str}) {{\r\n\
+  Start-Process -FilePath {exe_str}\r\n\
+}}\r\n"
+    );
+
+    let script_path = std::env::temp_dir().join("fintrack-apply-update.ps1");
+    fs::write(&script_path, ps_script.as_bytes())
+        .map_err(|e| format!("Gagal menyiapkan skrip pembaruan otomatis: {e}"))?;
+
+    let need_elevation = !is_install_dir_writable();
+    if !need_elevation {
+        Command::new("powershell.exe")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args([
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &script_path.to_string_lossy(),
+            ])
+            .spawn()
+            .map_err(|e| format!("Gagal menjalankan pembaruan otomatis: {e}"))?;
+        return Ok(false);
+    }
+
+    let script_quoted = ps_single_quote(&script_path.to_string_lossy());
+    let elevate_cmd = format!(
+        "$ErrorActionPreference='Stop'; Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-File',{script_quoted}) -Verb RunAs"
+    );
+    let output = Command::new("powershell.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(["-NoProfile", "-NonInteractive", "-Command", &elevate_cmd])
+        .output()
+        .map_err(|e| format!("Gagal memanggil PowerShell untuk izin Administrator (UAC): {e}"))?;
+
+    if output.status.success() {
+        return Ok(true);
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let combined = if !stderr.is_empty() { stderr } else { stdout };
+    let low = combined.to_ascii_lowercase();
+
+    if low.contains("1223")
+        || low.contains("canceled")
+        || low.contains("cancelled")
+        || low.contains("dibatalkan")
+        || low.contains("operation was canceled by the user")
+    {
+        return Err(
+            "Permintaan izin Administrator (UAC) dibatalkan. Anda dapat mencoba lagi atau membuka folder installer secara manual."
+                .to_string(),
+        );
+    }
+
+    Err(if combined.is_empty() {
+        format!(
+            "Elevasi Administrator (UAC) gagal dijalankan (kode {:?}).",
+            output.status.code()
+        )
+    } else {
+        combined
+    })
+}
+
+#[cfg(not(target_os = "windows"))]
+fn launch_silent_in_place_update_windows(_installer_path: &Path, _is_msi: bool) -> Result<bool, String> {
+    Err("Pembaruan otomatis senyap hanya tersedia pada sistem operasi Windows.".to_string())
+}
+
 #[tauri::command]
 fn get_desktop_info(app: AppHandle, state: tauri::State<'_, DesktopRuntimeState>) -> DesktopInfo {
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
@@ -1254,42 +1331,42 @@ async fn download_and_install_update(
         100,
         expected,
         expected,
-        "Meminta izin Administrator (UAC) untuk menjalankan installer...",
+        "Menyiapkan pembaruan senyap otomatis...",
         Some(path_str.clone()),
     );
 
-    let launch_res = if dest_path
+    let is_msi = dest_path
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.eq_ignore_ascii_case("msi"))
-        .unwrap_or(false)
-    {
-        let msiexec = PathBuf::from("msiexec.exe");
-        launch_elevated_windows_command(&msiexec, &["/i".to_string(), path_str.clone()])
-    } else {
-        launch_elevated_windows_command(&dest_path, &[])
-    };
+        .unwrap_or(false);
+    let launch_res = launch_silent_in_place_update_windows(&dest_path, is_msi);
 
     match launch_res {
-        Ok(()) => {
+        Ok(used_uac) => {
+            let msg = if used_uac {
+                "Pembaruan senyap dimulai. FinTrack akan menutup sebentar lalu membuka kembali versi terbaru."
+            } else {
+                "Pembaruan senyap otomatis berjalan tanpa UAC. FinTrack akan membuka kembali versi terbaru."
+            };
             emit_update_progress(
                 &app,
                 "done",
                 100,
                 expected,
                 expected,
-                "Installer dijalankan. Aplikasi akan ditutup untuk menyelesaikan pembaruan.",
+                msg,
                 Some(path_str.clone()),
             );
             let app_exit = app.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(600));
+                std::thread::sleep(Duration::from_millis(450));
                 app_exit.exit(0);
             });
             Ok(InstallResult {
                 ok: true,
                 file_path: path_str,
-                message: "Installer berhasil dijalankan dengan izin Administrator.".to_string(),
+                message: msg.to_string(),
             })
         }
         Err(err) => {
@@ -1450,7 +1527,6 @@ pub fn run() {
             .inner_size(1200.0, 800.0)
             .min_inner_size(420.0, 560.0)
             .center()
-            .decorations(false)
             .shadow(true)
             .resizable(true)
             .theme(Some(if prefs.dark_mode { Theme::Dark } else { Theme::Light }))
@@ -1477,13 +1553,13 @@ pub fn run() {
                 let _ = window.maximize();
             }
 
-            // Pre-warm lightweight hidden tray-popup window on main thread in background so right-click tray opens instantly
+            // Pre-warm single hidden standby tray-popup window on main thread in background so right-click tray opens instantly
             let prewarm_app = app_handle.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(750));
                 let app_main = prewarm_app.clone();
                 let _ = prewarm_app.run_on_main_thread(move || {
-                    let _ = ensure_tray_popup_window(&app_main, "quick-add", false);
+                    let _ = ensure_tray_popup_window(&app_main, "standby", false);
                 });
             });
 

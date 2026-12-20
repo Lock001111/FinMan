@@ -1193,10 +1193,14 @@ function closeModal(id, options = {}) {
     suppressNextPopstate = true;
     history.back();
   }
-  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.getTrayPopupMode === 'function') {
-    const tMode = DesktopBridge.getTrayPopupMode();
-    if ((tMode === 'quick-add' && id === 'transaction-modal') || (tMode === 'update' && id === 'desktop-update-modal')) {
+  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.getActiveTrayMode === 'function') {
+    const tMode = DesktopBridge.getActiveTrayMode();
+    if (tMode === 'quick-add' && id === 'transaction-modal') {
       setTimeout(() => DesktopBridge.closeCurrentWindow(), 80);
+    } else if (tMode === 'balances' && id === 'reconcile-account-modal' && typeof DesktopBridge.renderTrayBalancesPopup === 'function') {
+      DesktopBridge.renderTrayBalancesPopup();
+    } else if (tMode === 'bills' && (id === 'transaction-modal' || id === 'recurring-bill-modal') && typeof DesktopBridge.renderTrayBillsPopup === 'function') {
+      DesktopBridge.renderTrayBillsPopup();
     }
   }
 }

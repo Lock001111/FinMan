@@ -14,6 +14,7 @@
   let lastDesktopCheckAt = 0;
   let cachedDesktopRelease = null;
   let lastInstallerPath = '';
+  let activeTrayMode = '';
   let lastUpdateState = {
     status: 'idle', // idle | checking | available | up_to_date | no_asset | downloading | launching | done | error
     progressPct: 0,
@@ -214,10 +215,14 @@
       if (typeof window === 'undefined' || !window.location || !window.location.search) return '';
       const params = new URLSearchParams(window.location.search);
       const mode = String(params.get('tray-mode') || '').trim().toLowerCase();
-      return ['quick-add', 'balances', 'update'].includes(mode) ? mode : '';
+      return ['standby', 'quick-add', 'balances', 'bills'].includes(mode) ? mode : '';
     } catch (_) {
       return '';
     }
+  }
+
+  function getActiveTrayMode() {
+    return activeTrayMode || getTrayPopupMode();
   }
 
   async function syncWindowTheme(isDark) {
@@ -451,7 +456,8 @@
             error: ''
           });
           if (fromTray && isTauriDesktopRuntime()) {
-            await openTrayPopup('update');
+            await showMainWindow();
+            openDesktopUpdateModal();
           } else if (silent && isTauriDesktopRuntime()) {
             sendDesktopNotification(
               `FinTrack ${info.tagName} Tersedia`,
@@ -467,7 +473,8 @@
             error: ''
           });
           if (fromTray && isTauriDesktopRuntime()) {
-            await openTrayPopup('update');
+            await showMainWindow();
+            openDesktopUpdateModal();
           } else if (!silent) {
             openDesktopUpdateModal();
           }
@@ -708,7 +715,7 @@
       } else if (st.downloadedBytes > 0) {
         progressDetail.textContent = `${formatBytes(st.downloadedBytes)} diunduh`;
       } else {
-        progressDetail.textContent = st.status === 'launching' ? 'Meminta izin Administrator (UAC)...' : 'Menyiapkan unduhan...';
+        progressDetail.textContent = st.status === 'launching' ? 'Menjalankan pembaruan senyap...' : 'Menyiapkan unduhan...';
       }
     }
 
@@ -881,6 +888,7 @@
 
   let trayBalancesShowAll = false;
   let trayBalancesPrivacy = false;
+  let trayBillsPrivacy = false;
 
   function renderTrayBalancesPopup() {
     const listEl = document.getElementById('tray-balances-list');
@@ -924,25 +932,247 @@
 
     const visibleAccs = accList.filter(a => !a.isArchived && (trayBalancesShowAll || (a.showOnDashboard ?? true)));
     if (visibleAccs.length === 0) {
-      listEl.innerHTML = '<div class="py-8 text-center text-xs text-slate-400">Tidak ada sumber dana aktif yang ditampilkan.</div>';
+      listEl.innerHTML = `<div class="py-6 text-center text-xs text-slate-400">Tidak ada sumber dana aktif yang dipilih untuk tampil di dashboard. Aktifkan melalui menu Pengaturan.</div>`;
     } else {
       listEl.innerHTML = visibleAccs.map(a => {
-        const val = balMap[a.id] || 0;
-        const hidden = trayBalancesPrivacy;
+        const bal = balMap[a.id] || 0;
+        const balanceDisplay = trayBalancesPrivacy ? 'Rp ••••••' : fmt(bal);
         return `
-          <div class="flex items-center justify-between gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+          <div class="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-100">
             <div class="min-w-0">
               <div class="text-sm font-semibold text-slate-800 truncate">${esc(a.name)}</div>
-              <div class="text-[11px] text-slate-500">${esc(a.type || 'Rekening')}</div>
+              <div class="text-xs text-slate-400">${esc(a.type)}</div>
             </div>
-            <div class="text-sm font-bold tabular-nums whitespace-nowrap shrink-0 ${val >= 0 ? 'text-slate-900' : 'text-rose-600'}">
-              ${hidden ? 'Rp ••••••' : fmt(val)}
+            <div class="flex items-center gap-2 shrink-0">
+              <div class="text-sm font-bold ${bal >= 0 ? 'text-slate-800' : 'text-rose-600'}">
+                ${balanceDisplay}
+              </div>
+              <button type="button" onclick="openReconcileModal('${esc(a.id)}')" data-tooltip="Rekonsiliasi saldo" aria-label="Rekonsiliasi saldo" class="w-7 h-7 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 transition shrink-0">
+                <i data-lucide="scale" class="w-3.5 h-3.5"></i>
+              </button>
             </div>
           </div>
         `;
       }).join('');
     }
-    if (typeof lucide !== 'undefined') lucide.createIcons();
+    if (typeof lucide !== 'undefined') lucide.createIcons({ root: document.getElementById('tray-balances-panel') });
+  }
+
+  function renderTrayBillsPopup() {
+    const listEl = document.getElementById('tray-bills-list');
+    const totalEl = document.getElementById('tray-bills-total-due');
+    const subEl = document.getElementById('tray-bills-count-sub');
+    const privIcon = document.getElementById('icon-tray-bills-privacy');
+    if (!listEl) return;
+
+    reloadCoreStateFromLocalStorage();
+    const recList = (typeof recurringBills !== 'undefined' && Array.isArray(recurringBills)) ? recurringBills : [];
+    const catList = (typeof categories !== 'undefined' && Array.isArray(categories)) ? categories : [];
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const activeMonthStr = typeof getCurrentReportingMonthStr === 'function'
+      ? getCurrentReportingMonthStr()
+      : `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+    const fmt = (n) => (typeof formatCurrency === 'function' ? formatCurrency(n) : `Rp ${Math.round(n).toLocaleString('id-ID')}`);
+    const esc = (s) => (typeof escapeHtml === 'function' ? escapeHtml(String(s || '')) : String(s || ''));
+    const parseDt = (s) => (typeof parseLocalDate === 'function' ? parseLocalDate(s) : new Date(`${s}T00:00:00`));
+
+    let items = recList.map(item => {
+      const resolved = typeof resolveRecurringCycleInfo === 'function'
+        ? resolveRecurringCycleInfo(item)
+        : {
+            validityDays: Number(item.validityDays) || 28,
+            cycleType: item.cycleType || 'monthly',
+            dueDay: Number(item.dueDay) || 1,
+            cycleInterval: Number(item.cycleInterval) || 1,
+            dueMonth: Number(item.dueMonth) || 1
+          };
+      const dueDateStr = item.customDueDate || (typeof calcDueDateStr === 'function'
+        ? calcDueDateStr(item.lastPaidDate, resolved.validityDays, resolved.cycleType, resolved.dueDay, resolved.cycleInterval, resolved.dueMonth)
+        : '');
+      const dueDate = parseDt(dueDateStr || new Date().toISOString().slice(0, 10));
+      const diffDays = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
+      const catName = catList.find(c => c.id === item.categoryId)?.name || 'Kategori';
+      return {
+        ...item,
+        ...resolved,
+        dueDate,
+        dueDateStr,
+        diffDays,
+        catName
+      };
+    });
+
+    // Tampilkan tagihan terlambat (belum dibayar) + yang jatuh tempo pada periode bulan berjalan
+    items = items.filter(it => {
+      if (it.diffDays < 0) return true;
+      if (typeof isDateInReportingPeriod === 'function' && it.dueDateStr) {
+        return isDateInReportingPeriod(it.dueDateStr, activeMonthStr);
+      }
+      return String(it.dueDateStr || '').startsWith(activeMonthStr);
+    }).sort((a, b) => a.diffDays - b.diffDays);
+
+    const totalDue = items.reduce((s, it) => s + (parseFloat(it.amount) || 0), 0);
+    if (totalEl) totalEl.textContent = trayBillsPrivacy ? 'Rp ••••••' : fmt(totalDue);
+    if (subEl) subEl.textContent = `${items.length} tagihan belum terbayar periode ini`;
+    if (privIcon) privIcon.setAttribute('data-lucide', trayBillsPrivacy ? 'eye-off' : 'eye');
+
+    if (items.length === 0) {
+      listEl.innerHTML = `
+        <div class="py-10 px-4 text-center space-y-2 border border-dashed border-slate-200 rounded-xl bg-slate-50/70">
+          <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center mx-auto">
+            <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+          </div>
+          <div class="text-sm font-bold text-slate-800">Semua tagihan bulan ini lunas</div>
+          <div class="text-xs text-slate-500">Tidak ada tagihan terlambat atau jatuh tempo pada periode ini.</div>
+        </div>
+      `;
+    } else {
+      const mShortList = (typeof monthShortID !== 'undefined' && Array.isArray(monthShortID))
+        ? monthShortID
+        : ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+      listEl.innerHTML = items.map(item => {
+        let badgeClass = 'bg-slate-100 text-slate-700 border-slate-200';
+        let statusText = `Sisa ${item.diffDays} Hari`;
+        if (item.diffDays < 0) {
+          badgeClass = 'bg-rose-100 text-rose-800 border-rose-300 animate-pulse font-extrabold';
+          statusText = `Lewat ${Math.abs(item.diffDays)} Hari!`;
+        } else if (item.diffDays === 0) {
+          badgeClass = 'bg-rose-100 text-rose-800 border-rose-300 font-extrabold';
+          statusText = 'Jatuh Tempo Hari Ini!';
+        } else if (item.diffDays <= 3) {
+          badgeClass = 'bg-amber-100 text-amber-800 border-amber-300 font-bold';
+          statusText = `Segera! Sisa ${item.diffDays} Hari`;
+        }
+
+        let cycleBadgeHtml = '';
+        if (item.cycleType === 'once') {
+          cycleBadgeHtml = `<span class="bg-sky-50 text-sky-800 border border-sky-200 px-2 py-0.5 rounded-md font-bold text-[10px] inline-flex items-center gap-1"><i data-lucide="calendar-check-2" class="w-2.5 h-2.5 text-sky-600"></i><span>1 Kali Saja</span></span>`;
+        } else if (item.cycleType === 'yearly') {
+          const mShort = mShortList[(item.dueMonth || 1) - 1] || 'Jan';
+          const yearlyText = item.cycleInterval > 1
+            ? `Setiap ${item.cycleInterval} Tahun: ${item.dueDay} ${mShort}`
+            : `Tahunan: Setiap ${item.dueDay} ${mShort}`;
+          cycleBadgeHtml = `<span class="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md font-bold text-[10px] inline-flex items-center gap-1"><i data-lucide="calendar-check" class="w-2.5 h-2.5 text-emerald-600"></i><span>${yearlyText}</span></span>`;
+        } else if (item.cycleType === 'monthly') {
+          const monthlyText = item.cycleInterval > 1
+            ? `Setiap ${item.cycleInterval} Bulan: Tgl ${item.dueDay}`
+            : `Bulanan: Setiap Tgl ${item.dueDay}`;
+          cycleBadgeHtml = `<span class="bg-indigo-50 text-indigo-800 border border-indigo-200 px-2 py-0.5 rounded-md font-bold text-[10px] inline-flex items-center gap-1"><i data-lucide="calendar" class="w-2.5 h-2.5 text-indigo-600"></i><span>${monthlyText}</span></span>`;
+        } else {
+          cycleBadgeHtml = `<span class="bg-amber-50 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-md font-bold text-[10px] inline-flex items-center gap-1"><i data-lucide="clock" class="w-2.5 h-2.5 text-amber-600"></i><span>Siklus: ${item.validityDays || 28} Hari</span></span>`;
+        }
+
+        const daysSinceLastPaid = item.lastPaidDate
+          ? Math.round((today.getTime() - parseDt(item.lastPaidDate).getTime()) / 86400000)
+          : null;
+        const isRecentlyPaidCycle = daysSinceLastPaid !== null && daysSinceLastPaid >= 0 && daysSinceLastPaid <= 7 && item.diffDays > 0 && item.lastPaidDueDate !== item.dueDateStr;
+        const lastPaidFormatted = item.lastPaidDate
+          ? parseDt(item.lastPaidDate).toLocaleDateString('id-ID', { dateStyle: 'medium' })
+          : '';
+        const amountText = trayBillsPrivacy ? 'Rp ••••••' : fmt(item.amount);
+        const cardToneCls = isRecentlyPaidCycle
+          ? 'bg-emerald-50/70 border-emerald-300'
+          : (item.diffDays <= 0
+              ? 'bg-rose-50/80 border-rose-300'
+              : (item.diffDays <= 3
+                  ? 'bg-amber-50/80 border-amber-300'
+                  : 'bg-slate-50 border-slate-200'));
+
+        return `
+          <div class="p-4 ${cardToneCls} border rounded-xl flex flex-col justify-between space-y-3">
+            <div>
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0 flex-1">
+                  <h4 class="font-bold text-slate-900 text-sm truncate">${esc(item.name)}</h4>
+                  <div class="text-[11px] text-slate-500 flex items-center gap-1.5 mt-1 flex-wrap">
+                    <span class="font-semibold text-slate-700">${esc(item.catName)}</span>
+                    <span class="text-slate-300">•</span>
+                    <span class="bg-white text-emerald-800 border border-slate-200 px-1.5 py-0.5 rounded-md font-semibold text-[10px] inline-flex items-center gap-1">
+                      <i data-lucide="tag" class="w-3 h-3 text-emerald-600"></i>
+                      <span>${esc(item.subcategory || 'Tanpa Subkategori')}</span>
+                    </span>
+                    <span class="text-slate-300">•</span>
+                    ${cycleBadgeHtml}
+                  </div>
+                </div>
+                <div class="flex flex-col items-end gap-1 shrink-0">
+                  ${isRecentlyPaidCycle ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-100 text-emerald-800 border-emerald-300 inline-flex items-center gap-1"><i data-lucide="check-circle-2" class="w-3 h-3 text-emerald-700"></i><span>Terbayar</span></span>` : ''}
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeClass}">${statusText}</span>
+                </div>
+              </div>
+              <div class="flex justify-between items-baseline mt-2.5 text-xs gap-2 flex-wrap">
+                <span class="font-extrabold text-slate-900 text-sm">${amountText}</span>
+                <span class="text-[11px] text-slate-500 font-medium">Jatuh Tempo: <strong>${item.dueDate.toLocaleDateString('id-ID', { dateStyle: 'medium' })}</strong></span>
+              </div>
+              ${item.lastPaidDate ? `
+                <div class="mt-1.5 text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
+                  <i data-lucide="calendar-check" class="w-3.5 h-3.5 shrink-0"></i>
+                  <span>Terakhir dibayar: ${esc(lastPaidFormatted)}${daysSinceLastPaid === 0 ? ' (Diperbarui ke siklus berikutnya)' : ''}</span>
+                </div>
+              ` : ''}
+            </div>
+            <div class="flex items-center justify-between pt-2.5 border-t border-slate-200/70 text-xs">
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="toggleRecurringNotification('${esc(item.id)}', event); DesktopBridge?.renderTrayBillsPopup()" data-tooltip="${item.notify ? 'Nonaktifkan notifikasi pengingat' : 'Aktifkan notifikasi pengingat'}" aria-label="${item.notify ? 'Notifikasi Aktif' : 'Notifikasi Nonaktif'}" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border transition shrink-0 ${
+                  item.notify
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    : 'border-slate-200 bg-white text-slate-400 hover:bg-slate-100 hover:text-slate-600'
+                }">
+                  <i data-lucide="${item.notify ? 'bell' : 'bell-off'}" class="w-4 h-4"></i>
+                </button>
+                <button type="button" onclick="openRecurringModal('${esc(item.id)}')" data-tooltip="Ubah pengingat tagihan" aria-label="Ubah pengingat tagihan" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 transition shrink-0">
+                  <i data-lucide="edit-3" class="w-4 h-4"></i>
+                </button>
+                <button type="button" onclick="deleteRecurringBill('${esc(item.id)}')" data-tooltip="Hapus pengingat tagihan" aria-label="Hapus pengingat tagihan" class="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition shrink-0">
+                  <i data-lucide="trash-2" class="w-4 h-4"></i>
+                </button>
+              </div>
+              <button type="button" onclick="payRecurringBillQuick('${esc(item.id)}')" class="h-8 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg font-semibold text-[11px] transition shadow-2xs inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0">
+                <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                <span>Bayar</span>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+    if (typeof lucide !== 'undefined') lucide.createIcons({ root: document.getElementById('tray-bills-panel') });
+  }
+
+  function showTrayView(mode, darkMode) {
+    const cleanMode = ['quick-add', 'balances', 'bills'].includes(mode) ? mode : 'standby';
+    activeTrayMode = cleanMode;
+
+    if (typeof closeAllOpenModals === 'function') closeAllOpenModals();
+    if (typeof closeInAppNumpad === 'function') closeInAppNumpad();
+
+    const modeClasses = ['ft-tray-standby', 'ft-tray-quick-add', 'ft-tray-balances', 'ft-tray-bills'];
+    document.documentElement.classList.add('ft-tray-popup');
+    document.documentElement.classList.remove(...modeClasses);
+    document.documentElement.classList.add(`ft-tray-${cleanMode}`);
+    if (document.body) {
+      document.body.classList.add('ft-tray-popup');
+      document.body.classList.remove(...modeClasses);
+      document.body.classList.add(`ft-tray-${cleanMode}`);
+    }
+    if (typeof darkMode === 'boolean') {
+      document.documentElement.classList.toggle('dark', darkMode);
+    }
+
+    reloadCoreStateFromLocalStorage();
+    if (typeof populateDropdowns === 'function') populateDropdowns();
+
+    if (cleanMode === 'quick-add') {
+      if (typeof openTransactionModal === 'function') openTransactionModal();
+      if (typeof lucide !== 'undefined') lucide.createIcons({ root: document.getElementById('transaction-modal') });
+    } else if (cleanMode === 'balances') {
+      renderTrayBalancesPopup();
+    } else if (cleanMode === 'bills') {
+      renderTrayBillsPopup();
+    }
   }
 
   function toggleTrayBalancesPrivacy() {
@@ -955,8 +1185,14 @@
     renderTrayBalancesPopup();
   }
 
+  function toggleTrayBillsPrivacy() {
+    trayBillsPrivacy = !trayBillsPrivacy;
+    renderTrayBillsPopup();
+  }
+
   async function init() {
     const trayMode = getTrayPopupMode();
+    activeTrayMode = trayMode;
     if (!isTauriDesktopRuntime()) {
       renderDesktopSettingsUI();
       return;
@@ -994,6 +1230,20 @@
           });
         } catch (_) {}
         try {
+          await listen('fintrack-tray-show-view', (event) => {
+            if (!trayMode) return;
+            const p = event?.payload || {};
+            showTrayView(String(p.mode || 'standby'), p.darkMode);
+          });
+        } catch (_) {}
+        try {
+          await listen('fintrack-open-update-modal', () => {
+            if (trayMode) return;
+            openDesktopUpdateModal();
+            checkDesktopGithubRelease(getDesktopRepoSlug(), { bypassCooldown: true });
+          });
+        } catch (_) {}
+        try {
           await listen('fintrack-tray-open-settings', () => {
             if (trayMode) return;
             if (typeof closeAllOpenModals === 'function') closeAllOpenModals();
@@ -1020,8 +1270,11 @@
         try {
           await listen('fintrack-data-changed', () => {
             reloadCoreStateFromLocalStorage();
-            if (trayMode === 'balances') {
+            const curTray = getActiveTrayMode();
+            if (curTray === 'balances') {
               renderTrayBalancesPopup();
+            } else if (curTray === 'bills') {
+              renderTrayBillsPopup();
             } else if (!trayMode) {
               if (typeof renderAll === 'function') renderAll();
               if (typeof scheduleCloudAutoPush === 'function') scheduleCloudAutoPush();
@@ -1038,34 +1291,10 @@
       }
     }
 
-    // Sync custom titlebar maximize icon & double-click drag behavior
-    try {
-      const tb = document.getElementById('ft-desktop-titlebar');
-      if (tb && !tb.dataset.wired) {
-        tb.dataset.wired = '1';
-        winIsMaximized().then(syncTitlebarMaxIcon);
-        window.addEventListener('resize', () => {
-          winIsMaximized().then(syncTitlebarMaxIcon);
-        });
+    if (trayMode) {
+      if (trayMode !== 'standby') {
+        showTrayView(trayMode, isDarkNow);
       }
-    } catch (_) {}
-
-    if (trayMode === 'quick-add') {
-      if (typeof openTransactionModal === 'function') {
-        openTransactionModal();
-      }
-      if (typeof lucide !== 'undefined') lucide.createIcons();
-      return;
-    }
-
-    if (trayMode === 'balances') {
-      renderTrayBalancesPopup();
-      return;
-    }
-
-    if (trayMode === 'update') {
-      openDesktopUpdateModal();
-      checkDesktopGithubRelease(getDesktopRepoSlug(), { bypassCooldown: true });
       return;
     }
 
@@ -1081,6 +1310,8 @@
   const api = {
     isTauriDesktopRuntime,
     getTrayPopupMode,
+    getActiveTrayMode,
+    showTrayView,
     getDesktopInfo,
     getAutostartEnabled,
     setAutostartEnabled,
@@ -1111,8 +1342,10 @@
     openDesktopUpdateModal,
     renderDesktopSettingsUI,
     renderTrayBalancesPopup,
+    renderTrayBillsPopup,
     toggleTrayBalancesPrivacy,
     toggleTrayBalancesShowAll,
+    toggleTrayBillsPrivacy,
     handleDesktopAutostartToggle,
     handleDesktopMinimizeToTrayToggle,
     handleDesktopRunAsAdmin,

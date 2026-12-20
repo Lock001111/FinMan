@@ -2693,6 +2693,9 @@ function executeReconcileAccount(e) {
   persistState(true);
   closeModal('reconcile-account-modal');
   renderAll();
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.getActiveTrayMode?.() === 'balances') {
+    DesktopBridge.renderTrayBalancesPopup();
+  }
   showAppToast(
     isMatched ? 'Audit Saldo Tercatat' : 'Rekonsiliasi Saldo Berhasil',
     isMatched

@@ -1645,6 +1645,9 @@ function saveRecurringBill(e) {
   closeModal('recurring-bill-modal');
   renderRecurringBillsWidget();
   if (typeof renderSubscriptionTrackerCard === 'function') renderSubscriptionTrackerCard();
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.getActiveTrayMode?.() === 'bills') {
+    DesktopBridge.renderTrayBillsPopup();
+  }
   if (needsPermissionPrompt) {
     Notification.requestPermission()
       .then(() => checkDueRecurringNotifications({ forceBillId: savedId }))
@@ -2033,6 +2036,9 @@ async function deleteRecurringBill(id) {
     persistState(true);
     renderRecurringBillsWidget();
     if (typeof renderSubscriptionTrackerCard === 'function') renderSubscriptionTrackerCard();
+    if (typeof DesktopBridge !== 'undefined' && DesktopBridge.getActiveTrayMode?.() === 'bills') {
+      DesktopBridge.renderTrayBillsPopup();
+    }
   }
 }
 
