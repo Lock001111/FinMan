@@ -1470,35 +1470,81 @@ function updateDefaultTxPreferences(changedField = '') {
 }
 
 // --- REPOSITORY PERSISTENCE ---
+const lastPersistedJsonMap = new Map();
+let pendingSnapshotWriteTimer = null;
+
+function setLocalStorageIfChanged(key, value) {
+  const nextJson = JSON.stringify(value);
+  if (lastPersistedJsonMap.get(key) === nextJson) return false;
+  localStorage.setItem(key, nextJson);
+  lastPersistedJsonMap.set(key, nextJson);
+  return true;
+}
+
+function flushPendingSnapshotWrite() {
+  if (pendingSnapshotWriteTimer) {
+    clearTimeout(pendingSnapshotWriteTimer);
+    pendingSnapshotWriteTimer = null;
+  }
+  try {
+    setLocalStorageIfChanged('vf_backup_snapshots', backupSnapshots);
+  } catch (_) {}
+}
+
 function persistState(triggerAutoBackup = true) {
+  let primaryChanged = false;
   const savePrimaryData = () => {
-    localStorage.setItem('vf_idr_accounts', JSON.stringify(accounts));
-    localStorage.setItem('vf_idr_categories', JSON.stringify(categories));
-    localStorage.setItem('vf_idr_transactions', JSON.stringify(transactions));
-    localStorage.setItem('vf_idr_budgets', JSON.stringify(budgets));
-    localStorage.setItem('vf_budget_history', JSON.stringify(budgetHistory));
-    localStorage.setItem('vf_backup_config', JSON.stringify(backupConfig));
-    localStorage.setItem('vf_nw_hidden', JSON.stringify(isNetWorthHidden));
-    localStorage.setItem('vf_bills_hidden', JSON.stringify(isBillsHidden));
-    localStorage.setItem('vf_dash_privacy', JSON.stringify(dashPrivacy));
-    localStorage.setItem('vf_tx_prefs', JSON.stringify(txPreferences));
-    localStorage.setItem('vf_fs_backup_config', JSON.stringify(fsBackupConfig));
-    localStorage.setItem('vf_recurring_bills', JSON.stringify(recurringBills));
-    localStorage.setItem('vf_custom_parameters', JSON.stringify(customParameters));
-    localStorage.setItem('vf_savings_goals', JSON.stringify(savingsGoals));
-    localStorage.setItem('vf_tx_templates', JSON.stringify(txTemplates));
-    localStorage.setItem('vf_investment_assets', JSON.stringify(investmentAssets));
-    localStorage.setItem('vf_deleted_transactions', JSON.stringify(deletedTransactions));
-    localStorage.setItem('vf_reconcile_logs', JSON.stringify(reconcileLogs));
-    localStorage.setItem('vf_tx_edit_logs', JSON.stringify(txEditLogs));
-    localStorage.setItem('vf_settings_logs', JSON.stringify(settingsLogs));
-    localStorage.setItem('vf_exclusion_config', JSON.stringify(exclusionConfig));
-    localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs));
+    const entries = [
+      ['vf_idr_accounts', accounts],
+      ['vf_idr_categories', categories],
+      ['vf_idr_transactions', transactions],
+      ['vf_idr_budgets', budgets],
+      ['vf_budget_history', budgetHistory],
+      ['vf_backup_config', backupConfig],
+      ['vf_nw_hidden', isNetWorthHidden],
+      ['vf_bills_hidden', isBillsHidden],
+      ['vf_dash_privacy', dashPrivacy],
+      ['vf_tx_prefs', txPreferences],
+      ['vf_fs_backup_config', fsBackupConfig],
+      ['vf_recurring_bills', recurringBills],
+      ['vf_custom_parameters', customParameters],
+      ['vf_savings_goals', savingsGoals],
+      ['vf_tx_templates', txTemplates],
+      ['vf_investment_assets', investmentAssets],
+      ['vf_deleted_transactions', deletedTransactions],
+      ['vf_reconcile_logs', reconcileLogs],
+      ['vf_tx_edit_logs', txEditLogs],
+      ['vf_settings_logs', settingsLogs],
+      ['vf_exclusion_config', exclusionConfig],
+      ['vf_ui_prefs', uiPrefs]
+    ];
+    for (let i = 0; i < entries.length; i++) {
+      if (setLocalStorageIfChanged(entries[i][0], entries[i][1])) {
+        primaryChanged = true;
+      }
+    }
   };
 
   try {
     savePrimaryData();
-    localStorage.setItem('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+    // Defer heavy backupSnapshots flush slightly so UI updates immediately
+    if (pendingSnapshotWriteTimer) clearTimeout(pendingSnapshotWriteTimer);
+    pendingSnapshotWriteTimer = setTimeout(() => {
+      pendingSnapshotWriteTimer = null;
+      try {
+        setLocalStorageIfChanged('vf_backup_snapshots', backupSnapshots);
+      } catch (snapErr) {
+        console.warn('localStorage penuh saat menyimpan snapshot:', snapErr);
+        while (backupSnapshots.length > 0) {
+          backupSnapshots.pop();
+          try {
+            localStorage.setItem('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+            lastPersistedJsonMap.set('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+            break;
+          } catch (_) {}
+        }
+      }
+    }, 120);
   } catch (err) {
     // Jika kuota localStorage penuh karena snapshot menumpuk, pangkas snapshot lama agar data utama tetap tersimpan
     console.warn('localStorage penuh, memangkas snapshot lama:', err);
@@ -1506,12 +1552,13 @@ function persistState(triggerAutoBackup = true) {
       backupSnapshots.pop();
       try {
         savePrimaryData();
-        localStorage.setItem('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+        setLocalStorageIfChanged('vf_backup_snapshots', backupSnapshots);
         break;
       } catch (retryErr) {
         if (backupSnapshots.length === 0) {
           try {
             localStorage.removeItem('vf_backup_snapshots');
+            lastPersistedJsonMap.delete('vf_backup_snapshots');
             savePrimaryData();
           } catch (finalErr) {
             console.error('Gagal menyimpan ke localStorage:', finalErr);
@@ -1521,8 +1568,15 @@ function persistState(triggerAutoBackup = true) {
     }
   }
 
+  if (primaryChanged && typeof window !== 'undefined') {
+    window.__ftDataEpoch = (window.__ftDataEpoch || 0) + 1;
+  }
+
   if (typeof NativeBridge !== 'undefined') {
     NativeBridge.scheduleWidgetSync(400);
+  }
+  if (primaryChanged && typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.scheduleNotifyDataChanged === 'function') {
+    DesktopBridge.scheduleNotifyDataChanged(200);
   }
 
   if (triggerAutoBackup) {

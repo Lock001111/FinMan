@@ -139,6 +139,10 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
     'open_external_url',
     'open_tray_popup',
     'close_current_window',
+    'win_minimize',
+    'win_toggle_maximize',
+    'win_is_maximized',
+    'win_close',
     'notify_main_data_changed',
     'show_main_window'
   ];
@@ -148,9 +152,13 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
     assert.ok(buildRs.includes(`"${cmd}"`), `build.rs AppManifest missing command: ${cmd}`);
     assert.ok(cap.permissions.includes(perm), `capabilities/default.json missing ${perm}`);
   }
-  assert.ok(cap.windows.includes('quick-add') && cap.windows.includes('balances') && cap.windows.includes('update'));
+  assert.ok(cap.windows.includes('tray-popup') && cap.windows.includes('update'));
+  assert.ok(cap.permissions.includes('core:window:allow-start-dragging'));
+  assert.ok(fs.existsSync(path.join(rootDir, 'tray-popup.html')), 'Standalone tray-popup.html must exist');
   assert.equal(tauriConf.bundle?.windows?.nsis?.installerIcon, 'icons/icon.ico');
   assert.ok(rs.includes('PredefinedMenuItem::separator'), 'Tray menu must include separator before Exit');
+  assert.ok(rs.includes('"Lihat Tagihan"'), 'Tray menu must include Lihat Tagihan item');
+  assert.ok(rs.includes('.decorations(false)'), 'Windows must use custom emerald/dark frameless title bar');
   assert.ok(rs.includes('TrayIconEvent::DoubleClick'), 'Tray must open main window on double-click');
   assert.ok(!rs.includes('"Buka FinTrack"'), 'Tray must not include Buka FinTrack item');
   assert.ok(rs.includes('DwmSetWindowAttribute'), 'Must sync Windows title bar color via DWM');

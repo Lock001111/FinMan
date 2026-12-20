@@ -7,12 +7,14 @@ use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
     webview::NewWindowResponse,
-    AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, LogicalSize, Manager, Theme, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartManagerExt};
 use tauri_plugin_opener::OpenerExt;
 
 const MAIN_WINDOW_LABEL: &str = "main";
+const TRAY_POPUP_LABEL: &str = "tray-popup";
 const APP_NAME: &str = "FinTrack";
 const INSTALLER_FILE_PREFIX: &str = "FinTrack";
 const AUTOSTART_ARG: &str = "--autostart";
@@ -211,16 +213,22 @@ fn apply_window_titlebar_theme(window: &WebviewWindow, dark: bool) {
     apply_windows_dwm_titlebar(window, dark);
 }
 
-fn build_app_webview_url(query: Option<&str>) -> Result<WebviewUrl, String> {
+fn build_page_webview_url(page: &str, query: Option<&str>) -> Result<WebviewUrl, String> {
     if cfg!(dev) {
         let rel = match query {
-            Some(q) if !q.is_empty() => format!("index.html?{q}"),
-            _ => "index.html".to_string(),
+            Some(q) if !q.is_empty() => format!("{page}?{q}"),
+            _ => page.to_string(),
         };
         Ok(WebviewUrl::App(rel.into()))
     } else {
+        let path_part = if page == "index.html" {
+            String::new()
+        } else {
+            page.to_string()
+        };
         let full = match query {
-            Some(q) if !q.is_empty() => format!("http://localhost:{LOCALHOST_PORT}/?{q}"),
+            Some(q) if !q.is_empty() => format!("http://localhost:{LOCALHOST_PORT}/{path_part}?{q}"),
+            _ if !path_part.is_empty() => format!("http://localhost:{LOCALHOST_PORT}/{path_part}"),
             _ => format!("http://localhost:{LOCALHOST_PORT}"),
         };
         let parsed = tauri::Url::parse(&full).map_err(|e| format!("URL localhost tidak valid: {e}"))?;
@@ -228,60 +236,41 @@ fn build_app_webview_url(query: Option<&str>) -> Result<WebviewUrl, String> {
     }
 }
 
-fn open_or_focus_popup_window(app: &AppHandle, kind: &str) -> Result<(), String> {
-    let (label, title, width, height, min_w, min_h, query) = match kind {
-        "quick-add" => (
-            "quick-add",
-            "Catat Transaksi — FinTrack",
-            700.0,
-            620.0,
-            440.0,
-            500.0,
-            "tray-mode=quick-add",
-        ),
-        "balances" => (
-            "balances",
-            "Saldo Sumber Dana — FinTrack",
-            440.0,
-            540.0,
-            360.0,
-            380.0,
-            "tray-mode=balances",
-        ),
-        "update" => (
-            "update",
-            "Pembaruan FinTrack",
-            560.0,
-            520.0,
-            420.0,
-            380.0,
-            "tray-mode=update",
-        ),
-        _ => return Err("Jenis jendela pop-up tidak dikenal.".to_string()),
-    };
+fn build_app_webview_url(query: Option<&str>) -> Result<WebviewUrl, String> {
+    build_page_webview_url("index.html", query)
+}
 
-    if let Some(existing) = app.get_webview_window(label) {
-        let _ = existing.unminimize();
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        if kind == "balances" {
-            let _ = existing.emit("fintrack-data-changed", ());
-        }
-        return Ok(());
+fn tray_popup_spec(kind: &str) -> (&'static str, f64, f64, f64, f64) {
+    match kind {
+        "balances" => ("Saldo Sumber Dana — FinTrack", 460.0, 560.0, 360.0, 380.0),
+        "bills" => ("Tagihan Bulan Ini — FinTrack", 460.0, 540.0, 360.0, 360.0),
+        _ => ("Catat Transaksi — FinTrack", 540.0, 610.0, 420.0, 480.0),
+    }
+}
+
+fn ensure_tray_popup_window(app: &AppHandle, initial_mode: &str, visible: bool) -> Result<WebviewWindow, String> {
+    if let Some(existing) = app.get_webview_window(TRAY_POPUP_LABEL) {
+        return Ok(existing);
     }
 
-    let url = build_app_webview_url(Some(query))?;
+    let (title, width, height, min_w, min_h) = tray_popup_spec(initial_mode);
+    let url = build_page_webview_url("tray-popup.html", Some(&format!("mode={initial_mode}")))?;
     let dark_mode = app
         .try_state::<DesktopRuntimeState>()
         .map(|s| *s.dark_mode.lock().unwrap_or_else(|e| e.into_inner()))
         .unwrap_or(false);
     let opener_handle = app.clone();
 
-    let mut builder = WebviewWindowBuilder::new(app, label, url)
+    let mut builder = WebviewWindowBuilder::new(app, TRAY_POPUP_LABEL, url)
         .title(title)
         .inner_size(width, height)
         .min_inner_size(min_w, min_h)
         .center()
+        .decorations(false)
+        .shadow(true)
+        .resizable(true)
+        .visible(visible)
+        .always_on_top(false)
         .theme(Some(if dark_mode { Theme::Dark } else { Theme::Light }))
         .disable_drag_drop_handler()
         .on_new_window(move |target_url, _features| {
@@ -301,7 +290,91 @@ fn open_or_focus_popup_window(app: &AppHandle, kind: &str) -> Result<(), String>
 
     let win = builder
         .build()
-        .map_err(|e| format!("Gagal membuka jendela {label}: {e}"))?;
+        .map_err(|e| format!("Gagal menyiapkan jendela tray popup: {e}"))?;
+    apply_window_titlebar_theme(&win, dark_mode);
+    Ok(win)
+}
+
+fn open_or_focus_popup_window(app: &AppHandle, kind: &str) -> Result<(), String> {
+    let dark_mode = app
+        .try_state::<DesktopRuntimeState>()
+        .map(|s| *s.dark_mode.lock().unwrap_or_else(|e| e.into_inner()))
+        .unwrap_or(false);
+
+    if matches!(kind, "quick-add" | "balances" | "bills") {
+        let (title, width, height, min_w, min_h) = tray_popup_spec(kind);
+        let existed = app.get_webview_window(TRAY_POPUP_LABEL).is_some();
+        let win = ensure_tray_popup_window(app, kind, false)?;
+        let _ = win.set_title(title);
+        let _ = win.set_min_size(Some(LogicalSize::new(min_w, min_h)));
+        let _ = win.set_size(LogicalSize::new(width, height));
+        let _ = win.center();
+        apply_window_titlebar_theme(&win, dark_mode);
+        let _ = win.emit(
+            "fintrack-tray-mode",
+            serde_json::json!({ "mode": kind, "darkMode": dark_mode }),
+        );
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        if !existed {
+            // Ensure initial mode arrives cleanly right after first boot too.
+            let win_clone = win.clone();
+            let mode_owned = kind.to_string();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(120));
+                let _ = win_clone.emit(
+                    "fintrack-tray-mode",
+                    serde_json::json!({ "mode": mode_owned, "darkMode": dark_mode }),
+                );
+            });
+        }
+        return Ok(());
+    }
+
+    if kind != "update" {
+        return Err("Jenis jendela pop-up tidak dikenal.".to_string());
+    }
+
+    if let Some(existing) = app.get_webview_window("update") {
+        apply_window_titlebar_theme(&existing, dark_mode);
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let url = build_app_webview_url(Some("tray-mode=update"))?;
+    let opener_handle = app.clone();
+
+    let mut builder = WebviewWindowBuilder::new(app, "update", url)
+        .title("Pembaruan FinTrack")
+        .inner_size(560.0, 520.0)
+        .min_inner_size(420.0, 380.0)
+        .center()
+        .decorations(false)
+        .shadow(true)
+        .resizable(true)
+        .theme(Some(if dark_mode { Theme::Dark } else { Theme::Light }))
+        .disable_drag_drop_handler()
+        .on_new_window(move |target_url, _features| {
+            if is_allowed_popup_url(&target_url) {
+                NewWindowResponse::Allow
+            } else {
+                if matches!(target_url.scheme(), "http" | "https") {
+                    let _ = opener_handle.opener().open_url(target_url.as_str(), None::<&str>);
+                }
+                NewWindowResponse::Deny
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon).map_err(|e| format!("Gagal memasang ikon jendela: {e}"))?;
+    }
+
+    let win = builder
+        .build()
+        .map_err(|e| format!("Gagal membuka jendela update: {e}"))?;
     apply_window_titlebar_theme(&win, dark_mode);
     let _ = win.set_focus();
     Ok(())
@@ -1030,11 +1103,12 @@ fn set_window_theme(
             dark_mode: dark,
         },
     );
-    for label in [MAIN_WINDOW_LABEL, "quick-add", "balances", "update"] {
+    for label in [MAIN_WINDOW_LABEL, TRAY_POPUP_LABEL, "update"] {
         if let Some(win) = app.get_webview_window(label) {
             apply_window_titlebar_theme(&win, dark);
         }
     }
+    let _ = app.emit("fintrack-theme-changed", serde_json::json!({ "darkMode": dark }));
     Ok(dark)
 }
 
@@ -1045,6 +1119,64 @@ fn open_tray_popup(app: AppHandle, kind: String) -> Result<(), String> {
 
 #[tauri::command]
 fn close_current_window(window: WebviewWindow) -> Result<(), String> {
+    if window.label() == TRAY_POPUP_LABEL || window.label() == "update" {
+        return window
+            .hide()
+            .map_err(|e| format!("Gagal menyembunyikan jendela: {e}"));
+    }
+    window
+        .close()
+        .map_err(|e| format!("Gagal menutup jendela: {e}"))
+}
+
+#[tauri::command]
+fn win_minimize(window: WebviewWindow) -> Result<(), String> {
+    window
+        .minimize()
+        .map_err(|e| format!("Gagal meminimalkan jendela: {e}"))
+}
+
+#[tauri::command]
+fn win_toggle_maximize(window: WebviewWindow) -> Result<bool, String> {
+    let is_max = window.is_maximized().unwrap_or(false);
+    if is_max {
+        window
+            .unmaximize()
+            .map_err(|e| format!("Gagal mengembalikan ukuran jendela: {e}"))?;
+        Ok(false)
+    } else {
+        window
+            .maximize()
+            .map_err(|e| format!("Gagal memaksimalkan jendela: {e}"))?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn win_is_maximized(window: WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(false)
+}
+
+#[tauri::command]
+fn win_close(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    if window.label() == TRAY_POPUP_LABEL || window.label() == "update" {
+        return window
+            .hide()
+            .map_err(|e| format!("Gagal menyembunyikan jendela: {e}"));
+    }
+    if window.label() == MAIN_WINDOW_LABEL {
+        let st = app.state::<DesktopRuntimeState>();
+        let is_exiting = *st.is_exiting.lock().unwrap_or_else(|e| e.into_inner());
+        let minimize_to_tray = *st.minimize_to_tray.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(maximized) = window.is_maximized() {
+            save_window_state(&app, &WindowState { maximized });
+        }
+        if !is_exiting && minimize_to_tray {
+            return window
+                .hide()
+                .map_err(|e| format!("Gagal menyembunyikan jendela: {e}"));
+        }
+    }
     window
         .close()
         .map_err(|e| format!("Gagal menutup jendela: {e}"))
@@ -1318,6 +1450,9 @@ pub fn run() {
             .inner_size(1200.0, 800.0)
             .min_inner_size(420.0, 560.0)
             .center()
+            .decorations(false)
+            .shadow(true)
+            .resizable(true)
             .theme(Some(if prefs.dark_mode { Theme::Dark } else { Theme::Light }))
             .visible(!started_hidden)
             .disable_drag_drop_handler()
@@ -1342,9 +1477,20 @@ pub fn run() {
                 let _ = window.maximize();
             }
 
+            // Pre-warm lightweight hidden tray-popup window on main thread in background so right-click tray opens instantly
+            let prewarm_app = app_handle.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(750));
+                let app_main = prewarm_app.clone();
+                let _ = prewarm_app.run_on_main_thread(move || {
+                    let _ = ensure_tray_popup_window(&app_main, "quick-add", false);
+                });
+            });
+
             // System Tray (buka aplikasi utama lewat klik 2x icon tray)
             let quick_add_item = MenuItem::with_id(app, "quick_add", "Catat Transaksi", true, None::<&str>)?;
             let balances_item = MenuItem::with_id(app, "balances", "Lihat Saldo", true, None::<&str>)?;
+            let bills_item = MenuItem::with_id(app, "bills", "Lihat Tagihan", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Pengaturan", true, None::<&str>)?;
             let check_update_item = MenuItem::with_id(app, "check_update", "Cek Update", true, None::<&str>)?;
             let exit_sep = PredefinedMenuItem::separator(app)?;
@@ -1354,6 +1500,7 @@ pub fn run() {
                 &[
                     &quick_add_item,
                     &balances_item,
+                    &bills_item,
                     &settings_item,
                     &check_update_item,
                     &exit_sep,
@@ -1371,6 +1518,9 @@ pub fn run() {
                     }
                     "balances" => {
                         let _ = open_or_focus_popup_window(app, "balances");
+                    }
+                    "bills" => {
+                        let _ = open_or_focus_popup_window(app, "bills");
                     }
                     "settings" => {
                         let was_visible = app
@@ -1422,7 +1572,19 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() != MAIN_WINDOW_LABEL {
+            let label = window.label();
+            if label == TRAY_POPUP_LABEL || label == "update" {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    let st = window.app_handle().state::<DesktopRuntimeState>();
+                    let is_exiting = *st.is_exiting.lock().unwrap_or_else(|e| e.into_inner());
+                    if !is_exiting {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+                return;
+            }
+            if label != MAIN_WINDOW_LABEL {
                 return;
             }
             match event {
@@ -1468,6 +1630,10 @@ pub fn run() {
             open_external_url,
             open_tray_popup,
             close_current_window,
+            win_minimize,
+            win_toggle_maximize,
+            win_is_maximized,
+            win_close,
             notify_main_data_changed,
             show_main_window
         ])

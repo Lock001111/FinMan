@@ -811,6 +811,50 @@
     await openDesktopExternalUrl(url);
   }
 
+  let notifyDataTimer = null;
+  function scheduleNotifyDataChanged(delayMs = 180) {
+    if (!isTauriDesktopRuntime()) return;
+    if (notifyDataTimer) clearTimeout(notifyDataTimer);
+    notifyDataTimer = setTimeout(() => {
+      notifyDataTimer = null;
+      notifyDataChanged();
+    }, Math.max(40, Number(delayMs) || 180));
+  }
+
+  async function winMinimize() {
+    if (!isTauriDesktopRuntime()) return;
+    try { await invokeDesktop('win_minimize'); } catch (_) {}
+  }
+
+  async function winToggleMaximize() {
+    if (!isTauriDesktopRuntime()) return false;
+    try {
+      const isMax = Boolean(await invokeDesktop('win_toggle_maximize'));
+      syncTitlebarMaxIcon(isMax);
+      return isMax;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function winIsMaximized() {
+    if (!isTauriDesktopRuntime()) return false;
+    try { return Boolean(await invokeDesktop('win_is_maximized')); } catch (_) { return false; }
+  }
+
+  async function winClose() {
+    if (!isTauriDesktopRuntime()) return;
+    try { await invokeDesktop('win_close'); } catch (_) {}
+  }
+
+  function syncTitlebarMaxIcon(isMax) {
+    const btn = document.getElementById('ft-tb-max-icon');
+    if (!btn) return;
+    btn.innerHTML = isMax
+      ? '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="3" y="1" width="8" height="8" rx="1"/><path d="M1 4v6a1 1 0 0 0 1 1h6"/></svg>'
+      : '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="1.5" width="9" height="9" rx="1"/></svg>';
+  }
+
   function reloadCoreStateFromLocalStorage() {
     try {
       const accRaw = localStorage.getItem('vf_idr_accounts');
@@ -821,12 +865,17 @@
       if (txRaw && typeof transactions !== 'undefined') transactions = JSON.parse(txRaw) || transactions;
       const recRaw = localStorage.getItem('vf_recurring_bills');
       if (recRaw && typeof recurringBills !== 'undefined') recurringBills = JSON.parse(recRaw) || recurringBills;
+      const logRaw = localStorage.getItem('vf_reconcile_logs');
+      if (logRaw && typeof reconcileLogs !== 'undefined') reconcileLogs = JSON.parse(logRaw) || reconcileLogs;
       const budRaw = localStorage.getItem('vf_idr_budgets');
       if (budRaw && typeof budgets !== 'undefined') budgets = JSON.parse(budRaw) || budgets;
       const tplRaw = localStorage.getItem('vf_tx_templates');
       if (tplRaw && typeof txTemplates !== 'undefined') txTemplates = JSON.parse(tplRaw) || txTemplates;
       const exclRaw = localStorage.getItem('vf_exclusion_config');
       if (exclRaw && typeof exclusionConfig !== 'undefined') exclusionConfig = JSON.parse(exclRaw) || exclusionConfig;
+      if (typeof window !== 'undefined') {
+        window.__ftDataEpoch = (window.__ftDataEpoch || 0) + 1;
+      }
     } catch (_) {}
   }
 
@@ -973,13 +1022,33 @@
             reloadCoreStateFromLocalStorage();
             if (trayMode === 'balances') {
               renderTrayBalancesPopup();
-            } else if (!trayMode && typeof renderAll === 'function') {
-              renderAll();
+            } else if (!trayMode) {
+              if (typeof renderAll === 'function') renderAll();
+              if (typeof scheduleCloudAutoPush === 'function') scheduleCloudAutoPush();
+            }
+          });
+        } catch (_) {}
+        try {
+          await listen('fintrack-theme-changed', (event) => {
+            if (typeof event?.payload?.darkMode === 'boolean') {
+              document.documentElement.classList.toggle('dark', event.payload.darkMode);
             }
           });
         } catch (_) {}
       }
     }
+
+    // Sync custom titlebar maximize icon & double-click drag behavior
+    try {
+      const tb = document.getElementById('ft-desktop-titlebar');
+      if (tb && !tb.dataset.wired) {
+        tb.dataset.wired = '1';
+        winIsMaximized().then(syncTitlebarMaxIcon);
+        window.addEventListener('resize', () => {
+          winIsMaximized().then(syncTitlebarMaxIcon);
+        });
+      }
+    } catch (_) {}
 
     if (trayMode === 'quick-add') {
       if (typeof openTransactionModal === 'function') {
@@ -1020,7 +1089,12 @@
     syncWindowTheme,
     openTrayPopup,
     closeCurrentWindow,
+    winMinimize,
+    winToggleMaximize,
+    winIsMaximized,
+    winClose,
     notifyDataChanged,
+    scheduleNotifyDataChanged,
     showMainWindow,
     checkDesktopGithubRelease,
     downloadAndInstallDesktopUpdate,

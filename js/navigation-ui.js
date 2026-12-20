@@ -369,6 +369,9 @@ function syncNavTabActiveClasses(activeTab) {
   });
 }
 
+const tabLastRenderedMeta = {};
+let deferredTabCloudSyncTimer = null;
+
 function switchTab(tabName, isBackNavigation = false) {
   if (!tabName) tabName = 'dashboard';
   if (currentActiveTab === tabName && !isBackNavigation) {
@@ -391,13 +394,6 @@ function switchTab(tabName, isBackNavigation = false) {
     tabScrollPositions[currentActiveTab] = window.scrollY || document.documentElement.scrollTop || 0;
   }
 
-  // Sinkronisasi Cloud terkoordinasi (refresh token bila perlu + upload pending + pull update)
-  if (typeof onTabSwitchCloudSync === 'function') {
-    onTabSwitchCloudSync(tabName);
-  } else if (typeof flushPendingCloudPush === 'function') {
-    flushPendingCloudPush();
-  }
-
   if (!isBackNavigation) {
     const targetHash = (tabName === 'dashboard') ? '#app' : '#' + tabName;
     history.pushState({ tab: tabName }, '', targetHash);
@@ -407,48 +403,66 @@ function switchTab(tabName, isBackNavigation = false) {
   syncNavTabActiveClasses(tabName);
   closeMobileMenu();
 
-  // Render tab tujuan
-  if (tabName === 'transactions') {
-    renderTransactions();
+  // Render tab tujuan hanya jika data atau tema berubah sejak render terakhir tab ini
+  const curEpoch = (typeof window !== 'undefined' && window.__ftDataEpoch) ? window.__ftDataEpoch : 0;
+  const curThemeKey = (typeof uiPrefs !== 'undefined' && uiPrefs?.darkMode) ? 'dark' : 'light';
+  const prevMeta = tabLastRenderedMeta[tabName];
+  const needsRender = !prevMeta || prevMeta.epoch !== curEpoch || prevMeta.theme !== curThemeKey || tabName === 'transactions' && typeof isDrillDownFilter !== 'undefined' && isDrillDownFilter;
+
+  if (needsRender) {
+    if (tabName === 'transactions') {
+      renderTransactions();
+    } else if (tabName === 'analysis') {
+      renderAnalysisView();
+      setTimeout(syncHabitTrackerHeight, 100);
+    } else if (tabName === 'trends') {
+      if (typeof populateCustomParamTrendOptions === 'function') populateCustomParamTrendOptions();
+      if (trendAccordionState.source) renderSourceTrendChart();
+      if (trendAccordionState.cashflow && typeof renderCashflowTrendChart === 'function') renderCashflowTrendChart();
+      if (trendAccordionState.category) renderTrendsChart();
+      if (trendAccordionState.class) renderClassTrendChart();
+      if (trendAccordionState.customParam && typeof renderCustomParamTrendChart === 'function') renderCustomParamTrendChart();
+    } else if (tabName === 'budgets') {
+      renderBudgets();
+    } else if (tabName === 'dashboard') {
+      renderDashboard();
+      renderDashboardYearlyChart();
+      if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
+      if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
+      if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
+    } else if (tabName === 'settings') {
+      renderSettings();
+      if (typeof applySettingExclusionsCollapseUI === 'function') applySettingExclusionsCollapseUI();
+      if (typeof renderGlobalExclusionSettingsUI === 'function') renderGlobalExclusionSettingsUI();
+      if (typeof applySettingsLayout === 'function') applySettingsLayout();
+      if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
+      if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
+      if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
+    }
+    tabLastRenderedMeta[tabName] = { epoch: curEpoch, theme: curThemeKey };
+    const viewEl = document.getElementById('view-' + tabName);
+    if (typeof lucide !== 'undefined' && typeof lucide.createIcons === 'function') {
+      if (viewEl) lucide.createIcons({ root: viewEl });
+      else lucide.createIcons();
+    }
+  } else if (tabName === 'analysis') {
+    setTimeout(syncHabitTrackerHeight, 60);
   }
 
-  if (tabName === 'analysis') {
-    renderAnalysisView();
-    setTimeout(syncHabitTrackerHeight, 100);
-  }
-  if (tabName === 'trends') {
-    if (typeof populateCustomParamTrendOptions === 'function') populateCustomParamTrendOptions();
-    if (trendAccordionState.source) renderSourceTrendChart();
-    if (trendAccordionState.cashflow && typeof renderCashflowTrendChart === 'function') renderCashflowTrendChart();
-    if (trendAccordionState.category) renderTrendsChart();
-    if (trendAccordionState.class) renderClassTrendChart();
-    if (trendAccordionState.customParam && typeof renderCustomParamTrendChart === 'function') renderCustomParamTrendChart();
-  }
-  if (tabName === 'budgets') renderBudgets();
-  if (tabName === 'dashboard') {
-    renderDashboard();
-    renderDashboardYearlyChart();
-    if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
-    if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
-    if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
-  }
-  if (tabName === 'settings') {
-    renderSettings();
-    if (typeof applySettingExclusionsCollapseUI === 'function') applySettingExclusionsCollapseUI();
-    if (typeof renderGlobalExclusionSettingsUI === 'function') renderGlobalExclusionSettingsUI();
-    if (typeof applySettingsLayout === 'function') applySettingsLayout();
-    if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
-    if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
-    if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
-  }
-  lucide.createIcons();
-
-  // 2. Kembalikan posisi scroll menu tujuan (instan tanpa animasi jump)
+  // 2. Kembalikan posisi scroll menu tujuan secara instan
   const targetScroll = tabScrollPositions[tabName] || 0;
   window.scrollTo(0, targetScroll);
-  requestAnimationFrame(() => {
-    window.scrollTo(0, targetScroll);
-  });
+
+  // 3. Tunda sinkronisasi Cloud agar perpindahan tab langsung terasa instan
+  if (deferredTabCloudSyncTimer) clearTimeout(deferredTabCloudSyncTimer);
+  deferredTabCloudSyncTimer = setTimeout(() => {
+    deferredTabCloudSyncTimer = null;
+    if (typeof onTabSwitchCloudSync === 'function') {
+      onTabSwitchCloudSync(tabName);
+    } else if (typeof flushPendingCloudPush === 'function') {
+      flushPendingCloudPush();
+    }
+  }, 180);
 }
 
 // ==================== DARK MODE & PRIVASI GLOBAL (A1 & A3) ====================

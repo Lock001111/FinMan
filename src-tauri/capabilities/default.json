@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default explicit permissions for FinTrack Windows Desktop",
-  "windows": ["main", "quick-add", "balances", "update"],
+  "windows": ["main", "tray-popup", "quick-add", "balances", "update"],
   "local": true,
   "remote": {
     "urls": [
@@ -16,6 +16,10 @@
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-start-dragging",
     "core:window:allow-set-focus",
     "notification:default",
     "opener:default",
@@ -36,6 +40,10 @@
     "allow-open-external-url",
     "allow-open-tray-popup",
     "allow-close-current-window",
+    "allow-win-minimize",
+    "allow-win-toggle-maximize",
+    "allow-win-is-maximized",
+    "allow-win-close",
     "allow-notify-main-data-changed",
     "allow-show-main-window"
   ]

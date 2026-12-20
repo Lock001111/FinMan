@@ -9,7 +9,32 @@ function initHistoryTrap() {
   }
 }
 
+// Coalesce repeated un-scoped lucide.createIcons() calls within the same frame for snappy UI
+function installLucidePerfWrapper() {
+  if (typeof lucide === 'undefined' || typeof lucide.createIcons !== 'function' || lucide.__ftWrapped) return;
+  const origCreateIcons = lucide.createIcons.bind(lucide);
+  let rafPending = false;
+  lucide.createIcons = function (opts) {
+    // Scoped subtree scans are already very fast — execute immediately
+    if (opts && opts.root) {
+      return origCreateIcons(opts);
+    }
+    if (opts && Object.keys(opts).length > 0) {
+      return origCreateIcons(opts);
+    }
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      try { origCreateIcons(); } catch (_) {}
+    });
+  };
+  lucide.__ftWrapped = true;
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
+  installLucidePerfWrapper();
+  window.__ftDataEpoch = window.__ftDataEpoch || 1;
   // Inisialisasi Guard State dengan fragment URL
   initHistoryTrap();
 
@@ -269,7 +294,23 @@ function renderAll(options = {}) {
     if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
   }
 
-  lucide.createIcons();
+  const activeViewEl = document.getElementById('view-' + activeTab);
+  if (typeof lucide !== 'undefined' && typeof lucide.createIcons === 'function') {
+    if (forceAll) lucide.createIcons();
+    else if (activeViewEl) lucide.createIcons({ root: activeViewEl });
+    else lucide.createIcons();
+  }
+  if (typeof tabLastRenderedMeta !== 'undefined') {
+    const curEpoch = (typeof window !== 'undefined' && window.__ftDataEpoch) ? window.__ftDataEpoch : 0;
+    const curThemeKey = (typeof uiPrefs !== 'undefined' && uiPrefs?.darkMode) ? 'dark' : 'light';
+    if (forceAll) {
+      ['dashboard', 'transactions', 'analysis', 'budgets', 'trends', 'settings'].forEach(t => {
+        tabLastRenderedMeta[t] = { epoch: curEpoch, theme: curThemeKey };
+      });
+    } else {
+      tabLastRenderedMeta[activeTab] = { epoch: curEpoch, theme: curThemeKey };
+    }
+  }
   setupMoneyInputsForNumpad();
 }
 

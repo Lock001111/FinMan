@@ -10,6 +10,7 @@ const wwwDir = path.join(rootDir, 'www');
 const ROOT_FILES = [
   'index.html',
   'quick-add.html',
+  'tray-popup.html',
   'manifest.json',
   'sw.js',
   'icon.svg',

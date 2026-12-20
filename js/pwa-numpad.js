@@ -446,10 +446,12 @@ document.addEventListener('visibilitychange', () => {
 
 // Pemicu saat jendela browser ditutup (PC/HP) atau tab dibekukan
 window.addEventListener('pagehide', () => {
+  if (typeof flushPendingSnapshotWrite === 'function') flushPendingSnapshotWrite();
   flushPendingCloudPush();
 });
 
 window.addEventListener('beforeunload', () => {
+  if (typeof flushPendingSnapshotWrite === 'function') flushPendingSnapshotWrite();
   flushPendingCloudPush();
 });
 
@@ -469,6 +471,11 @@ let activeNumpadTarget = null;
 let isNumpadHistoryPushed = false;
 
 function isMobileDevice() {
+  try {
+    if (typeof isTauriDesktopRuntime === 'function' && isTauriDesktopRuntime()) return false;
+    if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime()) return false;
+    if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('ft-desktop-tauri')) return false;
+  } catch (_) {}
   return window.innerWidth < 768;
 }
 
