@@ -242,9 +242,9 @@ fn build_app_webview_url(query: Option<&str>) -> Result<WebviewUrl, String> {
 
 fn tray_popup_spec(kind: &str) -> (&'static str, f64, f64, f64, f64) {
     match kind {
-        "balances" => ("Saldo Sumber Dana — FinTrack", 460.0, 560.0, 360.0, 380.0),
-        "bills" => ("Tagihan Bulan Ini — FinTrack", 520.0, 580.0, 380.0, 400.0),
-        _ => ("Catat Transaksi — FinTrack", 680.0, 680.0, 440.0, 520.0),
+        "balances" => ("Saldo Sumber Dana — FinTrack", 390.0, 476.0, 320.0, 340.0),
+        "bills" => ("Tagihan Bulan Ini — FinTrack", 442.0, 494.0, 340.0, 360.0),
+        _ => ("Catat Transaksi — FinTrack", 578.0, 578.0, 400.0, 440.0),
     }
 }
 

@@ -644,6 +644,82 @@
     renderDesktopStatusLine();
   }
 
+  function escapeReleaseHtml(text) {
+    return String(text || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatInlineReleaseMarkdown(escapedLine) {
+    let out = String(escapedLine || '');
+    out = out.replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-slate-200/80 text-slate-800 font-mono text-[10px]">$1</code>');
+    out = out.replace(/\*\*([^*]+?)\*\*/g, '<strong class="font-bold text-slate-900">$1</strong>');
+    out = out.replace(/__([^_]+?)__/g, '<strong class="font-bold text-slate-900">$1</strong>');
+    out = out.replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=$|[\s).,;:!?])/g, '$1<em>$2</em>');
+    out = out.replace(/\*\*/g, '');
+    return out;
+  }
+
+  function formatReleaseNotesHtml(rawText) {
+    const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+    const blocks = [];
+    let bulletItems = [];
+    let orderedItems = [];
+
+    const flushLists = () => {
+      if (bulletItems.length > 0) {
+        blocks.push(`<ul class="list-disc pl-4 space-y-1">${bulletItems.join('')}</ul>`);
+        bulletItems = [];
+      }
+      if (orderedItems.length > 0) {
+        blocks.push(`<ol class="list-decimal pl-4 space-y-1">${orderedItems.join('')}</ol>`);
+        orderedItems = [];
+      }
+    };
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        flushLists();
+        continue;
+      }
+
+      const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+      if (headingMatch) {
+        flushLists();
+        const headingText = formatInlineReleaseMarkdown(escapeReleaseHtml(headingMatch[1].trim()));
+        blocks.push(`<div class="font-bold text-slate-900 text-xs pt-1 first:pt-0">${headingText}</div>`);
+        continue;
+      }
+
+      const bulletMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+      if (bulletMatch) {
+        if (orderedItems.length > 0) flushLists();
+        const itemHtml = formatInlineReleaseMarkdown(escapeReleaseHtml(bulletMatch[1].trim()));
+        bulletItems.push(`<li class="leading-relaxed">${itemHtml}</li>`);
+        continue;
+      }
+
+      const orderedMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+      if (orderedMatch) {
+        if (bulletItems.length > 0) flushLists();
+        const itemHtml = formatInlineReleaseMarkdown(escapeReleaseHtml(orderedMatch[1].trim()));
+        orderedItems.push(`<li class="leading-relaxed">${itemHtml}</li>`);
+        continue;
+      }
+
+      flushLists();
+      const paraHtml = formatInlineReleaseMarkdown(escapeReleaseHtml(trimmed));
+      blocks.push(`<p class="leading-relaxed">${paraHtml}</p>`);
+    }
+
+    flushLists();
+    return blocks.join('');
+  }
+
   function renderDesktopUpdateModalUI() {
     const modal = document.getElementById('desktop-update-modal');
     if (!modal) return;
@@ -652,6 +728,7 @@
     const st = lastUpdateState;
     const titleEl = document.getElementById('desktop-update-modal-title');
     const subEl = document.getElementById('desktop-update-modal-subtitle');
+    const uacInfoEl = document.getElementById('desktop-update-uac-info');
     const statusBox = document.getElementById('desktop-update-status-box');
     const statusText = document.getElementById('desktop-update-modal-status-text');
     const errorBox = document.getElementById('desktop-update-error-box');
@@ -685,9 +762,14 @@
     const isError = st.status === 'error' && Boolean(st.error);
     const isBusy = st.status === 'checking' || st.status === 'downloading' || st.status === 'launching';
     const isNoAsset = st.status === 'no_asset' || Boolean(rel && rel.isNewer && !rel.asset);
+    const hasInstallableAsset = Boolean(rel && rel.isNewer && rel.asset);
+    const showUacInfo = hasInstallableAsset || st.status === 'downloading' || st.status === 'launching' || st.status === 'done';
 
+    if (uacInfoEl) {
+      uacInfoEl.classList.toggle('hidden', !showUacInfo);
+    }
     if (statusBox && statusText) {
-      statusBox.classList.toggle('hidden', isError || (!st.message && st.status === 'idle'));
+      statusBox.classList.toggle('hidden', isError || isNoAsset || (!st.message && st.status === 'idle'));
       statusText.textContent = st.message || '';
     }
     if (errorBox && errorText) {
@@ -701,7 +783,7 @@
     if (notesWrap && notesText) {
       const body = String(rel?.body || '').trim();
       notesWrap.classList.toggle('hidden', !body);
-      notesText.textContent = body;
+      notesText.innerHTML = body ? formatReleaseNotesHtml(body) : '';
     }
 
     if (progressWrap && progressBar && progressDetail && progressPct) {
@@ -1339,6 +1421,7 @@
     setDesktopRepoSlug,
     isAutoDesktopUpdateCheckEnabled,
     setAutoDesktopUpdateCheckEnabled,
+    formatReleaseNotesHtml,
     openDesktopUpdateModal,
     renderDesktopSettingsUI,
     renderTrayBalancesPopup,

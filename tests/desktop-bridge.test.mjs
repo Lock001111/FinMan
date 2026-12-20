@@ -170,5 +170,22 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
   assert.ok(rs.includes('TrayIconEvent::DoubleClick'), 'Tray must open main window on double-click');
   assert.ok(!rs.includes('"Buka FinTrack"'), 'Tray must not include Buka FinTrack item');
   assert.ok(rs.includes('DwmSetWindowAttribute'), 'Must sync Windows title bar color via DWM');
+  assert.ok(rs.includes('390.0, 476.0') && rs.includes('442.0, 494.0') && rs.includes('578.0, 578.0'), 'Tray popup windows must use compact 15%-reduced dimensions');
+  assert.ok(html.includes('bg-slate-100/95 border-b-2 border-emerald-500/85'), 'Main header must use soft Slate-100 background with emerald bottom accent');
+  assert.ok(html.includes('top-[74px] sm:top-[76px] right-4'), 'In-app toast stack must sit cleanly below main header');
+  assert.ok(html.includes('html.ft-tray-popup #app-toast-stack'), 'Tray popups must override toast stack top offset');
+  assert.ok(html.includes('id="desktop-update-uac-info"'), 'Update modal must conditionally toggle silent-update info box');
   assert.ok(wf.includes('workflow_run:'), 'Windows workflow must chain after Android release workflow');
+});
+
+test('DesktopBridge.formatReleaseNotesHtml renders Markdown cleanly without raw asterisks or XSS', () => {
+  const win = {};
+  loadDesktopBridgeInContext(win);
+  const formatted = win.DesktopBridge.formatReleaseNotesHtml(
+    '### Apa yang Baru\n- **Perbaikan**: tombol & `update`\n- Hapus <script>alert(1)</script> mentah'
+  );
+  assert.ok(!formatted.includes('**'), 'Rendered release notes must not leave raw ** markers');
+  assert.ok(formatted.includes('<strong class="font-bold text-slate-900">Perbaikan</strong>'));
+  assert.ok(formatted.includes('<ul class="list-disc'));
+  assert.ok(formatted.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
 });
