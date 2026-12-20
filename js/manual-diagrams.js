@@ -139,7 +139,7 @@ function _drawWindowFrame(ctx, W, H, headerLabel, accent = '#059669') {
 
 function _renderVisualPlateCanvas(plateKey, drawFn, meta) {
   if (typeof document === 'undefined') return '';
-  const cacheKey = `${plateKey}|${meta?.version || 'v1.5.12'}|${meta?.stats?.cycleLabel || ''}`;
+  const cacheKey = `${plateKey}|${meta?.version || 'v1.5.13'}|${meta?.stats?.cycleLabel || ''}`;
   if (_manualDiagramCache.has(cacheKey)) {
     return _manualDiagramCache.get(cacheKey);
   }
@@ -168,7 +168,7 @@ function _renderVisualPlateCanvas(plateKey, drawFn, meta) {
  */
 function getChapterVisualPlates(chapterId, edition = 'full', meta = null) {
   const isCompact = edition === 'compact';
-  const ver = meta?.version || 'v1.5.12';
+  const ver = meta?.version || 'v1.5.13';
   const s = meta?.stats || {};
 
   const builders = {
