@@ -249,6 +249,9 @@
     if (!isTauriDesktopRuntime()) return false;
     try {
       await invokeDesktop('close_current_window');
+      if (getTrayPopupMode()) {
+        showTrayView('standby');
+      }
       return true;
     } catch (_) {
       return false;
@@ -962,6 +965,21 @@
       if (tplRaw && typeof txTemplates !== 'undefined') txTemplates = JSON.parse(tplRaw) || txTemplates;
       const exclRaw = localStorage.getItem('vf_exclusion_config');
       if (exclRaw && typeof exclusionConfig !== 'undefined') exclusionConfig = JSON.parse(exclRaw) || exclusionConfig;
+      const nwRaw = localStorage.getItem('vf_nw_hidden');
+      if (nwRaw !== null && typeof isNetWorthHidden !== 'undefined') {
+        isNetWorthHidden = Boolean(JSON.parse(nwRaw));
+      }
+      const billsRaw = localStorage.getItem('vf_bills_hidden');
+      if (billsRaw !== null && typeof isBillsHidden !== 'undefined') {
+        isBillsHidden = Boolean(JSON.parse(billsRaw));
+      }
+      const prefsRaw = localStorage.getItem('vf_ui_prefs');
+      if (prefsRaw && typeof uiPrefs !== 'undefined') {
+        const parsedPrefs = JSON.parse(prefsRaw);
+        if (parsedPrefs && typeof parsedPrefs === 'object') {
+          uiPrefs = typeof normalizeUiPrefs === 'function' ? normalizeUiPrefs(parsedPrefs) : { ...uiPrefs, ...parsedPrefs };
+        }
+      }
       if (typeof window !== 'undefined') {
         window.__ftDataEpoch = (window.__ftDataEpoch || 0) + 1;
       }
@@ -969,15 +987,12 @@
   }
 
   let trayBalancesShowAll = false;
-  let trayBalancesPrivacy = false;
-  let trayBillsPrivacy = false;
 
   function renderTrayBalancesPopup() {
     const listEl = document.getElementById('tray-balances-list');
     const totalLiquidEl = document.getElementById('tray-balances-total-liquid');
     const totalNwEl = document.getElementById('tray-balances-total-nw');
     const toggleAllBtn = document.getElementById('btn-tray-balances-toggle-all');
-    const privIcon = document.getElementById('icon-tray-balances-privacy');
     if (!listEl) return;
 
     reloadCoreStateFromLocalStorage();
@@ -1006,10 +1021,11 @@
     const totalNw = totalLiquid + totalInv;
     const fmt = (n) => (typeof formatCurrency === 'function' ? formatCurrency(n) : `Rp ${Math.round(n).toLocaleString('id-ID')}`);
     const esc = (s) => (typeof escapeHtml === 'function' ? escapeHtml(String(s || '')) : String(s || ''));
+    const nwHiddenFlag = typeof isNetWorthHidden !== 'undefined' ? Boolean(isNetWorthHidden) : true;
+    const nwMasked = typeof isMaskActive === 'function' ? isMaskActive(nwHiddenFlag) : nwHiddenFlag;
 
-    if (totalLiquidEl) totalLiquidEl.textContent = trayBalancesPrivacy ? 'Rp ••••••' : fmt(totalLiquid);
-    if (totalNwEl) totalNwEl.textContent = trayBalancesPrivacy ? 'Kekayaan Bersih: Rp ••••••' : `Kekayaan Bersih: ${fmt(totalNw)}`;
-    if (privIcon) privIcon.setAttribute('data-lucide', trayBalancesPrivacy ? 'eye-off' : 'eye');
+    if (totalLiquidEl) totalLiquidEl.textContent = nwMasked ? 'Rp ••••••' : fmt(totalLiquid);
+    if (totalNwEl) totalNwEl.textContent = nwMasked ? 'Kekayaan Bersih: Rp ••••••' : `Kekayaan Bersih: ${fmt(totalNw)}`;
     if (toggleAllBtn) toggleAllBtn.textContent = trayBalancesShowAll ? 'Dashboard Saja' : 'Semua Aktif';
 
     const visibleAccs = accList.filter(a => !a.isArchived && (trayBalancesShowAll || (a.showOnDashboard ?? true)));
@@ -1018,7 +1034,10 @@
     } else {
       listEl.innerHTML = visibleAccs.map(a => {
         const bal = balMap[a.id] || 0;
-        const balanceDisplay = trayBalancesPrivacy ? 'Rp ••••••' : fmt(bal);
+        const accHidden = a.isHidden ?? true;
+        const balanceDisplay = typeof formatMoneyDisplay === 'function'
+          ? formatMoneyDisplay(bal, accHidden)
+          : (accHidden ? 'Rp ••••••' : fmt(bal));
         return `
           <div class="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-100">
             <div class="min-w-0">
@@ -1044,7 +1063,6 @@
     const listEl = document.getElementById('tray-bills-list');
     const totalEl = document.getElementById('tray-bills-total-due');
     const subEl = document.getElementById('tray-bills-count-sub');
-    const privIcon = document.getElementById('icon-tray-bills-privacy');
     if (!listEl) return;
 
     reloadCoreStateFromLocalStorage();
@@ -1059,6 +1077,8 @@
     const fmt = (n) => (typeof formatCurrency === 'function' ? formatCurrency(n) : `Rp ${Math.round(n).toLocaleString('id-ID')}`);
     const esc = (s) => (typeof escapeHtml === 'function' ? escapeHtml(String(s || '')) : String(s || ''));
     const parseDt = (s) => (typeof parseLocalDate === 'function' ? parseLocalDate(s) : new Date(`${s}T00:00:00`));
+    const billsHiddenFlag = typeof isBillsHidden !== 'undefined' && Boolean(isBillsHidden);
+    const billsMasked = typeof isMaskActive === 'function' ? isMaskActive(billsHiddenFlag) : billsHiddenFlag;
 
     let items = recList.map(item => {
       const resolved = typeof resolveRecurringCycleInfo === 'function'
@@ -1096,9 +1116,8 @@
     }).sort((a, b) => a.diffDays - b.diffDays);
 
     const totalDue = items.reduce((s, it) => s + (parseFloat(it.amount) || 0), 0);
-    if (totalEl) totalEl.textContent = trayBillsPrivacy ? 'Rp ••••••' : fmt(totalDue);
+    if (totalEl) totalEl.textContent = billsMasked ? 'Rp ••••••' : fmt(totalDue);
     if (subEl) subEl.textContent = `${items.length} tagihan belum terbayar periode ini`;
-    if (privIcon) privIcon.setAttribute('data-lucide', trayBillsPrivacy ? 'eye-off' : 'eye');
 
     if (items.length === 0) {
       listEl.innerHTML = `
@@ -1154,7 +1173,9 @@
         const lastPaidFormatted = item.lastPaidDate
           ? parseDt(item.lastPaidDate).toLocaleDateString('id-ID', { dateStyle: 'medium' })
           : '';
-        const amountText = trayBillsPrivacy ? 'Rp ••••••' : fmt(item.amount);
+        const amountText = typeof formatMoneyDisplay === 'function'
+          ? formatMoneyDisplay(item.amount, billsHiddenFlag)
+          : (billsMasked ? 'Rp ••••••' : fmt(item.amount));
         const cardToneCls = isRecentlyPaidCycle
           ? 'bg-emerald-50/70 border-emerald-300'
           : (item.diffDays <= 0
@@ -1224,7 +1245,21 @@
     if (typeof lucide !== 'undefined') lucide.createIcons({ root: document.getElementById('tray-bills-panel') });
   }
 
-  function showTrayView(mode, darkMode) {
+  function notifyTrayPopupReady(seq) {
+    if (!isTauriDesktopRuntime()) return;
+    const args = typeof seq === 'number' && seq > 0 ? { seq } : {};
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          invokeDesktop('tray_popup_ready', args).catch(() => {});
+        });
+      });
+    } else {
+      invokeDesktop('tray_popup_ready', args).catch(() => {});
+    }
+  }
+
+  function showTrayView(mode, darkMode, seq) {
     const cleanMode = ['quick-add', 'balances', 'bills'].includes(mode) ? mode : 'standby';
     activeTrayMode = cleanMode;
 
@@ -1244,32 +1279,31 @@
       document.documentElement.classList.toggle('dark', darkMode);
     }
 
+    if (cleanMode === 'standby') {
+      if (typeof lucide !== 'undefined') lucide.createIcons({ root: document.getElementById('tray-popup-splash') });
+      return;
+    }
+
     reloadCoreStateFromLocalStorage();
     if (typeof populateDropdowns === 'function') populateDropdowns();
 
     if (cleanMode === 'quick-add') {
       if (typeof openTransactionModal === 'function') openTransactionModal();
+      const txBody = document.getElementById('tx-modal-body');
+      if (txBody) txBody.scrollTop = 0;
       if (typeof lucide !== 'undefined') lucide.createIcons({ root: document.getElementById('transaction-modal') });
     } else if (cleanMode === 'balances') {
       renderTrayBalancesPopup();
     } else if (cleanMode === 'bills') {
       renderTrayBillsPopup();
     }
-  }
 
-  function toggleTrayBalancesPrivacy() {
-    trayBalancesPrivacy = !trayBalancesPrivacy;
-    renderTrayBalancesPopup();
+    notifyTrayPopupReady(seq);
   }
 
   function toggleTrayBalancesShowAll() {
     trayBalancesShowAll = !trayBalancesShowAll;
     renderTrayBalancesPopup();
-  }
-
-  function toggleTrayBillsPrivacy() {
-    trayBillsPrivacy = !trayBillsPrivacy;
-    renderTrayBillsPopup();
   }
 
   async function init() {
@@ -1285,6 +1319,9 @@
       if (trayMode) {
         document.documentElement.classList.add('ft-tray-popup', `ft-tray-${trayMode}`);
         if (document.body) document.body.classList.add('ft-tray-popup', `ft-tray-${trayMode}`);
+        if (trayMode === 'standby' && typeof lucide !== 'undefined') {
+          lucide.createIcons({ root: document.getElementById('tray-popup-splash') });
+        }
       }
     } catch (_) {}
 
@@ -1315,7 +1352,7 @@
           await listen('fintrack-tray-show-view', (event) => {
             if (!trayMode) return;
             const p = event?.payload || {};
-            showTrayView(String(p.mode || 'standby'), p.darkMode);
+            showTrayView(String(p.mode || 'standby'), p.darkMode, Number(p.seq) || 0);
           });
         } catch (_) {}
         try {
@@ -1426,9 +1463,7 @@
     renderDesktopSettingsUI,
     renderTrayBalancesPopup,
     renderTrayBillsPopup,
-    toggleTrayBalancesPrivacy,
     toggleTrayBalancesShowAll,
-    toggleTrayBillsPrivacy,
     handleDesktopAutostartToggle,
     handleDesktopMinimizeToTrayToggle,
     handleDesktopRunAsAdmin,

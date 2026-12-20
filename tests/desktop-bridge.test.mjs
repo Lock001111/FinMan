@@ -144,7 +144,8 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
     'win_is_maximized',
     'win_close',
     'notify_main_data_changed',
-    'show_main_window'
+    'show_main_window',
+    'tray_popup_ready'
   ];
 
   for (const cmd of commands) {
@@ -156,8 +157,13 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
   assert.ok(cap.permissions.includes('core:window:allow-start-dragging'));
   assert.ok(!fs.existsSync(path.join(rootDir, 'tray-popup.html')), 'Old tabbed tray-popup.html must be removed');
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const bridgeJs = fs.readFileSync(path.join(rootDir, 'js', 'desktop-bridge.js'), 'utf8');
+  assert.ok(html.includes('id="tray-popup-splash"'), 'index.html must include FinTrack tray splash screen');
   assert.ok(html.includes('id="tray-bills-panel"'), 'index.html must include standalone tray-bills-panel');
   assert.ok(html.includes('id="tray-balances-panel"'), 'index.html must include standalone tray-balances-panel');
+  assert.ok(!html.includes('toggleTrayBalancesPrivacy') && !html.includes('toggleTrayBillsPrivacy'), 'Tray popups must follow main app visibility without extra eye toggle buttons');
+  assert.ok(!bridgeJs.includes('toggleTrayBalancesPrivacy') && !bridgeJs.includes('toggleTrayBillsPrivacy'), 'DesktopBridge must use main app visibility settings instead of separate tray toggles');
+  assert.ok(bridgeJs.includes("localStorage.getItem('vf_ui_prefs')") && bridgeJs.includes("localStorage.getItem('vf_nw_hidden')") && bridgeJs.includes("localStorage.getItem('vf_bills_hidden')"), 'DesktopBridge must reload privacy preferences from localStorage');
   assert.ok(!html.includes('id="ft-desktop-titlebar"'), 'Custom frameless titlebar must be removed in favor of native Windows titlebar');
   assert.equal(tauriConf.bundle?.windows?.nsis?.installerIcon, 'icons/icon.ico');
   assert.ok(rs.includes('PredefinedMenuItem::separator'), 'Tray menu must include separator before Exit');
@@ -165,14 +171,15 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
   assert.ok(!rs.includes('.decorations(false)'), 'Windows must restore standard native title bar');
   assert.ok(rs.includes('tray-mode=standby'), 'Tray popup must pre-warm index.html?tray-mode=standby');
   assert.ok(rs.includes('fintrack-tray-show-view'), 'Tray popup must emit fintrack-tray-show-view');
+  assert.ok(rs.includes('reveal_tray_popup'), 'Tray popup must defer reveal until rendered view ACK');
   assert.ok(rs.includes('fintrack-open-update-modal'), 'Update menu must open modal inside main window');
   assert.ok(rs.includes("'/S'"), 'Updater must run NSIS silent in-place install with /S');
   assert.ok(rs.includes('TrayIconEvent::DoubleClick'), 'Tray must open main window on double-click');
   assert.ok(!rs.includes('"Buka FinTrack"'), 'Tray must not include Buka FinTrack item');
   assert.ok(rs.includes('DwmSetWindowAttribute'), 'Must sync Windows title bar color via DWM');
-  assert.ok(rs.includes('390.0, 476.0') && rs.includes('442.0, 494.0') && rs.includes('578.0, 578.0'), 'Tray popup windows must use compact 15%-reduced dimensions');
+  assert.ok(rs.includes('390.0, 476.0') && rs.includes('442.0, 494.0') && rs.includes('700.0, 488.0'), 'Tray popup windows must use compact landscape quick-add and balance/bill dimensions');
   assert.ok(html.includes('bg-slate-100/95 border-b-2 border-emerald-500/85'), 'Main header must use soft Slate-100 background with emerald bottom accent');
-  assert.ok(html.includes('top-[74px] sm:top-[76px] right-4'), 'In-app toast stack must sit cleanly below main header');
+  assert.ok(html.includes('calc(env(safe-area-inset-top, 0px) + 4.625rem) !important'), 'In-app toast stack must sit cleanly below main header across all breakpoints');
   assert.ok(html.includes('html.ft-tray-popup #app-toast-stack'), 'Tray popups must override toast stack top offset');
   assert.ok(html.includes('id="desktop-update-uac-info"'), 'Update modal must conditionally toggle silent-update info box');
   assert.ok(wf.includes('workflow_run:'), 'Windows workflow must chain after Android release workflow');

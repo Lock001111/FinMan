@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex,
+};
 use std::time::{Duration, Instant};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -49,6 +52,8 @@ struct DesktopRuntimeState {
     dark_mode: Mutex<bool>,
     is_exiting: Mutex<bool>,
     last_installer_path: Mutex<Option<String>>,
+    tray_show_seq: AtomicU64,
+    tray_revealed_seq: AtomicU64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -244,8 +249,41 @@ fn tray_popup_spec(kind: &str) -> (&'static str, f64, f64, f64, f64) {
     match kind {
         "balances" => ("Saldo Sumber Dana — FinTrack", 390.0, 476.0, 320.0, 340.0),
         "bills" => ("Tagihan Bulan Ini — FinTrack", 442.0, 494.0, 340.0, 360.0),
-        _ => ("Catat Transaksi — FinTrack", 578.0, 578.0, 400.0, 440.0),
+        _ => ("Catat Transaksi — FinTrack", 700.0, 488.0, 640.0, 445.0),
     }
+}
+
+fn reveal_tray_popup(app: &AppHandle, seq: u64) {
+    if let Some(st) = app.try_state::<DesktopRuntimeState>() {
+        let current_seq = st.tray_show_seq.load(Ordering::SeqCst);
+        if seq != current_seq {
+            return;
+        }
+        let prev = st.tray_revealed_seq.swap(seq, Ordering::SeqCst);
+        if prev >= seq {
+            return;
+        }
+    }
+    let app_main = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_main.get_webview_window(TRAY_POPUP_LABEL) {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+    });
+}
+
+fn reset_tray_popup_to_standby(window: &WebviewWindow) {
+    let dark_mode = window
+        .app_handle()
+        .try_state::<DesktopRuntimeState>()
+        .map(|s| *s.dark_mode.lock().unwrap_or_else(|e| e.into_inner()))
+        .unwrap_or(false);
+    let _ = window.emit(
+        "fintrack-tray-show-view",
+        serde_json::json!({ "mode": "standby", "darkMode": dark_mode, "seq": 0 }),
+    );
 }
 
 fn ensure_tray_popup_window(app: &AppHandle, initial_mode: &str, visible: bool) -> Result<WebviewWindow, String> {
@@ -303,7 +341,14 @@ fn open_or_focus_popup_window(app: &AppHandle, kind: &str) -> Result<(), String>
     if matches!(kind, "quick-add" | "balances" | "bills") {
         let (title, width, height, min_w, min_h) = tray_popup_spec(kind);
         let existed = app.get_webview_window(TRAY_POPUP_LABEL).is_some();
+        let seq = app
+            .try_state::<DesktopRuntimeState>()
+            .map(|s| s.tray_show_seq.fetch_add(1, Ordering::SeqCst) + 1)
+            .unwrap_or(1);
         let win = ensure_tray_popup_window(app, kind, false)?;
+        if existed {
+            let _ = win.hide();
+        }
         let _ = win.set_title(title);
         let _ = win.set_min_size(Some(LogicalSize::new(min_w, min_h)));
         let _ = win.set_size(LogicalSize::new(width, height));
@@ -311,23 +356,25 @@ fn open_or_focus_popup_window(app: &AppHandle, kind: &str) -> Result<(), String>
         apply_window_titlebar_theme(&win, dark_mode);
         let _ = win.emit(
             "fintrack-tray-show-view",
-            serde_json::json!({ "mode": kind, "darkMode": dark_mode }),
+            serde_json::json!({ "mode": kind, "darkMode": dark_mode, "seq": seq }),
         );
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-        if !existed {
-            // Re-emit once right after initial standby boot finishes mounting listeners.
-            let win_clone = win.clone();
-            let mode_owned = kind.to_string();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(220));
+        // Tampilkan jendela setelah webview selesai merender konten baru lewat tray_popup_ready (fallback max 220ms / 460ms)
+        let app_fallback = app.clone();
+        let win_clone = win.clone();
+        let mode_owned = kind.to_string();
+        std::thread::spawn(move || {
+            if !existed {
+                std::thread::sleep(Duration::from_millis(200));
                 let _ = win_clone.emit(
                     "fintrack-tray-show-view",
-                    serde_json::json!({ "mode": mode_owned, "darkMode": dark_mode }),
+                    serde_json::json!({ "mode": mode_owned, "darkMode": dark_mode, "seq": seq }),
                 );
-            });
-        }
+                std::thread::sleep(Duration::from_millis(260));
+            } else {
+                std::thread::sleep(Duration::from_millis(220));
+            }
+            reveal_tray_popup(&app_fallback, seq);
+        });
         return Ok(());
     }
 
@@ -1196,7 +1243,14 @@ fn open_tray_popup(app: AppHandle, kind: String) -> Result<(), String> {
 
 #[tauri::command]
 fn close_current_window(window: WebviewWindow) -> Result<(), String> {
-    if window.label() == TRAY_POPUP_LABEL || window.label() == "update" {
+    if window.label() == TRAY_POPUP_LABEL {
+        let res = window
+            .hide()
+            .map_err(|e| format!("Gagal menyembunyikan jendela: {e}"));
+        reset_tray_popup_to_standby(&window);
+        return res;
+    }
+    if window.label() == "update" {
         return window
             .hide()
             .map_err(|e| format!("Gagal menyembunyikan jendela: {e}"));
@@ -1204,6 +1258,16 @@ fn close_current_window(window: WebviewWindow) -> Result<(), String> {
     window
         .close()
         .map_err(|e| format!("Gagal menutup jendela: {e}"))
+}
+
+#[tauri::command]
+fn tray_popup_ready(app: AppHandle, seq: Option<u64>) {
+    let target_seq = seq.unwrap_or_else(|| {
+        app.try_state::<DesktopRuntimeState>()
+            .map(|s| s.tray_show_seq.load(Ordering::SeqCst))
+            .unwrap_or(1)
+    });
+    reveal_tray_popup(&app, target_seq);
 }
 
 #[tauri::command]
@@ -1236,7 +1300,14 @@ fn win_is_maximized(window: WebviewWindow) -> bool {
 
 #[tauri::command]
 fn win_close(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    if window.label() == TRAY_POPUP_LABEL || window.label() == "update" {
+    if window.label() == TRAY_POPUP_LABEL {
+        let res = window
+            .hide()
+            .map_err(|e| format!("Gagal menyembunyikan jendela: {e}"));
+        reset_tray_popup_to_standby(&window);
+        return res;
+    }
+    if window.label() == "update" {
         return window
             .hide()
             .map_err(|e| format!("Gagal menyembunyikan jendela: {e}"));
@@ -1500,6 +1571,8 @@ pub fn run() {
             dark_mode: Mutex::new(false),
             is_exiting: Mutex::new(false),
             last_installer_path: Mutex::new(None),
+            tray_show_seq: AtomicU64::new(0),
+            tray_revealed_seq: AtomicU64::new(0),
         })
         .setup(|app| {
             let app_handle = app.handle().clone();
@@ -1656,6 +1729,9 @@ pub fn run() {
                     if !is_exiting {
                         api.prevent_close();
                         let _ = window.hide();
+                        if label == TRAY_POPUP_LABEL {
+                            reset_tray_popup_to_standby(window);
+                        }
                     }
                 }
                 return;
@@ -1711,7 +1787,8 @@ pub fn run() {
             win_is_maximized,
             win_close,
             notify_main_data_changed,
-            show_main_window
+            show_main_window,
+            tray_popup_ready
         ])
         .run(tauri::generate_context!())
         .expect("error while running FinTrack desktop application");

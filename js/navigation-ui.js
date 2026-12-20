@@ -547,6 +547,9 @@ function toggleGlobalPrivacy() {
   uiPrefs.globalPrivacyMasked = !uiPrefs.globalPrivacyMasked;
   try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
   updateGlobalPrivacyUI();
+  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.scheduleNotifyDataChanged === 'function') {
+    DesktopBridge.scheduleNotifyDataChanged(80);
+  }
 
   if (typeof renderAll === 'function') renderAll();
   if (currentActiveTab === 'trends') {

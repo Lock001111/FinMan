@@ -45,6 +45,7 @@
     "allow-win-is-maximized",
     "allow-win-close",
     "allow-notify-main-data-changed",
-    "allow-show-main-window"
+    "allow-show-main-window",
+    "allow-tray-popup-ready"
   ]
 }

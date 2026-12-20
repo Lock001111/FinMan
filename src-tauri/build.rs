@@ -22,6 +22,7 @@ fn main() {
                 "win_close",
                 "notify_main_data_changed",
                 "show_main_window",
+                "tray_popup_ready",
             ]),
         ),
     )
