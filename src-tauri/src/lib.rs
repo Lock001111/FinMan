@@ -249,7 +249,7 @@ fn tray_popup_spec(kind: &str) -> (&'static str, f64, f64, f64, f64) {
     match kind {
         "balances" => ("Saldo Sumber Dana — FinTrack", 390.0, 476.0, 320.0, 340.0),
         "bills" => ("Tagihan Bulan Ini — FinTrack", 442.0, 494.0, 340.0, 360.0),
-        _ => ("Catat Transaksi — FinTrack", 700.0, 488.0, 640.0, 445.0),
+        _ => ("Catat Transaksi — FinTrack", 700.0, 532.0, 640.0, 490.0),
     }
 }
 

@@ -177,7 +177,7 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
   assert.ok(rs.includes('TrayIconEvent::DoubleClick'), 'Tray must open main window on double-click');
   assert.ok(!rs.includes('"Buka FinTrack"'), 'Tray must not include Buka FinTrack item');
   assert.ok(rs.includes('DwmSetWindowAttribute'), 'Must sync Windows title bar color via DWM');
-  assert.ok(rs.includes('390.0, 476.0') && rs.includes('442.0, 494.0') && rs.includes('700.0, 488.0'), 'Tray popup windows must use compact landscape quick-add and balance/bill dimensions');
+  assert.ok(rs.includes('390.0, 476.0') && rs.includes('442.0, 494.0') && rs.includes('700.0, 532.0'), 'Tray popup windows must use compact landscape quick-add and balance/bill dimensions');
   assert.ok(html.includes('bg-slate-100/95 border-b-2 border-emerald-500/85'), 'Main header must use soft Slate-100 background with emerald bottom accent');
   assert.ok(html.includes('calc(env(safe-area-inset-top, 0px) + 4.625rem) !important'), 'In-app toast stack must sit cleanly below main header across all breakpoints');
   assert.ok(html.includes('html.ft-tray-popup #app-toast-stack'), 'Tray popups must override toast stack top offset');
