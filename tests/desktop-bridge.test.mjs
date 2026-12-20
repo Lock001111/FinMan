@@ -117,3 +117,44 @@ test('desktop OAuth uses fixed http://localhost:14200 via tauri-plugin-localhost
   assert.ok(!appLock.includes('tauri.localhost'), 'applock-fs.js must not instruct adding tauri.localhost');
 });
 
+test('all custom Tauri commands are registered in build.rs AppManifest and capabilities ACL', () => {
+  const buildRs = fs.readFileSync(path.join(rootDir, 'src-tauri', 'build.rs'), 'utf8');
+  const cap = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri', 'capabilities', 'default.json'), 'utf8'));
+  const tauriConf = JSON.parse(fs.readFileSync(path.join(rootDir, 'src-tauri', 'tauri.conf.json'), 'utf8'));
+  const rs = fs.readFileSync(path.join(rootDir, 'src-tauri', 'src', 'lib.rs'), 'utf8');
+  const wf = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'windows-tauri.yml'), 'utf8');
+
+  const commands = [
+    'get_desktop_info',
+    'get_autostart_enabled',
+    'set_autostart_enabled',
+    'get_minimize_to_tray',
+    'set_minimize_to_tray',
+    'set_window_theme',
+    'check_github_release',
+    'download_and_install_update',
+    'open_installer_folder',
+    'restart_desktop_as_admin',
+    'send_desktop_notification',
+    'open_external_url',
+    'open_tray_popup',
+    'close_current_window',
+    'notify_main_data_changed',
+    'show_main_window'
+  ];
+
+  for (const cmd of commands) {
+    const perm = `allow-${cmd.replaceAll('_', '-')}`;
+    assert.ok(buildRs.includes(`"${cmd}"`), `build.rs AppManifest missing command: ${cmd}`);
+    assert.ok(cap.permissions.includes(perm), `capabilities/default.json missing ${perm}`);
+  }
+  assert.ok(cap.windows.includes('quick-add') && cap.windows.includes('balances') && cap.windows.includes('update'));
+  assert.equal(tauriConf.bundle?.windows?.nsis?.installerIcon, 'icons/icon.ico');
+  assert.ok(rs.includes('PredefinedMenuItem::separator'), 'Tray menu must include separator before Exit');
+  assert.ok(rs.includes('TrayIconEvent::DoubleClick'), 'Tray must open main window on double-click');
+  assert.ok(!rs.includes('"Buka FinTrack"'), 'Tray must not include Buka FinTrack item');
+  assert.ok(rs.includes('DwmSetWindowAttribute'), 'Must sync Windows title bar color via DWM');
+  assert.ok(wf.includes('workflow_run:'), 'Windows workflow must chain after Android release workflow');
+});
+
+

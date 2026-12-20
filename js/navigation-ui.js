@@ -489,6 +489,9 @@ function applyThemeSettings() {
     NativeBridge.syncStatusBarTheme();
     NativeBridge.scheduleWidgetSync(200);
   }
+  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.syncWindowTheme === 'function') {
+    DesktopBridge.syncWindowTheme(isDark);
+  }
 
   updateGlobalPrivacyUI();
 }

@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default explicit permissions for FinTrack Windows Desktop",
-  "windows": ["main"],
+  "windows": ["main", "quick-add", "balances", "update"],
   "local": true,
   "remote": {
     "urls": [
@@ -12,10 +12,31 @@
   },
   "permissions": [
     "core:default",
+    "core:window:allow-set-theme",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
     "notification:default",
     "opener:default",
     "autostart:allow-enable",
     "autostart:allow-disable",
-    "autostart:allow-is-enabled"
+    "autostart:allow-is-enabled",
+    "allow-get-desktop-info",
+    "allow-get-autostart-enabled",
+    "allow-set-autostart-enabled",
+    "allow-get-minimize-to-tray",
+    "allow-set-minimize-to-tray",
+    "allow-set-window-theme",
+    "allow-check-github-release",
+    "allow-download-and-install-update",
+    "allow-open-installer-folder",
+    "allow-restart-desktop-as-admin",
+    "allow-send-desktop-notification",
+    "allow-open-external-url",
+    "allow-open-tray-popup",
+    "allow-close-current-window",
+    "allow-notify-main-data-changed",
+    "allow-show-main-window"
   ]
 }

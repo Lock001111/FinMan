@@ -158,6 +158,11 @@ if (args.includes('--bump')) {
   const idx = args.indexOf('--bump');
   const kind = ['patch', 'minor', 'major'].includes(args[idx + 1]) ? args[idx + 1] : 'patch';
   targetVersion = bumpVersion(targetVersion, kind);
+} else if (args.includes('--match-latest-tag')) {
+  const latestTag = getLatestGitTag();
+  if (latestTag && compareVersions(latestTag, targetVersion) > 0) {
+    targetVersion = formatVersion(parseVersion(latestTag));
+  }
 } else if (args.includes('--auto-ci')) {
   const latestTag = getLatestGitTag();
   if (latestTag && compareVersions(latestTag, targetVersion) >= 0) {

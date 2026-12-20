@@ -1193,6 +1193,12 @@ function closeModal(id, options = {}) {
     suppressNextPopstate = true;
     history.back();
   }
+  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.getTrayPopupMode === 'function') {
+    const tMode = DesktopBridge.getTrayPopupMode();
+    if ((tMode === 'quick-add' && id === 'transaction-modal') || (tMode === 'update' && id === 'desktop-update-modal')) {
+      setTimeout(() => DesktopBridge.closeCurrentWindow(), 80);
+    }
+  }
 }
 
 function closeAllOpenModals() {

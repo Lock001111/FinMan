@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
     webview::NewWindowResponse,
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartManagerExt};
 use tauri_plugin_opener::OpenerExt;
@@ -27,20 +27,24 @@ struct WindowState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 struct DesktopPrefs {
     minimize_to_tray: bool,
+    dark_mode: bool,
 }
 
 impl Default for DesktopPrefs {
     fn default() -> Self {
         Self {
             minimize_to_tray: true,
+            dark_mode: false,
         }
     }
 }
 
 struct DesktopRuntimeState {
     minimize_to_tray: Mutex<bool>,
+    dark_mode: Mutex<bool>,
     is_exiting: Mutex<bool>,
     last_installer_path: Mutex<Option<String>>,
 }
@@ -56,6 +60,7 @@ struct DesktopInfo {
     identifier: String,
     autostart_enabled: bool,
     minimize_to_tray: bool,
+    dark_mode: bool,
     started_hidden: bool,
 }
 
@@ -156,6 +161,150 @@ fn is_allowed_popup_url(url: &tauri::Url) -> bool {
             | "127.0.0.1"
     ) || host.ends_with(".firebaseapp.com")
         || host.ends_with(".web.app")
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: *mut std::ffi::c_void,
+        dw_attribute: u32,
+        pv_attribute: *const std::ffi::c_void,
+        cb_attribute: u32,
+    ) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_dwm_titlebar(window: &WebviewWindow, dark: bool) {
+    if let Ok(hwnd_val) = window.hwnd() {
+        let hwnd = hwnd_val.0 as usize as *mut std::ffi::c_void;
+        let use_dark: i32 = if dark { 1 } else { 0 };
+        // BGR format 0x00BBGGRR: dark #0f172a -> 0x002A170F, light emerald #059669 -> 0x00699605
+        let caption_color: u32 = if dark { 0x002A_170F } else { 0x0069_9605 };
+        let text_color: u32 = 0x00FF_FFFF;
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                20, // DWMWA_USE_IMMERSIVE_DARK_MODE
+                &use_dark as *const i32 as *const std::ffi::c_void,
+                std::mem::size_of::<i32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                35, // DWMWA_CAPTION_COLOR (Windows 11)
+                &caption_color as *const u32 as *const std::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                36, // DWMWA_TEXT_COLOR (Windows 11)
+                &text_color as *const u32 as *const std::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+fn apply_window_titlebar_theme(window: &WebviewWindow, dark: bool) {
+    let _ = window.set_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
+    #[cfg(target_os = "windows")]
+    apply_windows_dwm_titlebar(window, dark);
+}
+
+fn build_app_webview_url(query: Option<&str>) -> Result<WebviewUrl, String> {
+    if cfg!(dev) {
+        let rel = match query {
+            Some(q) if !q.is_empty() => format!("index.html?{q}"),
+            _ => "index.html".to_string(),
+        };
+        Ok(WebviewUrl::App(rel.into()))
+    } else {
+        let full = match query {
+            Some(q) if !q.is_empty() => format!("http://localhost:{LOCALHOST_PORT}/?{q}"),
+            _ => format!("http://localhost:{LOCALHOST_PORT}"),
+        };
+        let parsed = tauri::Url::parse(&full).map_err(|e| format!("URL localhost tidak valid: {e}"))?;
+        Ok(WebviewUrl::External(parsed))
+    }
+}
+
+fn open_or_focus_popup_window(app: &AppHandle, kind: &str) -> Result<(), String> {
+    let (label, title, width, height, min_w, min_h, query) = match kind {
+        "quick-add" => (
+            "quick-add",
+            "Catat Transaksi — FinTrack",
+            700.0,
+            620.0,
+            440.0,
+            500.0,
+            "tray-mode=quick-add",
+        ),
+        "balances" => (
+            "balances",
+            "Saldo Sumber Dana — FinTrack",
+            440.0,
+            540.0,
+            360.0,
+            380.0,
+            "tray-mode=balances",
+        ),
+        "update" => (
+            "update",
+            "Pembaruan FinTrack",
+            560.0,
+            520.0,
+            420.0,
+            380.0,
+            "tray-mode=update",
+        ),
+        _ => return Err("Jenis jendela pop-up tidak dikenal.".to_string()),
+    };
+
+    if let Some(existing) = app.get_webview_window(label) {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        if kind == "balances" {
+            let _ = existing.emit("fintrack-data-changed", ());
+        }
+        return Ok(());
+    }
+
+    let url = build_app_webview_url(Some(query))?;
+    let dark_mode = app
+        .try_state::<DesktopRuntimeState>()
+        .map(|s| *s.dark_mode.lock().unwrap_or_else(|e| e.into_inner()))
+        .unwrap_or(false);
+    let opener_handle = app.clone();
+
+    let mut builder = WebviewWindowBuilder::new(app, label, url)
+        .title(title)
+        .inner_size(width, height)
+        .min_inner_size(min_w, min_h)
+        .center()
+        .theme(Some(if dark_mode { Theme::Dark } else { Theme::Light }))
+        .disable_drag_drop_handler()
+        .on_new_window(move |target_url, _features| {
+            if is_allowed_popup_url(&target_url) {
+                NewWindowResponse::Allow
+            } else {
+                if matches!(target_url.scheme(), "http" | "https") {
+                    let _ = opener_handle.opener().open_url(target_url.as_str(), None::<&str>);
+                }
+                NewWindowResponse::Deny
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon).map_err(|e| format!("Gagal memasang ikon jendela: {e}"))?;
+    }
+
+    let win = builder
+        .build()
+        .map_err(|e| format!("Gagal membuka jendela {label}: {e}"))?;
+    apply_window_titlebar_theme(&win, dark_mode);
+    let _ = win.set_focus();
+    Ok(())
 }
 
 fn focus_main_window(app: &AppHandle) {
@@ -799,6 +948,7 @@ fn launch_elevated_windows_command(_target_path: &Path, _args: &[String]) -> Res
 fn get_desktop_info(app: AppHandle, state: tauri::State<'_, DesktopRuntimeState>) -> DesktopInfo {
     let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
     let minimize_to_tray = *state.minimize_to_tray.lock().unwrap_or_else(|e| e.into_inner());
+    let dark_mode = *state.dark_mode.lock().unwrap_or_else(|e| e.into_inner());
     let started_hidden = std::env::args().any(|a| a == AUTOSTART_ARG);
     let cfg = app.config();
 
@@ -811,6 +961,7 @@ fn get_desktop_info(app: AppHandle, state: tauri::State<'_, DesktopRuntimeState>
         identifier: cfg.identifier.clone(),
         autostart_enabled,
         minimize_to_tray,
+        dark_mode,
         started_hidden,
     }
 }
@@ -846,17 +997,70 @@ fn set_minimize_to_tray(
     state: tauri::State<'_, DesktopRuntimeState>,
     enabled: bool,
 ) -> Result<bool, String> {
-    {
+    let dark_mode = {
         let mut guard = state.minimize_to_tray.lock().unwrap_or_else(|e| e.into_inner());
         *guard = enabled;
-    }
+        *state.dark_mode.lock().unwrap_or_else(|e| e.into_inner())
+    };
     save_desktop_prefs(
         &app,
         &DesktopPrefs {
             minimize_to_tray: enabled,
+            dark_mode,
         },
     );
     Ok(enabled)
+}
+
+#[tauri::command]
+fn set_window_theme(
+    app: AppHandle,
+    state: tauri::State<'_, DesktopRuntimeState>,
+    dark: bool,
+) -> Result<bool, String> {
+    let minimize_to_tray = {
+        let mut guard = state.dark_mode.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = dark;
+        *state.minimize_to_tray.lock().unwrap_or_else(|e| e.into_inner())
+    };
+    save_desktop_prefs(
+        &app,
+        &DesktopPrefs {
+            minimize_to_tray,
+            dark_mode: dark,
+        },
+    );
+    for label in [MAIN_WINDOW_LABEL, "quick-add", "balances", "update"] {
+        if let Some(win) = app.get_webview_window(label) {
+            apply_window_titlebar_theme(&win, dark);
+        }
+    }
+    Ok(dark)
+}
+
+#[tauri::command]
+fn open_tray_popup(app: AppHandle, kind: String) -> Result<(), String> {
+    open_or_focus_popup_window(&app, kind.trim())
+}
+
+#[tauri::command]
+fn close_current_window(window: WebviewWindow) -> Result<(), String> {
+    window
+        .close()
+        .map_err(|e| format!("Gagal menutup jendela: {e}"))
+}
+
+#[tauri::command]
+fn notify_main_data_changed(app: AppHandle) {
+    let _ = app.emit("fintrack-data-changed", ());
+}
+
+#[tauri::command]
+fn show_main_window(app: AppHandle, tab: Option<String>) {
+    if let Some(tab_name) = tab.filter(|t| !t.trim().is_empty()) {
+        let _ = app.emit_to(MAIN_WINDOW_LABEL, "fintrack-switch-tab", tab_name);
+    }
+    focus_main_window(&app);
 }
 
 #[tauri::command]
@@ -1084,6 +1288,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(DesktopRuntimeState {
             minimize_to_tray: Mutex::new(true),
+            dark_mode: Mutex::new(false),
             is_exiting: Mutex::new(false),
             last_installer_path: Mutex::new(None),
         })
@@ -1094,19 +1299,15 @@ pub fn run() {
                 let st = app.state::<DesktopRuntimeState>();
                 let mut m = st.minimize_to_tray.lock().unwrap_or_else(|e| e.into_inner());
                 *m = prefs.minimize_to_tray;
+                let mut d = st.dark_mode.lock().unwrap_or_else(|e| e.into_inner());
+                *d = prefs.dark_mode;
             }
 
             let win_state = load_window_state(&app_handle);
             let started_hidden = std::env::args().any(|a| a == AUTOSTART_ARG);
             let opener_handle = app_handle.clone();
 
-            let main_url = if cfg!(dev) {
-                WebviewUrl::App("index.html".into())
-            } else {
-                let localhost_url = tauri::Url::parse(&format!("http://localhost:{LOCALHOST_PORT}"))
-                    .map_err(|e| format!("URL localhost tidak valid: {e}"))?;
-                WebviewUrl::External(localhost_url)
-            };
+            let main_url = build_app_webview_url(None)?;
 
             let mut win_builder = WebviewWindowBuilder::new(
                 app,
@@ -1117,6 +1318,7 @@ pub fn run() {
             .inner_size(1200.0, 800.0)
             .min_inner_size(420.0, 560.0)
             .center()
+            .theme(Some(if prefs.dark_mode { Theme::Dark } else { Theme::Light }))
             .visible(!started_hidden)
             .disable_drag_drop_handler()
             .on_new_window(move |url, _features| {
@@ -1135,30 +1337,59 @@ pub fn run() {
             }
 
             let window = win_builder.build()?;
+            apply_window_titlebar_theme(&window, prefs.dark_mode);
             if win_state.maximized && !started_hidden {
                 let _ = window.maximize();
             }
 
-            // System Tray
-            let open_item = MenuItem::with_id(app, "open", "Buka FinTrack", true, None::<&str>)?;
-            let quick_add_item = MenuItem::with_id(app, "quick_add", "Catat Transaksi Cepat", true, None::<&str>)?;
+            // System Tray (buka aplikasi utama lewat klik 2x icon tray)
+            let quick_add_item = MenuItem::with_id(app, "quick_add", "Catat Transaksi", true, None::<&str>)?;
+            let balances_item = MenuItem::with_id(app, "balances", "Lihat Saldo", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Pengaturan", true, None::<&str>)?;
-            let exit_item = MenuItem::with_id(app, "exit", "Keluar (Exit)", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&open_item, &quick_add_item, &settings_item, &exit_item])?;
+            let check_update_item = MenuItem::with_id(app, "check_update", "Cek Update", true, None::<&str>)?;
+            let exit_sep = PredefinedMenuItem::separator(app)?;
+            let exit_item = MenuItem::with_id(app, "exit", "Exit", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(
+                app,
+                &[
+                    &quick_add_item,
+                    &balances_item,
+                    &settings_item,
+                    &check_update_item,
+                    &exit_sep,
+                    &exit_item,
+                ],
+            )?;
 
             let mut tray_builder = TrayIconBuilder::with_id("fintrack-tray")
                 .menu(&tray_menu)
-                .tooltip("FinTrack - Pengelola Keuangan Pribadi")
+                .tooltip("FinTrack - Pengelola Keuangan Pribadi (Klik 2x untuk buka)")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => focus_main_window(app),
                     "quick_add" => {
-                        focus_main_window(app);
-                        let _ = app.emit("fintrack-tray-quick-add", ());
+                        let _ = open_or_focus_popup_window(app, "quick-add");
+                    }
+                    "balances" => {
+                        let _ = open_or_focus_popup_window(app, "balances");
                     }
                     "settings" => {
-                        focus_main_window(app);
-                        let _ = app.emit("fintrack-tray-open-settings", ());
+                        let was_visible = app
+                            .get_webview_window(MAIN_WINDOW_LABEL)
+                            .and_then(|w| w.is_visible().ok())
+                            .unwrap_or(false);
+                        let _ = app.emit_to(MAIN_WINDOW_LABEL, "fintrack-tray-open-settings", ());
+                        if was_visible {
+                            focus_main_window(app);
+                        } else {
+                            let app_show = app.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_millis(80));
+                                focus_main_window(&app_show);
+                            });
+                        }
+                    }
+                    "check_update" => {
+                        let _ = app.emit_to(MAIN_WINDOW_LABEL, "fintrack-tray-check-update", ());
                     }
                     "exit" => {
                         let st = app.state::<DesktopRuntimeState>();
@@ -1174,9 +1405,8 @@ pub fn run() {
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                    if let TrayIconEvent::DoubleClick {
                         button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
                         ..
                     } = event
                     {
@@ -1229,12 +1459,17 @@ pub fn run() {
             set_autostart_enabled,
             get_minimize_to_tray,
             set_minimize_to_tray,
+            set_window_theme,
             check_github_release,
             download_and_install_update,
             open_installer_folder,
             restart_desktop_as_admin,
             send_desktop_notification,
-            open_external_url
+            open_external_url,
+            open_tray_popup,
+            close_current_window,
+            notify_main_data_changed,
+            show_main_window
         ])
         .run(tauri::generate_context!())
         .expect("error while running FinTrack desktop application");

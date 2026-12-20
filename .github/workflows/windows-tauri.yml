@@ -1,23 +1,20 @@
 name: Build & Release FinTrack Windows Desktop (Tauri v2)
 
 on:
+  workflow_run:
+    workflows:
+      - 'Build & Release FinTrack Android APK'
+    types:
+      - completed
+    branches:
+      - main
+      - master
   push:
     branches:
       - main
       - master
-    tags:
-      - 'v*'
     paths:
       - 'src-tauri/**'
-      - 'js/**'
-      - 'index.html'
-      - 'manifest.json'
-      - 'sw.js'
-      - 'icon-512.png'
-      - 'icon-192.png'
-      - 'icon.svg'
-      - 'package.json'
-      - 'scripts/**'
       - '.github/workflows/windows-tauri.yml'
   workflow_dispatch:
 
@@ -26,13 +23,17 @@ permissions:
 
 jobs:
   build-windows-tauri:
-    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip ci]')
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip ci]'))
     runs-on: windows-latest
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref }}
           fetch-depth: 0
 
       - name: Setup Node.js 20
@@ -58,10 +59,13 @@ jobs:
             npm install --ignore-scripts --no-audit --no-fund
           }
 
-      - name: Sync Tauri Version & Export Env
+      - name: Sync Tauri & Web Version to Latest Release Tag
         id: ver
         shell: pwsh
-        run: node scripts/sync-tauri-version.mjs
+        run: |
+          git fetch --tags --force
+          node scripts/version-manager.mjs --match-latest-tag
+          node scripts/sync-tauri-version.mjs
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
 

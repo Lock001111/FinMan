@@ -209,6 +209,67 @@
     return Boolean(await invokeDesktop('set_minimize_to_tray', { enabled: Boolean(enabled) }));
   }
 
+  function getTrayPopupMode() {
+    try {
+      if (typeof window === 'undefined' || !window.location || !window.location.search) return '';
+      const params = new URLSearchParams(window.location.search);
+      const mode = String(params.get('tray-mode') || '').trim().toLowerCase();
+      return ['quick-add', 'balances', 'update'].includes(mode) ? mode : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  async function syncWindowTheme(isDark) {
+    if (!isTauriDesktopRuntime()) return false;
+    try {
+      return Boolean(await invokeDesktop('set_window_theme', { dark: Boolean(isDark) }));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function openTrayPopup(kind) {
+    if (!isTauriDesktopRuntime()) return false;
+    try {
+      await invokeDesktop('open_tray_popup', { kind: String(kind || '') });
+      return true;
+    } catch (err) {
+      console.warn('Gagal membuka jendela pop-up tray:', err);
+      return false;
+    }
+  }
+
+  async function closeCurrentWindow() {
+    if (!isTauriDesktopRuntime()) return false;
+    try {
+      await invokeDesktop('close_current_window');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function notifyDataChanged() {
+    if (!isTauriDesktopRuntime()) return false;
+    try {
+      await invokeDesktop('notify_main_data_changed');
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function showMainWindow(tab) {
+    if (!isTauriDesktopRuntime()) return false;
+    try {
+      await invokeDesktop('show_main_window', { tab: tab ? String(tab) : null });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   async function sendDesktopNotification(title, body) {
     if (!isTauriDesktopRuntime()) return false;
     try {
@@ -218,6 +279,31 @@
       }));
     } catch (err) {
       console.warn('Gagal menampilkan Windows Toast:', err);
+      return false;
+    }
+  }
+
+  async function testDesktopNotification() {
+    if (!isTauriDesktopRuntime()) {
+      if (typeof showAppToast === 'function') {
+        showAppToast('Khusus Windows Desktop', 'Tes Windows Toast hanya berjalan pada aplikasi desktop FinTrack.', { tone: 'amber', duration: 3500 });
+      }
+      return false;
+    }
+    try {
+      await invokeDesktop('send_desktop_notification', {
+        title: 'FinTrack Windows',
+        body: 'Notifikasi Toast native Windows aktif dan berjalan normal.'
+      });
+      if (typeof showAppToast === 'function') {
+        showAppToast('Notifikasi Terkirim', 'Cek banner/Action Center Windows Anda.', { tone: 'emerald', duration: 3500 });
+      }
+      return true;
+    } catch (err) {
+      const msg = String(err?.message || err || 'Gagal mengirim notifikasi Windows.');
+      if (typeof showAppAlert === 'function') {
+        showAppAlert(msg, 'Gagal Tes Notifikasi');
+      }
       return false;
     }
   }
@@ -291,12 +377,15 @@
   async function checkDesktopGithubRelease(repoInput, options = {}) {
     const repo = normalizeRepoSlug(repoInput || getDesktopRepoSlug());
     const silent = Boolean(options && options.silent);
+    const fromTray = Boolean(options && options.fromTray);
     const bypassCooldown = Boolean(options && options.bypassCooldown);
 
     if (!repo || !repo.includes('/')) {
       const errMsg = 'Isi nama repositori GitHub dengan format owner/nama-repo terlebih dahulu.';
       updateLocalProgressState({ status: 'error', message: '', error: errMsg });
-      if (!silent && typeof showAppAlert === 'function') {
+      if (fromTray && isTauriDesktopRuntime()) {
+        sendDesktopNotification('Cek Update FinTrack', errMsg);
+      } else if (!silent && typeof showAppAlert === 'function') {
         showAppAlert(errMsg, 'Repositori Belum Diisi');
       }
       return null;
@@ -361,20 +450,27 @@
             message: `Tersedia versi baru ${info.tagName} (${formatBytes(info.asset.size)}). Terpasang: ${installedVer}.`,
             error: ''
           });
-          if (silent && isTauriDesktopRuntime()) {
+          if (fromTray && isTauriDesktopRuntime()) {
+            await openTrayPopup('update');
+          } else if (silent && isTauriDesktopRuntime()) {
             sendDesktopNotification(
               `FinTrack ${info.tagName} Tersedia`,
               `Pembaruan Windows Desktop siap dipasang (versi Anda: ${installedVer}).`
             );
+          } else if (!silent) {
+            openDesktopUpdateModal();
           }
-          if (!silent) openDesktopUpdateModal();
         } else {
           updateLocalProgressState({
             status: 'no_asset',
             message: `Versi ${info.tagName} ditemukan, namun aset installer (.exe/.msi) belum tersedia di rilis ini.`,
             error: ''
           });
-          if (!silent) openDesktopUpdateModal();
+          if (fromTray && isTauriDesktopRuntime()) {
+            await openTrayPopup('update');
+          } else if (!silent) {
+            openDesktopUpdateModal();
+          }
         }
       } else {
         updateLocalProgressState({
@@ -382,7 +478,9 @@
           message: `FinTrack ${installedVer} sudah merupakan versi terbaru.`,
           error: ''
         });
-        if (!silent && typeof showAppToast === 'function') {
+        if (fromTray && isTauriDesktopRuntime()) {
+          sendDesktopNotification('FinTrack Sudah Terbaru', `Versi terpasang ${installedVer} adalah versi paling baru.`);
+        } else if (!silent && typeof showAppToast === 'function') {
           showAppToast('Versi Sudah Terbaru', `FinTrack ${installedVer} sudah paling baru.`, { tone: 'emerald', duration: 3500 });
         }
       }
@@ -394,7 +492,9 @@
         message: '',
         error: msg
       });
-      if (!silent) {
+      if (fromTray && isTauriDesktopRuntime()) {
+        sendDesktopNotification('Gagal Cek Update', msg);
+      } else if (!silent) {
         openDesktopUpdateModal();
       }
       return null;
@@ -618,7 +718,7 @@
       btnInstall.disabled = !canInstall;
       btnInstall.textContent = st.status === 'downloading'
         ? 'Mengunduh...'
-        : (st.status === 'launching' ? 'Menjalankan...' : (isError ? 'Coba Unduh & Pasang Lagi' : 'Unduh & Pasang'));
+        : (st.status === 'launching' ? 'Memasang...' : (isError ? 'Coba Lagi' : 'Update'));
     }
 
     const hasInstallerFile = Boolean(st.filePath || lastInstallerPath);
@@ -711,7 +811,103 @@
     await openDesktopExternalUrl(url);
   }
 
+  function reloadCoreStateFromLocalStorage() {
+    try {
+      const accRaw = localStorage.getItem('vf_idr_accounts');
+      if (accRaw && typeof accounts !== 'undefined') accounts = JSON.parse(accRaw) || accounts;
+      const catRaw = localStorage.getItem('vf_idr_categories');
+      if (catRaw && typeof categories !== 'undefined') categories = JSON.parse(catRaw) || categories;
+      const txRaw = localStorage.getItem('vf_idr_transactions');
+      if (txRaw && typeof transactions !== 'undefined') transactions = JSON.parse(txRaw) || transactions;
+      const recRaw = localStorage.getItem('vf_recurring_bills');
+      if (recRaw && typeof recurringBills !== 'undefined') recurringBills = JSON.parse(recRaw) || recurringBills;
+      const budRaw = localStorage.getItem('vf_idr_budgets');
+      if (budRaw && typeof budgets !== 'undefined') budgets = JSON.parse(budRaw) || budgets;
+      const tplRaw = localStorage.getItem('vf_tx_templates');
+      if (tplRaw && typeof txTemplates !== 'undefined') txTemplates = JSON.parse(tplRaw) || txTemplates;
+      const exclRaw = localStorage.getItem('vf_exclusion_config');
+      if (exclRaw && typeof exclusionConfig !== 'undefined') exclusionConfig = JSON.parse(exclRaw) || exclusionConfig;
+    } catch (_) {}
+  }
+
+  let trayBalancesShowAll = false;
+  let trayBalancesPrivacy = false;
+
+  function renderTrayBalancesPopup() {
+    const listEl = document.getElementById('tray-balances-list');
+    const totalLiquidEl = document.getElementById('tray-balances-total-liquid');
+    const totalNwEl = document.getElementById('tray-balances-total-nw');
+    const toggleAllBtn = document.getElementById('btn-tray-balances-toggle-all');
+    const privIcon = document.getElementById('icon-tray-balances-privacy');
+    if (!listEl) return;
+
+    reloadCoreStateFromLocalStorage();
+    const accList = (typeof accounts !== 'undefined' && Array.isArray(accounts)) ? accounts : [];
+    const txList = typeof getEffectiveTransactions === 'function'
+      ? getEffectiveTransactions('global')
+      : ((typeof transactions !== 'undefined' && Array.isArray(transactions)) ? transactions : []);
+
+    const balMap = {};
+    accList.forEach(a => { balMap[a.id] = parseFloat(a.initialBalance || 0) || 0; });
+    txList.forEach(tx => {
+      const amt = parseFloat(tx.amount) || 0;
+      if (tx.type === 'income') {
+        if (balMap[tx.accountId] !== undefined) balMap[tx.accountId] += amt;
+      } else if (tx.type === 'expense') {
+        if (balMap[tx.accountId] !== undefined) balMap[tx.accountId] -= amt;
+      } else if (tx.type === 'transfer') {
+        const fee = parseFloat(tx.adminFee) || 0;
+        if (balMap[tx.accountId] !== undefined) balMap[tx.accountId] -= (amt + fee);
+        if (balMap[tx.toAccountId] !== undefined) balMap[tx.toAccountId] += amt;
+      }
+    });
+
+    const totalLiquid = Object.values(balMap).reduce((s, v) => s + v, 0);
+    const totalInv = typeof getTotalInvestmentAssetsValue === 'function' ? getTotalInvestmentAssetsValue() : 0;
+    const totalNw = totalLiquid + totalInv;
+    const fmt = (n) => (typeof formatCurrency === 'function' ? formatCurrency(n) : `Rp ${Math.round(n).toLocaleString('id-ID')}`);
+    const esc = (s) => (typeof escapeHtml === 'function' ? escapeHtml(String(s || '')) : String(s || ''));
+
+    if (totalLiquidEl) totalLiquidEl.textContent = trayBalancesPrivacy ? 'Rp ••••••' : fmt(totalLiquid);
+    if (totalNwEl) totalNwEl.textContent = trayBalancesPrivacy ? 'Kekayaan Bersih: Rp ••••••' : `Kekayaan Bersih: ${fmt(totalNw)}`;
+    if (privIcon) privIcon.setAttribute('data-lucide', trayBalancesPrivacy ? 'eye-off' : 'eye');
+    if (toggleAllBtn) toggleAllBtn.textContent = trayBalancesShowAll ? 'Dashboard Saja' : 'Semua Aktif';
+
+    const visibleAccs = accList.filter(a => !a.isArchived && (trayBalancesShowAll || (a.showOnDashboard ?? true)));
+    if (visibleAccs.length === 0) {
+      listEl.innerHTML = '<div class="py-8 text-center text-xs text-slate-400">Tidak ada sumber dana aktif yang ditampilkan.</div>';
+    } else {
+      listEl.innerHTML = visibleAccs.map(a => {
+        const val = balMap[a.id] || 0;
+        const hidden = trayBalancesPrivacy;
+        return `
+          <div class="flex items-center justify-between gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div class="min-w-0">
+              <div class="text-sm font-semibold text-slate-800 truncate">${esc(a.name)}</div>
+              <div class="text-[11px] text-slate-500">${esc(a.type || 'Rekening')}</div>
+            </div>
+            <div class="text-sm font-bold tabular-nums whitespace-nowrap shrink-0 ${val >= 0 ? 'text-slate-900' : 'text-rose-600'}">
+              ${hidden ? 'Rp ••••••' : fmt(val)}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+  }
+
+  function toggleTrayBalancesPrivacy() {
+    trayBalancesPrivacy = !trayBalancesPrivacy;
+    renderTrayBalancesPopup();
+  }
+
+  function toggleTrayBalancesShowAll() {
+    trayBalancesShowAll = !trayBalancesShowAll;
+    renderTrayBalancesPopup();
+  }
+
   async function init() {
+    const trayMode = getTrayPopupMode();
     if (!isTauriDesktopRuntime()) {
       renderDesktopSettingsUI();
       return;
@@ -719,7 +915,15 @@
     try {
       document.documentElement.classList.add('ft-desktop-tauri');
       if (document.body) document.body.classList.add('ft-desktop-tauri');
+      if (trayMode) {
+        document.documentElement.classList.add('ft-tray-popup', `ft-tray-${trayMode}`);
+        if (document.body) document.body.classList.add('ft-tray-popup', `ft-tray-${trayMode}`);
+      }
     } catch (_) {}
+
+    // Sinkronkan warna title bar Windows sesuai tema aktif aplikasi
+    const isDarkNow = Boolean(typeof uiPrefs !== 'undefined' ? uiPrefs?.darkMode : document.documentElement.classList.contains('dark'));
+    syncWindowTheme(isDarkNow);
 
     if (!desktopListenersInitialized) {
       desktopListenersInitialized = true;
@@ -741,20 +945,59 @@
           });
         } catch (_) {}
         try {
-          await listen('fintrack-tray-quick-add', () => {
-            if (typeof openTransactionModal === 'function') {
-              openTransactionModal();
-            }
-          });
-        } catch (_) {}
-        try {
           await listen('fintrack-tray-open-settings', () => {
+            if (trayMode) return;
+            if (typeof closeAllOpenModals === 'function') closeAllOpenModals();
             if (typeof switchTab === 'function') {
               switchTab('settings', false);
             }
           });
         } catch (_) {}
+        try {
+          await listen('fintrack-switch-tab', (event) => {
+            if (trayMode) return;
+            const targetTab = String(event?.payload || '').trim();
+            if (targetTab && typeof switchTab === 'function') {
+              switchTab(targetTab, false);
+            }
+          });
+        } catch (_) {}
+        try {
+          await listen('fintrack-tray-check-update', () => {
+            if (trayMode) return;
+            checkDesktopGithubRelease(getDesktopRepoSlug(), { fromTray: true, bypassCooldown: true });
+          });
+        } catch (_) {}
+        try {
+          await listen('fintrack-data-changed', () => {
+            reloadCoreStateFromLocalStorage();
+            if (trayMode === 'balances') {
+              renderTrayBalancesPopup();
+            } else if (!trayMode && typeof renderAll === 'function') {
+              renderAll();
+            }
+          });
+        } catch (_) {}
       }
+    }
+
+    if (trayMode === 'quick-add') {
+      if (typeof openTransactionModal === 'function') {
+        openTransactionModal();
+      }
+      if (typeof lucide !== 'undefined') lucide.createIcons();
+      return;
+    }
+
+    if (trayMode === 'balances') {
+      renderTrayBalancesPopup();
+      return;
+    }
+
+    if (trayMode === 'update') {
+      openDesktopUpdateModal();
+      checkDesktopGithubRelease(getDesktopRepoSlug(), { bypassCooldown: true });
+      return;
     }
 
     renderDesktopSettingsUI();
@@ -768,17 +1011,24 @@
 
   const api = {
     isTauriDesktopRuntime,
+    getTrayPopupMode,
     getDesktopInfo,
     getAutostartEnabled,
     setAutostartEnabled,
     getMinimizeToTray,
     setMinimizeToTray,
+    syncWindowTheme,
+    openTrayPopup,
+    closeCurrentWindow,
+    notifyDataChanged,
+    showMainWindow,
     checkDesktopGithubRelease,
     downloadAndInstallDesktopUpdate,
     subscribeDesktopUpdateProgress,
     openDesktopInstallerFolder,
     restartDesktopAsAdmin,
     sendDesktopNotification,
+    testDesktopNotification,
     openDesktopExternalUrl,
     getDesktopRepoSlug,
     setDesktopRepoSlug,
@@ -786,6 +1036,9 @@
     setAutoDesktopUpdateCheckEnabled,
     openDesktopUpdateModal,
     renderDesktopSettingsUI,
+    renderTrayBalancesPopup,
+    toggleTrayBalancesPrivacy,
+    toggleTrayBalancesShowAll,
     handleDesktopAutostartToggle,
     handleDesktopMinimizeToTrayToggle,
     handleDesktopRunAsAdmin,

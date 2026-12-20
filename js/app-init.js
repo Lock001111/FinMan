@@ -23,6 +23,9 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
 
   sanitizeState();
+  const trayPopupMode = (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.getTrayPopupMode === 'function')
+    ? DesktopBridge.getTrayPopupMode()
+    : '';
   const isAndroidNativeApp = typeof NativeBridge !== 'undefined' && typeof NativeBridge.isAndroidNative === 'function' && NativeBridge.isAndroidNative();
   if (isAndroidNativeApp && typeof NativeBridge.syncStatusBarTheme === 'function') {
     NativeBridge.syncStatusBarTheme();
@@ -31,6 +34,14 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (typeof applyThemeSettings === 'function') applyThemeSettings();
   initPickers();
   initNoteKeydownListener();
+  if (trayPopupMode) {
+    populateDropdowns();
+    setupMoneyInputsForNumpad();
+    if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.init === 'function') {
+      await DesktopBridge.init();
+    }
+    return;
+  }
   updateCompareSelectors();
   checkAppLockOnStartup();
   renderAll();

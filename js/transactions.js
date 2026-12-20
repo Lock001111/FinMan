@@ -2052,7 +2052,8 @@ function renderTransactions() {
     // Tampilan Desktop (Tabel)
     if (tbody) {
       const tr = document.createElement('tr');
-      tr.className = `hover:bg-slate-50/80 transition border-b border-slate-100 ${isSelected ? 'bg-slate-100/80' : ''}`;
+      const exclRowCls = exclState === 'full' ? 'ft-tx-excluded-full' : (exclState === 'partial' ? 'ft-tx-excluded-partial' : '');
+      tr.className = `transition border-b border-slate-100 ${exclRowCls ? exclRowCls : 'hover:bg-slate-50/80'} ${isSelected ? 'bg-slate-100/80' : ''}`;
       tr.innerHTML = `
         <td class="tx-col-select px-2.5 py-3 text-center w-9 ${txTableEditMode ? '' : 'hidden'}">
           <input type="checkbox" data-tx-id="${safeTxAttrId}" ${isSelected ? 'checked' : ''} onchange="toggleTxSelection('${safeTxJsArg}', this.checked)" aria-label="Pilih transaksi" class="tx-row-chk rounded text-emerald-600 focus:ring-slate-400 h-4 w-4 cursor-pointer" />
@@ -2162,9 +2163,10 @@ function renderTransactions() {
         </div>
       ` : '';
 
+      const exclCardCls = exclState === 'full' ? 'ft-tx-excluded-full' : (exclState === 'partial' ? 'ft-tx-excluded-partial' : 'bg-white');
       wrapper.innerHTML = `
         ${swipeActionsHtml}
-        <div class="${txTableEditMode ? 'tx-swipe-inner ' : ''}bg-white p-3.5 rounded-xl border ${isSelected ? 'border-slate-400 ring-1 ring-slate-300' : 'border-slate-200/90'} shadow-2xs space-y-2.5">
+        <div class="${txTableEditMode ? 'tx-swipe-inner ' : ''}${exclCardCls} p-3.5 rounded-xl border ${isSelected ? 'border-slate-400 ring-1 ring-slate-300' : 'border-slate-200/90'} shadow-2xs space-y-2.5">
           <div class="flex items-center justify-between border-b border-slate-100 pb-2 gap-2">
             <div class="flex items-center gap-2 min-w-0">
               ${txTableEditMode ? `<input type="checkbox" data-tx-id="${safeTxAttrId}" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleTxSelection('${safeTxJsArg}', this.checked)" aria-label="Pilih transaksi" class="tx-row-chk rounded text-emerald-600 focus:ring-slate-400 h-4 w-4 cursor-pointer shrink-0" />` : ''}
@@ -3833,6 +3835,9 @@ function saveTransaction(e) {
 
   // Transaksi & jadwal reminder disimpan dalam satu pass agar cepat
   persistState(true);
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime()) {
+    DesktopBridge.notifyDataChanged();
+  }
   closeModal('transaction-modal');
   renderAll();
 
