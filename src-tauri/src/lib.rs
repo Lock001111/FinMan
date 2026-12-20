@@ -274,13 +274,13 @@ fn reveal_tray_popup(app: &AppHandle, seq: u64) {
     });
 }
 
-fn reset_tray_popup_to_standby(window: &WebviewWindow) {
-    let dark_mode = window
-        .app_handle()
+fn reset_tray_popup_to_standby(app: &AppHandle) {
+    let dark_mode = app
         .try_state::<DesktopRuntimeState>()
         .map(|s| *s.dark_mode.lock().unwrap_or_else(|e| e.into_inner()))
         .unwrap_or(false);
-    let _ = window.emit(
+    let _ = app.emit_to(
+        TRAY_POPUP_LABEL,
         "fintrack-tray-show-view",
         serde_json::json!({ "mode": "standby", "darkMode": dark_mode, "seq": 0 }),
     );
@@ -1247,7 +1247,7 @@ fn close_current_window(window: WebviewWindow) -> Result<(), String> {
         let res = window
             .hide()
             .map_err(|e| format!("Gagal menyembunyikan jendela: {e}"));
-        reset_tray_popup_to_standby(&window);
+        reset_tray_popup_to_standby(window.app_handle());
         return res;
     }
     if window.label() == "update" {
@@ -1304,7 +1304,7 @@ fn win_close(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
         let res = window
             .hide()
             .map_err(|e| format!("Gagal menyembunyikan jendela: {e}"));
-        reset_tray_popup_to_standby(&window);
+        reset_tray_popup_to_standby(&app);
         return res;
     }
     if window.label() == "update" {
@@ -1730,7 +1730,7 @@ pub fn run() {
                         api.prevent_close();
                         let _ = window.hide();
                         if label == TRAY_POPUP_LABEL {
-                            reset_tray_popup_to_standby(window);
+                            reset_tray_popup_to_standby(window.app_handle());
                         }
                     }
                 }
