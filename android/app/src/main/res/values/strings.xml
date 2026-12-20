@@ -4,7 +4,7 @@
     <string name="title_activity_main">FinTrack</string>
     <string name="package_name">com.fintrack.finance</string>
     <string name="custom_url_scheme">com.fintrack.finance</string>
-    <string name="app_version">v1.5.11</string>
+    <string name="app_version">v1.5.12</string>
     <string name="widget_summary_name">FinTrack Ringkasan &amp; Catat Cepat</string>
     <string name="widget_summary_desc">Menampilkan arus kas, saldo kas, pengeluaran hari ini, dan tombol + Catat langsung dari layar utama.</string>
     <string name="widget_tx_name">FinTrack Daftar Transaksi Bulan Ini</string>

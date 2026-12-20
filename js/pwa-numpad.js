@@ -1,7 +1,7 @@
 // ==================== PWA Install/Update Engine, Lifecycle Sync & Mobile In-App Numpad ====================
 
 // ==================== PWA INSTALLATION & UPDATE ENGINE ====================
-const APP_VERSION = 'v1.5.11';
+const APP_VERSION = 'v1.5.12';
 
 let deferredInstallPrompt = null;
 let pwaWaitingWorker = null;
