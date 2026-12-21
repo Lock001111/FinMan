@@ -20,13 +20,13 @@
     {
       version: 'v1.5.13',
       date: '',
-      title: 'Sinkronisasi Harian Wajib, Notifikasi Akurat & Log Perubahan',
+      title: 'Pengaturan Analisa, Mode Fokus Tren, Sinkronisasi Harian & Log Perubahan',
       notes: [
-        'Menambahkan **sinkronisasi wajib pertama hari ini** di Android, Web/PWA, dan Windows Desktop (termasuk bangun dari *sleep/hibernate* saat *idle* di System Tray).',
-        'Saat aplikasi **terbuka**, layar pemuatan FinTrack tampil hingga sinkronisasi selesai; saat hanya *idle* di **System Tray**, sinkronisasi berjalan senyap di latar belakang.',
-        'Menambahkan mekanisme **retry otomatis 5× jeda 5 detik** (maks. ~25 detik) saat koneksi terputus sebelum beralih ke data lokal dan otomatis menyinkronkan kembali saat online.',
-        'Menunda notifikasi harian (tagihan jatuh tempo & rekonsiliasi) hingga sinkronisasi selesai agar data selalu mutakhir.',
-        'Menambahkan **Log Perubahan Aplikasi** di menu Pengaturan dan tombol cepat di pop-up Pembaruan.'
+        'Menambahkan panel **Pengaturan Analisa** (default tertutup) yang menyatukan pencarian teks, filter transaksi (jenis, sumber dana, kategori, subkategori, kelas), dan Pengecualian Analisa — konsisten hingga perbandingan MoM/YoY, breakdown, tag, kalender, serta rincian tanggal/bulan.',
+        'Menambahkan **mode fokus legend** (*solo / multi-pilih* dan reset otomatis saat semua tercoret) pada seluruh grafik tren termasuk Tren Tahunan di Dashboard.',
+        'Menambahkan **sinkronisasi wajib pertama hari ini** dengan retry 5× jeda 5 detik, sinkronisasi senyap di latar belakang saat *idle* di System Tray, serta penundaan notifikasi hingga data mutakhir.',
+        'Menambahkan **Log Perubahan Aplikasi** di Pengaturan & pop-up Update dengan penyaring catatan rilis agar perbedaan tiap versi tampil jelas.',
+        'Memperbaiki pop-up **System Tray** yang sempat tertahan menampilkan logo saja setelah sinkronisasi latar belakang.'
       ].join('\n')
     },
     {
@@ -351,6 +351,48 @@
     }
   }
 
+  function stripBoilerplateFromReleaseNotes(rawBody) {
+    const raw = String(rawBody || '').replace(/\r\n/g, '\n');
+    if (!raw.trim()) return '';
+
+    const boilerplateLinePatterns = [
+      /^#{1,3}\s*FinTrack\s+(Android|Windows Desktop)\s+v?\d+\.\d+/i,
+      /^[-*•]\s*\*\*Unduh APK\*\*:/i,
+      /^[-*•]\s*\*\*Package ID\*\*:/i,
+      /^[-*•]\s*\*\*Mode Tanda Tangan\*\*:/i,
+      /^[-*•]\s*\*\*Pembaruan In-Place\*\*:/i,
+      /^[-*•]\s*Installer NSIS\s*\(\.exe\):/i,
+      /^[-*•]\s*Installer MSI\s*\(\.msi\):/i,
+      /^[-*•]\s*Pembaruan In-App:/i,
+      /^\*\*Full Changelog\*\*:/i,
+      /^<!--.*-->$/
+    ];
+
+    const keptLines = raw.split('\n').filter(line => {
+      const trimmed = line.trim();
+      if (!trimmed) return true;
+      return !boilerplateLinePatterns.some(re => re.test(trimmed));
+    });
+
+    const cleaned = keptLines
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    // Anggap kosong bila tidak ada karakter informatif tersisa selain tanda baca/heading kosong
+    const informative = cleaned.replace(/^#+\s*$/gm, '').replace(/[-*•_\s]/g, '');
+    return informative.length >= 6 ? cleaned : '';
+  }
+
+  function isGenericReleaseTitle(title, verTag) {
+    const t = String(title || '').trim();
+    if (!t) return true;
+    const norm = t.toLowerCase();
+    const vNorm = String(verTag || '').toLowerCase();
+    if (norm === vNorm || norm === vNorm.replace(/^v/, '')) return true;
+    return /^fintrack(\s+(android|windows|desktop))?\s+v?\d+\.\d+/i.test(t);
+  }
+
   function getMergedChangelogEntries() {
     const localHistory = loadInstalledHistory();
     const ghCache = loadGithubCache();
@@ -387,8 +429,21 @@
     for (const gh of ghCache) {
       const entry = ensureEntry(gh.tagName || gh.version);
       if (!entry) continue;
-      if (gh.releaseName) entry.title = gh.releaseName;
-      if (gh.body && gh.body.trim()) entry.notes = gh.body.trim();
+      const cleanBody = stripBoilerplateFromReleaseNotes(gh.body);
+      const hasBuiltinNotes = Boolean(entry.notes && entry.source === 'builtin');
+      // Jangan timpa catatan bawaan yang spesifik bila isi rilis GitHub hanya template otomatis
+      if (cleanBody) {
+        entry.notes = cleanBody;
+      } else if (!hasBuiltinNotes) {
+        entry.notes = '';
+      }
+      if (gh.releaseName && (!entry.title || !isGenericReleaseTitle(gh.releaseName, entry.version))) {
+        if (!isGenericReleaseTitle(gh.releaseName, entry.version)) {
+          entry.title = gh.releaseName;
+        } else if (!entry.title) {
+          entry.title = `Rilis ${entry.version}`;
+        }
+      }
       if (gh.publishedAt) entry.publishedAt = gh.publishedAt;
       if (gh.htmlUrl) entry.htmlUrl = gh.htmlUrl;
       entry.source = entry.source === 'builtin' ? 'github_merged' : 'github';
@@ -402,8 +457,17 @@
         entry.installedAt = loc.installedAt || '';
       }
       entry.platform = loc.platform || entry.platform || detectPlatformLabel();
+    }
+
+    for (const entry of map.values()) {
+      if (!entry.title) {
+        entry.title = entry.installedLocally ? `Versi ${entry.version}` : `Rilis ${entry.version}`;
+      }
       if (!entry.notes) {
-        entry.notes = 'Versi ini tercatat pernah terpasang pada perangkat ini. Muat ulang dari GitHub untuk melihat catatan rilis lengkap.';
+        const platText = entry.platform ? ` (${entry.platform})` : '';
+        entry.notes = entry.htmlUrl
+          ? `Rilis pemeliharaan ${entry.version}${platText} belum menyertakan ringkasan perubahan khusus. Ketuk tautan **GitHub** untuk melihat rincian commit/rilis.`
+          : `Versi ${entry.version}${platText} tercatat tanpa catatan perubahan khusus pada rilis ini. Muat ulang dari GitHub untuk mengambil ringkasan terbaru.`;
       }
     }
 

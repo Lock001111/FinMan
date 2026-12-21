@@ -1263,6 +1263,23 @@
     }
   }
 
+  function setTraySplashVisible(visible, statusText = '') {
+    const splashEl = document.getElementById('tray-popup-splash');
+    const splashSub = document.getElementById('tray-popup-splash-status');
+    if (splashEl) {
+      splashEl.classList.toggle('hidden', !visible);
+      splashEl.classList.toggle('flex', Boolean(visible));
+    }
+    if (splashSub) {
+      if (statusText) {
+        splashSub.textContent = statusText;
+        splashSub.classList.remove('hidden');
+      } else {
+        splashSub.classList.add('hidden');
+      }
+    }
+  }
+
   function showTrayView(mode, darkMode, seq) {
     const cleanMode = ['quick-add', 'balances', 'bills'].includes(mode) ? mode : 'standby';
     activeTrayMode = cleanMode;
@@ -1284,41 +1301,33 @@
     }
 
     if (cleanMode === 'standby') {
+      // Biarkan CSS html.ft-tray-standby #tray-popup-splash yang mengatur tampilan logo standby
+      setTraySplashVisible(false, '');
       if (typeof lucide !== 'undefined') lucide.createIcons({ root: document.getElementById('tray-popup-splash') });
       return;
     }
 
-    reloadCoreStateFromLocalStorage();
-    if (typeof populateDropdowns === 'function') populateDropdowns();
+    try {
+      reloadCoreStateFromLocalStorage();
+      if (typeof populateDropdowns === 'function') populateDropdowns();
 
-    if (cleanMode === 'quick-add') {
-      if (typeof openTransactionModal === 'function') openTransactionModal();
-      const txBody = document.getElementById('tx-modal-body');
-      if (txBody) txBody.scrollTop = 0;
-      if (typeof lucide !== 'undefined') lucide.createIcons({ root: document.getElementById('transaction-modal') });
-    } else if (cleanMode === 'balances') {
-      renderTrayBalancesPopup();
-    } else if (cleanMode === 'bills') {
-      renderTrayBillsPopup();
-    }
-
-    const splashEl = document.getElementById('tray-popup-splash');
-    const splashSub = document.getElementById('tray-popup-splash-status');
-    const syncRunning = latestTrayDailySyncState.status === 'syncing' || latestTrayDailySyncState.status === 'retrying';
-    if (splashEl && splashSub) {
-      if (syncRunning) {
-        splashSub.textContent = latestTrayDailySyncState.status === 'retrying'
-          ? `Menunggu koneksi (${latestTrayDailySyncState.attempt}/${latestTrayDailySyncState.maxAttempts}) · ${latestTrayDailySyncState.countdownSec} dtk...`
-          : 'Menyelaraskan data hari ini...';
-        splashSub.classList.remove('hidden');
-        splashEl.classList.remove('hidden');
-        splashEl.classList.add('flex');
-      } else {
-        splashSub.classList.add('hidden');
+      if (cleanMode === 'quick-add') {
+        if (typeof openTransactionModal === 'function') openTransactionModal();
+        const txBody = document.getElementById('tx-modal-body');
+        if (txBody) txBody.scrollTop = 0;
+        if (typeof lucide !== 'undefined') lucide.createIcons({ root: document.getElementById('transaction-modal') });
+      } else if (cleanMode === 'balances') {
+        renderTrayBalancesPopup();
+      } else if (cleanMode === 'bills') {
+        renderTrayBillsPopup();
       }
+    } catch (err) {
+      console.warn('Gagal merender pop-up tray:', err);
+    } finally {
+      // Selalu sembunyikan overlay splash agar pop-up tidak pernah tertutup logo saja
+      setTraySplashVisible(false, '');
+      notifyTrayPopupReady(seq);
     }
-
-    notifyTrayPopupReady(seq);
   }
 
   function toggleTrayBalancesShowAll() {
@@ -1464,27 +1473,23 @@
               maxAttempts: Number(st.maxAttempts) || 5,
               countdownSec: Number(st.countdownSec) || 0
             };
-            const splash = document.getElementById('tray-popup-splash');
-            const sub = document.getElementById('tray-popup-splash-status');
             const isSyncActive = latestTrayDailySyncState.status === 'syncing' || latestTrayDailySyncState.status === 'retrying';
-            if (splash && sub) {
-              if (isSyncActive) {
+            if (isSyncActive) {
+              // Hanya perbarui teks status standby tanpa melepas kelas hidden agar tidak menutupi pop-up aktif
+              const sub = document.getElementById('tray-popup-splash-status');
+              if (sub && getActiveTrayMode() === 'standby') {
                 sub.textContent = latestTrayDailySyncState.status === 'retrying'
                   ? `Menunggu koneksi (${latestTrayDailySyncState.attempt}/${latestTrayDailySyncState.maxAttempts}) · ${latestTrayDailySyncState.countdownSec} dtk...`
                   : 'Menyelaraskan data hari ini...';
                 sub.classList.remove('hidden');
-                splash.classList.remove('hidden');
-                splash.classList.add('flex');
-              } else {
-                sub.classList.add('hidden');
-                if (getActiveTrayMode() !== 'standby') {
-                  splash.classList.add('hidden');
-                  splash.classList.remove('flex');
-                  reloadCoreStateFromLocalStorage();
-                  const curTray = getActiveTrayMode();
-                  if (curTray === 'balances') renderTrayBalancesPopup();
-                  else if (curTray === 'bills') renderTrayBillsPopup();
-                }
+              }
+            } else {
+              setTraySplashVisible(false, '');
+              if (getActiveTrayMode() !== 'standby') {
+                reloadCoreStateFromLocalStorage();
+                const curTray = getActiveTrayMode();
+                if (curTray === 'balances') renderTrayBalancesPopup();
+                else if (curTray === 'bills') renderTrayBillsPopup();
               }
             }
           });

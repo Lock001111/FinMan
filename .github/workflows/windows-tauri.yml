@@ -132,13 +132,20 @@ jobs:
           else
             echo "Creating GitHub Release $TAG with Windows installers..."
             NOTES_FILE=$(mktemp)
-            cat <<EOF > "$NOTES_FILE"
+            if [ -f "CHANGELOG.md" ]; then
+              awk -v tag="$TAG" '
+                $0 ~ "^## " tag "([[:space:]]|$)" { found=1; next }
+                found && /^## / { exit }
+                found { print }
+              ' CHANGELOG.md > "$NOTES_FILE"
+            fi
+            if [ ! -s "$NOTES_FILE" ]; then
+              cat <<EOF > "$NOTES_FILE"
           ## FinTrack Windows Desktop ${TAG}
 
-          - Installer NSIS (.exe): Mendukung instalasi per-user maupun C:\\Program Files (installMode: both).
-          - Installer MSI (.msi): Alternatif deployment standar Windows.
-          - Pembaruan In-App: Dilengkapi fallback TLS Schannel (curl.exe) dan elevasi UAC otomatis.
+          - Pembaruan Windows Desktop versi ${TAG} (lihat ringkasan perubahan otomatis di bawah).
           EOF
+            fi
             gh release create "$TAG" "${FILES[@]}" \
               --title "FinTrack ${TAG}" \
               --notes-file "$NOTES_FILE" \

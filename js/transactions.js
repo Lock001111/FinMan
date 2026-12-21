@@ -655,7 +655,7 @@ function drillDownToTransactions(params) {
     }
   }
 
-  setVal('filter-search', '');
+  setVal('filter-search', params.searchQuery || '');
   setVal('filter-amount-op', 'ALL');
   setVal('filter-amount-val', '');
   const targetExpClass = params.expenseClass || 'ALL';
@@ -837,7 +837,13 @@ function renderDrillDownContent(params) {
   activeChartDrillDownParams = params;
 
   // 1. Filter transaksi sesuai tanggal / bulan / tahun yang diklik
-  const filtered = transactions.filter(tx => {
+  const sourceTxs = (params.fromAnalysis && typeof getEffectiveTransactions === 'function')
+    ? getEffectiveTransactions('analysis')
+    : transactions;
+  const filtered = sourceTxs.filter(tx => {
+    if (params.fromAnalysis && typeof txMatchesAnalysisFilters === 'function') {
+      if (!txMatchesAnalysisFilters(tx)) return false;
+    }
     if (params.date) {
       if (tx.date !== params.date) return false;
     } else if (params.year) {
@@ -1070,6 +1076,9 @@ function renderDrillDownContent(params) {
   if (params.accountId && params.accountId !== 'ALL') {
     const accNameFilter = accounts.find(a => a.id === params.accountId)?.name;
     if (accNameFilter) displaySubtitle += ` • ${accNameFilter}`;
+  }
+  if (params.analysisFilterLabel) {
+    displaySubtitle += ` • ${params.analysisFilterLabel}`;
   }
 
   setText('drilldown-modal-title', displayTitle);

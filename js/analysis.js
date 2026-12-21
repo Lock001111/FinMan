@@ -360,6 +360,53 @@ function getAnalysisFilteredTransactions(txList) {
   return txList.filter(txMatchesAnalysisFilters);
 }
 
+function buildAnalysisDrillDownParams(baseParams = {}) {
+  const params = { ...baseParams, fromAnalysis: true };
+  if (hasActiveAnalysisFilters()) {
+    const fCount = getActiveAnalysisFilterCount();
+    const { type, accountId, categoryId, subcategory, expenseClass } = analysisFilterState;
+    const query = String(analysisFilterState.searchQuery || '').trim();
+
+    if (type && type !== 'all') params.type = type;
+    if (accountId) params.accountId = accountId;
+    if (categoryId) {
+      params.categoryId = categoryId;
+      const catObj = Array.isArray(categories)
+        ? categories.find(c => String(c.id) === String(categoryId))
+        : null;
+      if (catObj && catObj.name) params.category = catObj.name;
+    }
+    if (subcategory) params.subcategory = subcategory;
+    if (expenseClass) params.expenseClass = expenseClass;
+    if (query) params.searchQuery = query;
+    params.analysisFilterLabel = `Sesuai Pengaturan Analisa (${fCount} filter aktif)`;
+  } else if (typeof getExclusionRuleCounts === 'function') {
+    const excl = getExclusionRuleCounts('local');
+    if (excl && excl.enabled && excl.total > 0) {
+      params.analysisFilterLabel = 'Sesuai Pengecualian Analisa';
+    }
+  }
+  return params;
+}
+
+function drillDownFromAnalysisTag(tagName) {
+  let filterPrefix = '';
+  if (analysisScope === 'month') {
+    filterPrefix = document.getElementById('analysis-month-picker')?.value || dashboardSelectedMonth;
+  } else {
+    filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
+  }
+  const useCycle = typeof isCustomPaydayCycleActive === 'function'
+    ? isCustomPaydayCycleActive()
+    : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
+  const base = analysisScope === 'year'
+    ? { tag: tagName, year: filterPrefix, useReportingCycle: useCycle }
+    : { tag: tagName, month: filterPrefix, useReportingCycle: useCycle };
+  if (typeof drillDownToTransactions === 'function') {
+    drillDownToTransactions(buildAnalysisDrillDownParams(base));
+  }
+}
+
 function setAnalysisScope(scope) {
   // Reset sorotan kalender dan status expand saat berganti antara mode Bulanan dan Tahunan
   activeHighlightedHabitItem = null;
@@ -910,14 +957,9 @@ function renderAnalysisTagSummary(filterPrefix, periodTxs) {
 
   sectionEl.classList.remove('hidden');
   listEl.innerHTML = sortedTags.map(t => {
-    const useCycle = typeof isCustomPaydayCycleActive === 'function'
-      ? isCustomPaydayCycleActive()
-      : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
-    const paramStr = analysisScope === 'year'
-      ? `{ tag: '${escapeHtml(t.name)}', year: '${escapeHtml(filterPrefix)}', useReportingCycle: ${useCycle} }`
-      : `{ tag: '${escapeHtml(t.name)}', month: '${escapeHtml(filterPrefix)}', useReportingCycle: ${useCycle} }`;
+    const safeTagAttr = JSON.stringify(String(t.name || '')).replace(/"/g, '&quot;');
     return `
-      <div onclick="drillDownToTransactions(${paramStr})" class="p-3.5 rounded-xl border border-indigo-100 bg-indigo-50/40 hover:bg-indigo-50 cursor-pointer transition space-y-2">
+      <div onclick="drillDownFromAnalysisTag(${safeTagAttr})" class="p-3.5 rounded-xl border border-indigo-100 bg-indigo-50/40 hover:bg-indigo-50 cursor-pointer transition space-y-2">
         <div class="flex items-center justify-between gap-2 min-w-0">
           <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-600 text-white text-xs font-bold min-w-0 max-w-[72%] truncate whitespace-nowrap">#${escapeHtml(t.name)}</span>
           <span class="text-[11px] font-semibold text-indigo-800 whitespace-nowrap shrink-0">${t.count}x Trx</span>
@@ -1917,23 +1959,23 @@ function renderCalendarExtraAnalytics(filterPrefix, periodTxs) {
 
 // ==================== BUKA POP-UP RINCIAN HARIAN / BULANAN SAAT KALENDER DIKLIK ====================
 function openCalendarDateDrillDown(dateStr) {
-  showChartDrillDownModal({
+  showChartDrillDownModal(buildAnalysisDrillDownParams({
     date: dateStr,
     type: 'ALL',
     category: 'ALL'
-  });
+  }));
 }
 
 function openCalendarMonthDrillDown(monthStr) {
   const useCycle = typeof isCustomPaydayCycleActive === 'function'
     ? isCustomPaydayCycleActive()
     : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
-  showChartDrillDownModal({
+  showChartDrillDownModal(buildAnalysisDrillDownParams({
     month: monthStr,
     type: 'ALL',
     category: 'ALL',
     useReportingCycle: useCycle
-  });
+  }));
 }
 
 // ==================== PELACAK KEBIASAAN FREKUENSI INTERAKTIF (> 1x & TOP 5 EXPAND) ====================

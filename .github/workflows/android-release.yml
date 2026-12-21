@@ -131,6 +131,29 @@ jobs:
           echo "apk_name=${OUT_NAME}" >> "$GITHUB_OUTPUT"
           echo "sign_mode=${SIGN_MODE}" >> "$GITHUB_OUTPUT"
 
+      - name: Extract Version Release Notes
+        id: notes
+        shell: bash
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          OUT_FILE="release-output/release-notes.md"
+          if [ -f "CHANGELOG.md" ]; then
+            awk -v tag="$TAG" '
+              $0 ~ "^## " tag "([[:space:]]|$)" { found=1; next }
+              found && /^## / { exit }
+              found { print }
+            ' CHANGELOG.md > "$OUT_FILE"
+          else
+            : > "$OUT_FILE"
+          fi
+          if [ ! -s "$OUT_FILE" ]; then
+            {
+              echo "## FinTrack Android ${TAG} (versionCode: \`${{ steps.ver.outputs.version_code }}\`)"
+              echo ""
+              echo "- Pembaruan versi ${TAG} (lihat ringkasan perubahan otomatis di bawah)."
+            } > "$OUT_FILE"
+          fi
+
       - name: Create Git Tag & Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -140,13 +163,7 @@ jobs:
           prerelease: false
           make_latest: true
           generate_release_notes: true
-          body: |
-            ## FinTrack Android ${{ steps.ver.outputs.tag }} (versionCode: `${{ steps.ver.outputs.version_code }}`)
-
-            - **Unduh APK**: Klik berkas `${{ steps.apk.outputs.apk_name }}` pada bagian Assets di bawah.
-            - **Package ID**: `com.fintrack.finance`
-            - **Mode Tanda Tangan**: ${{ steps.apk.outputs.sign_mode }}
-            - **Pembaruan In-Place**: Selama ditandatangani dengan keystore yang sama, memasang APK versi baru akan langsung memperbarui aplikasi tanpa menghapus data transaksi lokal Anda.
+          body_path: release-output/release-notes.md
           files: |
             ${{ steps.apk.outputs.apk_path }}
             ${{ steps.apk.outputs.sha_path }}
