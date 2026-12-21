@@ -1698,4 +1698,53 @@ function parseFlexibleDate(raw) {
   return '';
 }
 
+// ==================== SHARED CHART.JS TREND LEGEND FOCUS MODE (SOLO / MULTI-SELECT) ====================
+function handleFocusTrendLegendClick(e, legendItem, legend) {
+  const chart = legend && legend.chart ? legend.chart : null;
+  if (!chart || !chart.data || !Array.isArray(chart.data.datasets)) return;
 
+  const index = legendItem ? legendItem.datasetIndex : -1;
+  const total = chart.data.datasets.length;
+  if (index < 0 || index >= total || total <= 1) return;
+
+  let visibleCount = 0;
+  for (let i = 0; i < total; i++) {
+    if (chart.isDatasetVisible(i)) visibleCount++;
+  }
+
+  if (visibleCount === total) {
+    // Klik pertama saat semua seri tampil: mode solo hanya untuk seri yang diklik
+    for (let i = 0; i < total; i++) {
+      chart.setDatasetVisibility(i, i === index);
+    }
+  } else {
+    // Mode fokus/multi-pilih: toggle seri yang diklik
+    const isVisible = chart.isDatasetVisible(index);
+    chart.setDatasetVisibility(index, !isVisible);
+
+    // Jika semua seri menjadi tersembunyi/tercoret, reset kembali tampilkan semua
+    let remainingVisible = 0;
+    for (let i = 0; i < total; i++) {
+      if (chart.isDatasetVisible(i)) remainingVisible++;
+    }
+    if (remainingVisible === 0) {
+      for (let i = 0; i < total; i++) {
+        chart.setDatasetVisibility(i, true);
+      }
+    }
+  }
+
+  chart.update();
+}
+
+function handleFocusTrendLegendHover(e, legendItem, legend) {
+  if (legend?.chart?.canvas) {
+    legend.chart.canvas.style.cursor = 'pointer';
+  }
+}
+
+function handleFocusTrendLegendLeave(e, legendItem, legend) {
+  if (legend?.chart?.canvas) {
+    legend.chart.canvas.style.cursor = 'default';
+  }
+}

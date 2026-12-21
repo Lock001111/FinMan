@@ -389,6 +389,14 @@ function switchTab(tabName, isBackNavigation = false) {
     resetDrillDownFilter();
   }
 
+  // AUTO-RESET: Jika meninggalkan menu Analisa, reset search/filter sementara & collapse panel Pengaturan Analisa
+  if (currentActiveTab === 'analysis' && tabName !== 'analysis') {
+    if (typeof resetAnalysisSettingsOnLeave === 'function') {
+      resetAnalysisSettingsOnLeave();
+    }
+    delete tabLastRenderedMeta['analysis'];
+  }
+
   // 1. Simpan posisi scroll menu saat ini sebelum berpindah
   if (currentActiveTab && tabScrollPositions.hasOwnProperty(currentActiveTab)) {
     tabScrollPositions[currentActiveTab] = window.scrollY || document.documentElement.scrollTop || 0;

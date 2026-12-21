@@ -776,6 +776,9 @@ function renderDashboardYearlyChart() {
       plugins: {
         legend: {
           position: 'bottom',
+          onClick: handleFocusTrendLegendClick,
+          onHover: handleFocusTrendLegendHover,
+          onLeave: handleFocusTrendLegendLeave,
           labels: { color: chartColors.text, boxWidth: 10, padding: 8, font: { size: 10 } }
         },
         tooltip: {

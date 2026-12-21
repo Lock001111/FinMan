@@ -693,6 +693,9 @@ function updateAnalysisExclusionControlsUI(periodTxs = null) {
     wrapCard.classList.toggle('border-indigo-200', ratio.enabled && ratio.activeRules > 0);
     wrapCard.classList.toggle('border-slate-200', !(ratio.enabled && ratio.activeRules > 0));
   }
+  if (typeof updateAnalysisSettingsSummaryMeta === 'function') {
+    updateAnalysisSettingsSummaryMeta();
+  }
 }
 
 function toggleGlobalExclusionEnabled(checked) {

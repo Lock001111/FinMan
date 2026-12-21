@@ -259,6 +259,9 @@ function renderSourceTrendChart() {
       plugins: {
         legend: {
           position: 'bottom',
+          onClick: handleFocusTrendLegendClick,
+          onHover: handleFocusTrendLegendHover,
+          onLeave: handleFocusTrendLegendLeave,
           labels: { boxWidth: 10, padding: 8, font: { size: 10 }, color: chartTheme.textColor }
         },
         tooltip: {
@@ -657,6 +660,9 @@ function renderCashflowTrendChart() {
       plugins: {
         legend: {
           position: 'bottom',
+          onClick: handleFocusTrendLegendClick,
+          onHover: handleFocusTrendLegendHover,
+          onLeave: handleFocusTrendLegendLeave,
           labels: { boxWidth: 10, padding: 8, font: { size: 10 }, color: chartTheme.textColor }
         },
         tooltip: {
@@ -1675,6 +1681,9 @@ function renderStandardTrendsChart() {
       plugins: {
         legend: {
           position: 'bottom',
+          onClick: handleFocusTrendLegendClick,
+          onHover: handleFocusTrendLegendHover,
+          onLeave: handleFocusTrendLegendLeave,
           labels: {
             boxWidth: 10,
             padding: 8,
@@ -1920,6 +1929,9 @@ function renderComparisonChart() {
       plugins: {
         legend: {
           position: 'bottom',
+          onClick: handleFocusTrendLegendClick,
+          onHover: handleFocusTrendLegendHover,
+          onLeave: handleFocusTrendLegendLeave,
           labels: { color: chartTheme.textColor }
         },
         tooltip: {
@@ -2406,6 +2418,9 @@ function renderClassTrendChart() {
       plugins: {
         legend: {
           position: 'bottom',
+          onClick: handleFocusTrendLegendClick,
+          onHover: handleFocusTrendLegendHover,
+          onLeave: handleFocusTrendLegendLeave,
           labels: { boxWidth: 10, padding: 8, font: { size: 10 }, color: chartTheme.textColor }
         },
         tooltip: {
@@ -2811,6 +2826,9 @@ function renderCustomParamTrendChart() {
       plugins: {
         legend: {
           position: 'bottom',
+          onClick: handleFocusTrendLegendClick,
+          onHover: handleFocusTrendLegendHover,
+          onLeave: handleFocusTrendLegendLeave,
           labels: { boxWidth: 10, padding: 8, font: { size: 10 }, color: chartTheme.textColor }
         },
         tooltip: {
