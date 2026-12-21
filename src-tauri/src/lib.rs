@@ -5,7 +5,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     Mutex,
 };
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
@@ -387,12 +387,71 @@ fn open_or_focus_popup_window(app: &AppHandle, kind: &str) -> Result<(), String>
     Err("Jenis jendela pop-up tidak dikenal.".to_string())
 }
 
+fn emit_main_visibility(app: &AppHandle, visible: bool) {
+    let _ = app.emit_to(
+        MAIN_WINDOW_LABEL,
+        "fintrack-main-visibility",
+        serde_json::json!({ "visible": visible }),
+    );
+}
+
 fn focus_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+        emit_main_visibility(app, true);
     }
+}
+
+fn spawn_system_wake_watchdog(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last_mono = Instant::now();
+        let mut last_sys = SystemTime::now();
+        let mut last_hour_bucket = last_sys
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() / 3600)
+            .unwrap_or(0);
+
+        loop {
+            std::thread::sleep(Duration::from_secs(10));
+            let now_mono = Instant::now();
+            let now_sys = SystemTime::now();
+            let mono_ms = now_mono.saturating_duration_since(last_mono).as_millis() as u64;
+            let sys_ms = now_sys
+                .duration_since(last_sys)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let now_hour_bucket = now_sys
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() / 3600)
+                .unwrap_or(last_hour_bucket);
+
+            last_mono = now_mono;
+            last_sys = now_sys;
+
+            if sys_ms > 25_000 || mono_ms > 25_000 {
+                let _ = app.emit_to(
+                    MAIN_WINDOW_LABEL,
+                    "fintrack-system-wake",
+                    serde_json::json!({
+                        "reason": "sleep_or_hibernate",
+                        "deltaMs": sys_ms.max(mono_ms)
+                    }),
+                );
+            } else if now_hour_bucket != last_hour_bucket {
+                let _ = app.emit_to(
+                    MAIN_WINDOW_LABEL,
+                    "fintrack-system-wake",
+                    serde_json::json!({
+                        "reason": "time_boundary",
+                        "deltaMs": sys_ms.max(mono_ms)
+                    }),
+                );
+            }
+            last_hour_bucket = now_hour_bucket;
+        }
+    });
 }
 
 fn emit_update_progress(
@@ -1320,9 +1379,13 @@ fn win_close(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
             save_window_state(&app, &WindowState { maximized });
         }
         if !is_exiting && minimize_to_tray {
-            return window
+            let res = window
                 .hide()
                 .map_err(|e| format!("Gagal menyembunyikan jendela: {e}"));
+            if res.is_ok() {
+                emit_main_visibility(&app, false);
+            }
+            return res;
         }
     }
     window
@@ -1333,6 +1396,18 @@ fn win_close(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 fn notify_main_data_changed(app: AppHandle) {
     let _ = app.emit("fintrack-data-changed", ());
+}
+
+#[tauri::command]
+fn get_main_window_visible(app: AppHandle) -> bool {
+    app.get_webview_window(MAIN_WINDOW_LABEL)
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+fn broadcast_daily_sync_state(app: AppHandle, payload: serde_json::Value) {
+    let _ = app.emit_to(TRAY_POPUP_LABEL, "fintrack-daily-sync-state", payload);
 }
 
 #[tauri::command]
@@ -1636,6 +1711,9 @@ pub fn run() {
                 });
             });
 
+            // Lightweight sleep/hibernate/time-boundary wake watchdog so hidden tray app runs daily sync silently
+            spawn_system_wake_watchdog(app_handle.clone());
+
             // System Tray (buka aplikasi utama lewat klik 2x icon tray)
             let quick_add_item = MenuItem::with_id(app, "quick_add", "Catat Transaksi", true, None::<&str>)?;
             let balances_item = MenuItem::with_id(app, "balances", "Lihat Saldo", true, None::<&str>)?;
@@ -1762,6 +1840,7 @@ pub fn run() {
                     if !is_exiting && minimize_to_tray {
                         api.prevent_close();
                         let _ = window.hide();
+                        emit_main_visibility(app, false);
                     }
                 }
                 _ => {}
@@ -1787,6 +1866,8 @@ pub fn run() {
             win_is_maximized,
             win_close,
             notify_main_data_changed,
+            get_main_window_visible,
+            broadcast_daily_sync_state,
             show_main_window,
             tray_popup_ready
         ])

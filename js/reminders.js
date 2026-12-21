@@ -1842,6 +1842,13 @@ async function deliverReminderNotification(title, body, item, tone = 'amber', op
 async function checkDueRecurringNotifications(options = {}) {
   const forceBillId = options && options.forceBillId ? String(options.forceBillId) : null;
   const forceAll = Boolean(options && options.force);
+  const skipDailyGate = Boolean(options && options.skipDailyGate);
+
+  if (!skipDailyGate && !forceAll && !forceBillId
+    && typeof isDailySyncBlockedForNotifications === 'function'
+    && isDailySyncBlockedForNotifications()) {
+    return;
+  }
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -1974,7 +1981,14 @@ function skipWeeklyReconcileToday(dateInput = new Date()) {
 async function checkWeeklyReconcileNotification(options = {}) {
   const now = (options && options.now instanceof Date) ? options.now : new Date();
   const force = Boolean(options && options.force);
+  const skipDailyGate = Boolean(options && options.skipDailyGate);
   const todayStr = getLocalDateStr(now);
+
+  if (!skipDailyGate && !force
+    && typeof isDailySyncBlockedForNotifications === 'function'
+    && isDailySyncBlockedForNotifications()) {
+    return false;
+  }
 
   let lastNotifDate = '';
   let deferredDate = '';

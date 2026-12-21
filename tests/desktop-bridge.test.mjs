@@ -144,6 +144,8 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
     'win_is_maximized',
     'win_close',
     'notify_main_data_changed',
+    'get_main_window_visible',
+    'broadcast_daily_sync_state',
     'show_main_window',
     'tray_popup_ready'
   ];
@@ -182,6 +184,7 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
   assert.ok(html.includes('calc(env(safe-area-inset-top, 0px) + 4.625rem) !important'), 'In-app toast stack must sit cleanly below main header across all breakpoints');
   assert.ok(html.includes('html.ft-tray-popup #app-toast-stack'), 'Tray popups must override toast stack top offset');
   assert.ok(html.includes('id="desktop-update-uac-info"'), 'Update modal must conditionally toggle silent-update info box');
+  assert.ok(rs.includes('fintrack-system-wake') && rs.includes('fintrack-main-visibility'), 'Rust backend must emit sleep/wake and main window visibility events');
   assert.ok(wf.includes('workflow_run:'), 'Windows workflow must chain after Android release workflow');
 });
 
@@ -195,4 +198,25 @@ test('DesktopBridge.formatReleaseNotesHtml renders Markdown cleanly without raw 
   assert.ok(formatted.includes('<strong class="font-bold text-slate-900">Perbaikan</strong>'));
   assert.ok(formatted.includes('<ul class="list-disc'));
   assert.ok(formatted.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+});
+
+test('Daily mandatory sync gate, 5x5s retry policy, notification gate, and ChangelogEngine are wired across platforms', () => {
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const cloudSync = fs.readFileSync(path.join(rootDir, 'js', 'cloud-sync.js'), 'utf8');
+  const reminders = fs.readFileSync(path.join(rootDir, 'js', 'reminders.js'), 'utf8');
+  const sw = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
+  const changelog = fs.readFileSync(path.join(rootDir, 'js', 'changelog.js'), 'utf8');
+  const exclusions = fs.readFileSync(path.join(rootDir, 'js', 'exclusions.js'), 'utf8');
+
+  assert.ok(cloudSync.includes('DAILY_SYNC_MAX_RETRIES = 5'), 'Must retry up to 5 times');
+  assert.ok(cloudSync.includes('DAILY_SYNC_RETRY_DELAY_MS = 5000'), 'Must wait 5 seconds between retries');
+  assert.ok(cloudSync.includes('isAppVisiblyOpenForDailySync()'), 'Must hide loading overlay when app is idle in System Tray');
+  assert.ok(reminders.includes('isDailySyncBlockedForNotifications()'), 'Reminders must wait for daily sync gate');
+  assert.ok(html.includes('id="daily-sync-overlay"'), 'index.html must include daily sync loading screen');
+  assert.ok(html.includes('id="setting-changelog-card"'), 'index.html must include Settings changelog card');
+  assert.ok(html.includes('id="btn-desktop-update-changelog"'), 'Update modal must include Log Perubahan button');
+  assert.ok(html.includes('id="changelog-modal"'), 'index.html must include full changelog modal');
+  assert.ok(sw.includes('./js/changelog.js'), 'sw.js must precache changelog.js');
+  assert.ok(exclusions.includes("id: 'changelog_history'"), 'Settings layout must register changelog_history');
+  assert.ok(changelog.includes('vf_app_version_history') && changelog.includes('BUILTIN_CHANGELOG_ENTRIES'), 'ChangelogEngine must merge local history with built-in release notes');
 });

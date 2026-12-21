@@ -45,6 +45,8 @@
     "allow-win-is-maximized",
     "allow-win-close",
     "allow-notify-main-data-changed",
+    "allow-get-main-window-visible",
+    "allow-broadcast-daily-sync-state",
     "allow-show-main-window",
     "allow-tray-popup-ready"
   ]

@@ -21,6 +21,8 @@ fn main() {
                 "win_is_maximized",
                 "win_close",
                 "notify_main_data_changed",
+                "get_main_window_visible",
+                "broadcast_daily_sync_state",
                 "show_main_window",
                 "tray_popup_ready",
             ]),

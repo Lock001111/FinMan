@@ -15,7 +15,8 @@ const DEFAULT_SETTINGS_LAYOUT = [
   { id: 'backup', label: 'Cadangan & Pemulihan Data (Backup & Restore)' },
   { id: 'manual', label: 'Buku Panduan Aplikasi (Manual Book)' },
   { id: 'android_native', label: 'Aplikasi Android Native, Widget & Pembaruan APK' },
-  { id: 'windows_desktop', label: 'Aplikasi Windows Desktop (Tauri) & Pembaruan' }
+  { id: 'windows_desktop', label: 'Aplikasi Windows Desktop (Tauri) & Pembaruan' },
+  { id: 'changelog_history', label: 'Tentang & Log Perubahan Aplikasi' }
 ];
 
 const EXCLUSION_PAGE_SIZE = 25;

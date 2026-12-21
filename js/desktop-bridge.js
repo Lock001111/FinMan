@@ -15,6 +15,7 @@
   let cachedDesktopRelease = null;
   let lastInstallerPath = '';
   let activeTrayMode = '';
+  let latestTrayDailySyncState = { status: 'idle', attempt: 0, maxAttempts: 5, countdownSec: 0 };
   let lastUpdateState = {
     status: 'idle', // idle | checking | available | up_to_date | no_asset | downloading | launching | done | error
     progressPct: 0,
@@ -450,6 +451,9 @@
       const installedVer = `v${String(desktopInfo.version || '').replace(/^v/i, '') || getInstalledVersionFallback().replace(/^v/i, '')}`;
       const isNewer = compareDesktopSemver(info.tagName || info.version, installedVer) > 0;
       cachedDesktopRelease = { ...info, installedVer, isNewer };
+      if (typeof ChangelogEngine !== 'undefined' && typeof ChangelogEngine.upsertGithubReleaseCache === 'function') {
+        ChangelogEngine.upsertGithubReleaseCache([info]);
+      }
 
       if (isNewer) {
         if (info.asset) {
@@ -1298,6 +1302,22 @@
       renderTrayBillsPopup();
     }
 
+    const splashEl = document.getElementById('tray-popup-splash');
+    const splashSub = document.getElementById('tray-popup-splash-status');
+    const syncRunning = latestTrayDailySyncState.status === 'syncing' || latestTrayDailySyncState.status === 'retrying';
+    if (splashEl && splashSub) {
+      if (syncRunning) {
+        splashSub.textContent = latestTrayDailySyncState.status === 'retrying'
+          ? `Menunggu koneksi (${latestTrayDailySyncState.attempt}/${latestTrayDailySyncState.maxAttempts}) · ${latestTrayDailySyncState.countdownSec} dtk...`
+          : 'Menyelaraskan data hari ini...';
+        splashSub.classList.remove('hidden');
+        splashEl.classList.remove('hidden');
+        splashEl.classList.add('flex');
+      } else {
+        splashSub.classList.add('hidden');
+      }
+    }
+
     notifyTrayPopupReady(seq);
   }
 
@@ -1328,6 +1348,15 @@
     // Sinkronkan warna title bar Windows sesuai tema aktif aplikasi
     const isDarkNow = Boolean(typeof uiPrefs !== 'undefined' ? uiPrefs?.darkMode : document.documentElement.classList.contains('dark'));
     syncWindowTheme(isDarkNow);
+    if (!trayMode) {
+      invokeDesktop('get_main_window_visible')
+        .then((visible) => {
+          if (typeof setDesktopMainWindowVisible === 'function') {
+            setDesktopMainWindowVisible(Boolean(visible));
+          }
+        })
+        .catch(() => {});
+    }
 
     if (!desktopListenersInitialized) {
       desktopListenersInitialized = true;
@@ -1407,6 +1436,59 @@
             }
           });
         } catch (_) {}
+        try {
+          await listen('fintrack-main-visibility', (event) => {
+            if (trayMode) return;
+            const visible = Boolean(event?.payload?.visible);
+            if (typeof setDesktopMainWindowVisible === 'function') {
+              setDesktopMainWindowVisible(visible);
+            }
+          });
+        } catch (_) {}
+        try {
+          await listen('fintrack-system-wake', (event) => {
+            if (trayMode) return;
+            const reason = String(event?.payload?.reason || 'system_wake');
+            if (typeof handleSystemWakeOrDayRollover === 'function') {
+              handleSystemWakeOrDayRollover(reason);
+            }
+          });
+        } catch (_) {}
+        try {
+          await listen('fintrack-daily-sync-state', (event) => {
+            if (!trayMode) return;
+            const st = event?.payload || {};
+            latestTrayDailySyncState = {
+              status: String(st.status || 'idle'),
+              attempt: Number(st.attempt) || 0,
+              maxAttempts: Number(st.maxAttempts) || 5,
+              countdownSec: Number(st.countdownSec) || 0
+            };
+            const splash = document.getElementById('tray-popup-splash');
+            const sub = document.getElementById('tray-popup-splash-status');
+            const isSyncActive = latestTrayDailySyncState.status === 'syncing' || latestTrayDailySyncState.status === 'retrying';
+            if (splash && sub) {
+              if (isSyncActive) {
+                sub.textContent = latestTrayDailySyncState.status === 'retrying'
+                  ? `Menunggu koneksi (${latestTrayDailySyncState.attempt}/${latestTrayDailySyncState.maxAttempts}) · ${latestTrayDailySyncState.countdownSec} dtk...`
+                  : 'Menyelaraskan data hari ini...';
+                sub.classList.remove('hidden');
+                splash.classList.remove('hidden');
+                splash.classList.add('flex');
+              } else {
+                sub.classList.add('hidden');
+                if (getActiveTrayMode() !== 'standby') {
+                  splash.classList.add('hidden');
+                  splash.classList.remove('flex');
+                  reloadCoreStateFromLocalStorage();
+                  const curTray = getActiveTrayMode();
+                  if (curTray === 'balances') renderTrayBalancesPopup();
+                  else if (curTray === 'bills') renderTrayBillsPopup();
+                }
+              }
+            }
+          });
+        } catch (_) {}
       }
     }
 
@@ -1469,6 +1551,14 @@
     handleDesktopRunAsAdmin,
     handleDesktopOpenFolder,
     handleDesktopOpenBrowser,
+    getMainWindowVisible: async () => {
+      if (!isTauriDesktopRuntime()) return true;
+      try { return Boolean(await invokeDesktop('get_main_window_visible')); } catch (_) { return false; }
+    },
+    broadcastDailySyncState: (payload) => {
+      if (!isTauriDesktopRuntime()) return;
+      invokeDesktop('broadcast_daily_sync_state', { payload: payload || {} }).catch(() => {});
+    },
     init
   };
 

@@ -2274,13 +2274,17 @@ async function findGdriveBackupFile(tokenOverride = null) {
   return null;
 }
 
+let lastAutoPullOutcome = 'idle'; // 'synced' | 'offline' | 'network_error' | 'auth_gesture' | 'auth_error' | 'conflict' | 'pin_error' | 'busy' | 'no_session'
+
 async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}) {
   const isSilent = Boolean(options && options.silent);
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    lastAutoPullOutcome = 'offline';
     setSyncBadge('offline');
     return false;
   }
   if (!isGdriveSessionActive()) {
+    lastAutoPullOutcome = 'no_session';
     const hadToken = Boolean(localStorage.getItem('vf_gdrive_access_token'));
     setSyncBadge(hadToken ? 'error' : 'offline', hadToken ? 'Sesi Berakhir' : '');
     return false;
@@ -2288,6 +2292,7 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}
 
   const hasGesture = hasBrowserUserActivation();
   if (isAutoPullInFlight) {
+    lastAutoPullOutcome = 'busy';
     if (hasGesture) {
       queuedUserAutoPull = true;
     }
@@ -2303,15 +2308,20 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}
       const token = await ensureValidGdriveToken(retryCount > 0);
       if (!token) {
         if (gdriveNeedsGestureRefresh && isGdriveSessionActive()) {
+          lastAutoPullOutcome = 'auth_gesture';
           updateSyncBadgeForRefreshNeeded();
         } else if (isGdriveSessionActive()) {
+          lastAutoPullOutcome = (typeof navigator !== 'undefined' && !navigator.onLine) ? 'offline' : 'auth_error';
           setSyncBadge('error', 'Perlu Login Ulang');
+        } else {
+          lastAutoPullOutcome = 'no_session';
         }
         return false;
       }
 
       const pin = getGdrivePin();
       if (!pin) {
+        lastAutoPullOutcome = 'pin_error';
         setSyncBadge('error', 'PIN Cloud Kosong');
         return false;
       }
@@ -2337,6 +2347,7 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}
       }
 
       if (!cloudFile) {
+        lastAutoPullOutcome = 'synced';
         if (hasPendingCloudChanges()) {
           setSyncBadge('waiting', 'Menunggu Sinkron');
         } else {
@@ -2392,12 +2403,14 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}
             localStorage.removeItem('vf_data_restored_offline');
             saveSyncQueueBaseline();
             updateGdriveSessionActivity();
+            lastAutoPullOutcome = 'synced';
             setSyncBadge('synced');
             return true;
           }
 
           // Konflik sejati hanya terjadi jika perangkat INI memiliki perubahan lokal yang belum tersinkron (atau habis restore offline)
           if (hasLocalUnsyncedChanges()) {
+            lastAutoPullOutcome = 'conflict';
             pendingConflictPayload = cloudFile;
             await showConflictComparisonModal(cloudFile, decryptedPayload);
             return false;
@@ -2405,20 +2418,24 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}
 
           // Perangkat ini tidak memiliki perubahan lokal yang tertinggal -> langsung terapkan pembaruan dari Cloud
           applyCloudPayloadState(decryptedPayload, cloudModifiedTime);
+          lastAutoPullOutcome = 'synced';
           setSyncBadge('downloaded');
           setTimeout(() => {
             if (!isSyncConflictLocked) setSyncBadge('synced');
           }, 3500);
           return true;
         } else {
+          lastAutoPullOutcome = 'pin_error';
           setSyncBadge('error', 'PIN Salah / Data Rusak');
           return false;
         }
       } else {
         if (isSyncConflictLocked && pendingConflictPayload && cachedCloudConflictPayload) {
+          lastAutoPullOutcome = 'conflict';
           openModal('sync-conflict-modal');
           return false;
         }
+        lastAutoPullOutcome = 'synced';
         if (!isSyncConflictLocked) {
           if (hasPendingCloudChanges()) {
             setSyncBadge('waiting', 'Menunggu Sinkron');
@@ -2430,6 +2447,7 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}
       }
     } catch (err) {
       console.warn("Auto pull error:", err);
+      lastAutoPullOutcome = 'network_error';
       setSyncBadge('error', 'Gagal Auto-Pull');
       return false;
     } finally {
@@ -2610,19 +2628,614 @@ async function onTabSwitchCloudSync(tabName) {
   }
 }
 
+// ==================== GERBANG SINKRONISASI WAJIB PERTAMA HARI INI ====================
+const DAILY_SYNC_DATE_KEY = 'vf_last_daily_sync_date';
+const DAILY_SYNC_PENDING_KEY = 'vf_daily_sync_pending';
+const DAILY_SYNC_MAX_RETRIES = 5;
+const DAILY_SYNC_RETRY_DELAY_MS = 5000;
+
+const dailySyncState = {
+  status: 'idle', // idle | syncing | retrying | needs_oauth_gesture | offline_fallback | done
+  dateStr: '',
+  attempt: 0,
+  maxAttempts: DAILY_SYNC_MAX_RETRIES,
+  countdownSec: 0,
+  message: '',
+  lastError: '',
+  silentBackground: false,
+  startedAt: 0
+};
+
+let activeDailySyncPromise = null;
+let dailySyncAbortedByUser = false;
+let dailySyncSkipWaitFn = null;
+let dailySyncHasCompletedNotificationsForDate = '';
+let desktopMainWindowVisible = true;
+let lastDailyHeartbeatMs = Date.now();
+let lastDailyHeartbeatDate = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
+let dailyHeartbeatInstalled = false;
+
+function getTodayDateStrSafe() {
+  if (typeof getLocalDateStr === 'function') return getLocalDateStr();
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function isTrayPopupContext() {
+  try {
+    return Boolean(
+      typeof DesktopBridge !== 'undefined' &&
+      typeof DesktopBridge.getTrayPopupMode === 'function' &&
+      DesktopBridge.getTrayPopupMode()
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
+function isCloudSyncConfiguredForDailyGate() {
+  try {
+    return isGdriveSessionActive() && Boolean(getGdrivePin());
+  } catch (_) {
+    return false;
+  }
+}
+
+function isTodayDailySyncDone(todayStr = getTodayDateStrSafe()) {
+  try {
+    return localStorage.getItem(DAILY_SYNC_DATE_KEY) === todayStr;
+  } catch (_) {
+    return false;
+  }
+}
+
+function isDailySyncPending() {
+  try {
+    return localStorage.getItem(DAILY_SYNC_PENDING_KEY) === 'true';
+  } catch (_) {
+    return false;
+  }
+}
+
+function setDesktopMainWindowVisible(visible) {
+  desktopMainWindowVisible = Boolean(visible);
+  if (desktopMainWindowVisible && ['syncing', 'retrying', 'needs_oauth_gesture'].includes(dailySyncState.status)) {
+    dailySyncState.silentBackground = false;
+  }
+  updateDailySyncOverlayUI();
+}
+
+function isAppVisiblyOpenForDailySync() {
+  try {
+    if (typeof isTauriDesktopRuntime === 'function' && isTauriDesktopRuntime()) {
+      return Boolean(desktopMainWindowVisible);
+    }
+    if (typeof document !== 'undefined' && document.visibilityState) {
+      return document.visibilityState === 'visible';
+    }
+  } catch (_) {}
+  return true;
+}
+
+function isDailySyncBlockedForNotifications() {
+  if (isTrayPopupContext()) return false;
+  if (!isCloudSyncConfiguredForDailyGate()) return false;
+  const todayStr = getTodayDateStrSafe();
+  if (isTodayDailySyncDone(todayStr)) return false;
+  if (dailySyncHasCompletedNotificationsForDate === todayStr) return false;
+  return Boolean(
+    activeDailySyncPromise ||
+    dailySyncState.status === 'syncing' ||
+    dailySyncState.status === 'retrying' ||
+    dailySyncState.status === 'needs_oauth_gesture'
+  );
+}
+
+function getDailySyncStateSnapshot() {
+  return { ...dailySyncState };
+}
+
+function broadcastDailySyncStateSafe() {
+  try {
+    if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.broadcastDailySyncState === 'function') {
+      DesktopBridge.broadcastDailySyncState(getDailySyncStateSnapshot());
+    }
+  } catch (_) {}
+}
+
+function updateDailySyncOverlayUI() {
+  const overlay = document.getElementById('daily-sync-overlay');
+  if (!overlay) return;
+
+  const isActivePhase = ['syncing', 'retrying', 'needs_oauth_gesture'].includes(dailySyncState.status);
+  const shouldShow = !isTrayPopupContext()
+    && isActivePhase
+    && !dailySyncState.silentBackground
+    && isAppVisiblyOpenForDailySync();
+
+  if (!shouldShow) {
+    overlay.classList.add('hidden');
+    overlay.classList.remove('flex');
+    return;
+  }
+
+  overlay.classList.remove('hidden');
+  overlay.classList.add('flex');
+
+  const titleEl = document.getElementById('daily-sync-title');
+  const msgEl = document.getElementById('daily-sync-message');
+  const metaEl = document.getElementById('daily-sync-meta');
+  const barWrap = document.getElementById('daily-sync-progress-wrap');
+  const barEl = document.getElementById('daily-sync-progress-bar');
+  const btnOffline = document.getElementById('btn-daily-sync-offline');
+  const btnReconnect = document.getElementById('btn-daily-sync-reconnect');
+  const btnRetryNow = document.getElementById('btn-daily-sync-retry-now');
+  const spinnerEl = document.getElementById('daily-sync-spinner');
+
+  if (dailySyncState.status === 'syncing') {
+    if (titleEl) titleEl.textContent = 'Menyelaraskan Data Hari Ini';
+    if (msgEl) msgEl.textContent = dailySyncState.message || 'Menghubungi Google Drive untuk mengambil data terbaru sebelum aplikasi dibuka.';
+    if (metaEl) metaEl.textContent = dailySyncState.attempt > 0
+      ? `Percobaan ulang ${dailySyncState.attempt} dari ${dailySyncState.maxAttempts}`
+      : 'Memeriksa perubahan cloud...';
+    if (barWrap) barWrap.classList.remove('hidden');
+    if (barEl) {
+      const pct = dailySyncState.attempt > 0
+        ? Math.min(92, Math.round((dailySyncState.attempt / dailySyncState.maxAttempts) * 85) + 10)
+        : 35;
+      barEl.style.width = `${pct}%`;
+    }
+    if (spinnerEl) spinnerEl.classList.remove('hidden');
+    if (btnReconnect) btnReconnect.classList.add('hidden');
+    if (btnRetryNow) btnRetryNow.classList.add('hidden');
+    if (btnOffline) btnOffline.classList.add('hidden');
+  } else if (dailySyncState.status === 'retrying') {
+    if (titleEl) titleEl.textContent = 'Menunggu Koneksi Internet';
+    if (msgEl) msgEl.textContent = dailySyncState.message || 'Koneksi internet belum tersedia. Mencoba menyinkronkan ulang secara otomatis.';
+    if (metaEl) metaEl.textContent = `Percobaan ${dailySyncState.attempt}/${dailySyncState.maxAttempts} · Ulang dalam ${dailySyncState.countdownSec} dtk`;
+    if (barWrap) barWrap.classList.remove('hidden');
+    if (barEl) {
+      const pct = Math.min(96, Math.round((dailySyncState.attempt / dailySyncState.maxAttempts) * 90));
+      barEl.style.width = `${pct}%`;
+    }
+    if (spinnerEl) spinnerEl.classList.remove('hidden');
+    if (btnReconnect) btnReconnect.classList.add('hidden');
+    if (btnRetryNow) btnRetryNow.classList.remove('hidden');
+    if (btnOffline) btnOffline.classList.remove('hidden');
+  } else if (dailySyncState.status === 'needs_oauth_gesture') {
+    if (titleEl) titleEl.textContent = 'Perlu Hubungkan Ulang Google Drive';
+    if (msgEl) msgEl.textContent = 'Sesi akses Google Drive perlu disegarkan agar sinkronisasi pertama hari ini bisa berjalan.';
+    if (metaEl) metaEl.textContent = 'Klik tombol di bawah untuk menyinkronkan, atau lanjutkan memakai data lokal.';
+    if (barWrap) barWrap.classList.add('hidden');
+    if (spinnerEl) spinnerEl.classList.add('hidden');
+    if (btnReconnect) btnReconnect.classList.remove('hidden');
+    if (btnRetryNow) btnRetryNow.classList.add('hidden');
+    if (btnOffline) btnOffline.classList.remove('hidden');
+  }
+
+  if (typeof lucide !== 'undefined' && typeof lucide.createIcons === 'function') {
+    lucide.createIcons({ root: overlay });
+  }
+}
+
+async function runPostDailySyncNotifications(mode = 'synced') {
+  if (isTrayPopupContext()) return;
+  const todayStr = getTodayDateStrSafe();
+  dailySyncHasCompletedNotificationsForDate = todayStr;
+  try {
+    if (typeof checkDueRecurringNotifications === 'function') {
+      await checkDueRecurringNotifications({ skipDailyGate: true });
+    }
+    if (typeof checkWeeklyReconcileNotification === 'function') {
+      await checkWeeklyReconcileNotification({ skipDailyGate: true });
+    }
+    if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.isAndroidNative === 'function' && NativeBridge.isAndroidNative()) {
+      NativeBridge.scheduleNotificationSync(300);
+    }
+  } catch (err) {
+    console.warn('Gagal menjalankan notifikasi pasca-sinkronisasi:', err);
+  }
+}
+
+function waitWithCountdown(totalMs, onTick) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    let lastSec = Math.ceil(totalMs / 1000);
+    onTick(lastSec);
+
+    const interval = setInterval(() => {
+      if (dailySyncAbortedByUser) {
+        clearInterval(interval);
+        dailySyncSkipWaitFn = null;
+        resolve('aborted');
+        return;
+      }
+      const remMs = totalMs - (Date.now() - start);
+      if (remMs <= 0) {
+        clearInterval(interval);
+        dailySyncSkipWaitFn = null;
+        resolve('done');
+        return;
+      }
+      const sec = Math.max(1, Math.ceil(remMs / 1000));
+      if (sec !== lastSec) {
+        lastSec = sec;
+        onTick(sec);
+      }
+    }, 250);
+
+    dailySyncSkipWaitFn = (reason = 'skipped') => {
+      clearInterval(interval);
+      dailySyncSkipWaitFn = null;
+      resolve(reason);
+    };
+  });
+}
+
+async function attemptSingleDailySync(options = {}) {
+  const fromUserGesture = Boolean(options && options.fromUserGesture);
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    setSyncBadge('offline');
+    return { ok: false, reason: 'offline', error: 'Perangkat sedang offline.' };
+  }
+  if (!isCloudSyncConfiguredForDailyGate()) {
+    return { ok: true, mode: 'no_cloud' };
+  }
+
+  try {
+    nextAutoGestureRefreshRetryAt = 0;
+    const needsRefresh = !isGdriveTokenValid(60000);
+    if (needsRefresh) {
+      if (isAndroidNativeCloudAuth()) {
+        const refreshed = await triggerGdriveAutoRefreshAndSync();
+        if (refreshed) return { ok: true, mode: 'synced' };
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          return { ok: false, reason: 'offline', error: 'Koneksi internet terputus.' };
+        }
+        return { ok: false, reason: lastAutoPullOutcome === 'auth_error' ? 'auth_error' : 'network_error', error: 'Gagal menyegarkan sesi Google Drive.' };
+      }
+
+      prewarmGdriveAuthClient();
+      if (fromUserGesture || (hasBrowserUserActivation() && typeof google !== 'undefined' && google.accounts && google.accounts.oauth2)) {
+        const refreshed = await triggerGdriveAutoRefreshAndSync({ fromUserGesture });
+        if (refreshed) return { ok: true, mode: 'synced' };
+        if (lastAutoPullOutcome === 'conflict' || isSyncConflictLocked) return { ok: true, mode: 'conflict' };
+        if (lastAutoPullOutcome === 'pin_error') return { ok: false, reason: 'pin_error', error: 'PIN Cloud salah atau kosong.' };
+        if (gdriveNeedsGestureRefresh) return { ok: false, reason: 'needs_oauth_gesture', error: 'Perlu konfirmasi ulang Google Drive.' };
+        return { ok: false, reason: 'network_error', error: 'Gagal menghubungi Google Drive.' };
+      }
+
+      await waitForGoogleGsiClient(3500);
+      if (isGdriveSessionActive() && getGdriveClientId()) initGdriveAuth();
+      if (!hasBrowserUserActivation()) {
+        updateSyncBadgeForRefreshNeeded();
+        return { ok: false, reason: 'needs_oauth_gesture', error: 'Token Google Drive perlu disegarkan.' };
+      }
+    }
+
+    const pulled = await autoPullFromCloud(true, 0, { dailyGate: true });
+    if (isSyncConflictLocked || lastAutoPullOutcome === 'conflict') {
+      return { ok: true, mode: 'conflict' };
+    }
+    if (pulled) {
+      if (!isSyncConflictLocked && hasPendingCloudChanges()) {
+        await flushPendingCloudPush();
+      }
+      return { ok: true, mode: 'synced' };
+    }
+    if (lastAutoPullOutcome === 'auth_gesture' || gdriveNeedsGestureRefresh) {
+      return { ok: false, reason: 'needs_oauth_gesture', error: 'Sesi Google Drive memerlukan autentikasi ulang.' };
+    }
+    if (lastAutoPullOutcome === 'offline') {
+      return { ok: false, reason: 'offline', error: 'Tidak ada koneksi internet.' };
+    }
+    if (lastAutoPullOutcome === 'pin_error') {
+      return { ok: false, reason: 'pin_error', error: 'PIN enkripsi cloud tidak cocok.' };
+    }
+    if (lastAutoPullOutcome === 'auth_error') {
+      return { ok: false, reason: 'auth_error', error: 'Sesi Google Drive berakhir.' };
+    }
+    return { ok: false, reason: 'network_error', error: 'Tidak dapat menjangkau server cloud.' };
+  } catch (err) {
+    console.warn('Daily sync attempt error:', err);
+    return { ok: false, reason: 'network_error', error: String(err?.message || err || 'Gagal terhubung ke cloud.') };
+  }
+}
+
+function finalizeDailySyncSuccess(todayStr, mode = 'synced') {
+  try {
+    localStorage.setItem(DAILY_SYNC_DATE_KEY, todayStr);
+    localStorage.removeItem(DAILY_SYNC_PENDING_KEY);
+  } catch (_) {}
+  dailySyncState.status = 'done';
+  dailySyncState.dateStr = todayStr;
+  dailySyncState.attempt = 0;
+  dailySyncState.countdownSec = 0;
+  dailySyncState.message = '';
+  dailySyncState.lastError = '';
+  dailySyncState.silentBackground = false;
+  updateDailySyncOverlayUI();
+  broadcastDailySyncStateSafe();
+
+  if (typeof renderAll === 'function') renderAll();
+  if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.scheduleWidgetSync === 'function') {
+    NativeBridge.scheduleWidgetSync(200);
+  }
+  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.notifyDataChanged === 'function') {
+    DesktopBridge.notifyDataChanged();
+  }
+  runPostDailySyncNotifications(mode);
+}
+
+function finalizeDailySyncOfflineFallback(todayStr, reasonMsg = '', options = {}) {
+  const silent = Boolean(options.silent) || !isAppVisiblyOpenForDailySync();
+  try {
+    localStorage.setItem(DAILY_SYNC_PENDING_KEY, 'true');
+  } catch (_) {}
+  dailySyncState.status = 'offline_fallback';
+  dailySyncState.dateStr = todayStr;
+  dailySyncState.countdownSec = 0;
+  dailySyncState.lastError = String(reasonMsg || 'Koneksi internet tidak tersedia.');
+  dailySyncState.silentBackground = false;
+  updateDailySyncOverlayUI();
+  broadcastDailySyncStateSafe();
+
+  if (!silent && !options.suppressToast && typeof showAppToast === 'function') {
+    showAppToast(
+      'Mode Offline Aktif',
+      'Menggunakan data lokal sementara. FinTrack akan otomatis menyinkronkan saat internet kembali terhubung.',
+      { tone: 'amber', duration: 5000, dedupeKey: `daily-sync-offline-${todayStr}` }
+    );
+  }
+  runPostDailySyncNotifications('offline_fallback');
+}
+
+async function ensureDailySyncBeforeReady(options = {}) {
+  if (isTrayPopupContext()) return { ok: true, mode: 'tray_popup' };
+
+  const todayStr = getTodayDateStrSafe();
+  const force = Boolean(options.force);
+  const silentBackground = Boolean(options.silentIfFallbackAlreadyShown);
+  const fromUserGesture = Boolean(options.fromUserGesture);
+
+  if (!isCloudSyncConfiguredForDailyGate()) {
+    dailySyncState.status = 'done';
+    dailySyncState.dateStr = todayStr;
+    updateDailySyncOverlayUI();
+    await runPostDailySyncNotifications('no_cloud');
+    return { ok: true, mode: 'no_cloud' };
+  }
+
+  if (!force && isTodayDailySyncDone(todayStr)) {
+    if (isDailySyncPending() && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      triggerInitialCloudAutoSync();
+    }
+    dailySyncState.status = 'done';
+    dailySyncState.dateStr = todayStr;
+    updateDailySyncOverlayUI();
+    await runPostDailySyncNotifications('already_synced');
+    return { ok: true, mode: 'already_synced' };
+  }
+
+  if (activeDailySyncPromise) {
+    // Jika jendela baru dibuka saat sinkronisasi senyap sedang jalan, langsung tampilkan loading overlay!
+    if (!silentBackground && isAppVisiblyOpenForDailySync()) {
+      dailySyncState.silentBackground = false;
+      updateDailySyncOverlayUI();
+    }
+    return activeDailySyncPromise;
+  }
+
+  dailySyncAbortedByUser = false;
+  dailySyncState.status = 'syncing';
+  dailySyncState.dateStr = todayStr;
+  dailySyncState.attempt = 0;
+  dailySyncState.maxAttempts = DAILY_SYNC_MAX_RETRIES;
+  dailySyncState.countdownSec = 0;
+  dailySyncState.message = 'Menyinkronkan data terbaru dari Google Drive...';
+  dailySyncState.lastError = '';
+  dailySyncState.silentBackground = silentBackground;
+  dailySyncState.startedAt = Date.now();
+  updateDailySyncOverlayUI();
+  broadcastDailySyncStateSafe();
+
+  activeDailySyncPromise = (async () => {
+    try {
+      let attemptRes = await attemptSingleDailySync({ fromUserGesture });
+      if (attemptRes.ok) {
+        finalizeDailySyncSuccess(todayStr, attemptRes.mode || 'synced');
+        return attemptRes;
+      }
+
+      if (attemptRes.reason === 'needs_oauth_gesture') {
+        dailySyncState.status = 'needs_oauth_gesture';
+        dailySyncState.lastError = attemptRes.error || '';
+        updateDailySyncOverlayUI();
+        broadcastDailySyncStateSafe();
+        try { localStorage.setItem(DAILY_SYNC_PENDING_KEY, 'true'); } catch (_) {}
+        // Jika hanya idle di System Tray, jangan mencuri fokus dan tetap jalankan pengingat berbasis data lokal
+        if (!isAppVisiblyOpenForDailySync() || silentBackground) {
+          runPostDailySyncNotifications('offline_fallback');
+        }
+        return attemptRes;
+      }
+
+      if (attemptRes.reason === 'pin_error' || attemptRes.reason === 'auth_error') {
+        finalizeDailySyncOfflineFallback(todayStr, attemptRes.error, { silent: silentBackground, suppressToast: true });
+        return attemptRes;
+      }
+
+      // Retry maksimal 5 kali dengan jeda 5 detik (total maks. ~25 detik)
+      for (let retryIdx = 1; retryIdx <= DAILY_SYNC_MAX_RETRIES; retryIdx++) {
+        if (dailySyncAbortedByUser) break;
+
+        dailySyncState.status = 'retrying';
+        dailySyncState.attempt = retryIdx;
+        dailySyncState.maxAttempts = DAILY_SYNC_MAX_RETRIES;
+        dailySyncState.message = attemptRes.reason === 'offline'
+          ? 'Koneksi internet belum terhubung. Mencoba menyambung ulang...'
+          : 'Server cloud belum merespons. Mencoba menyinkronkan ulang...';
+        dailySyncState.lastError = attemptRes.error || '';
+        updateDailySyncOverlayUI();
+        broadcastDailySyncStateSafe();
+
+        const waitRes = await waitWithCountdown(DAILY_SYNC_RETRY_DELAY_MS, (sec) => {
+          dailySyncState.countdownSec = sec;
+          updateDailySyncOverlayUI();
+          broadcastDailySyncStateSafe();
+        });
+        if (waitRes === 'aborted' || dailySyncAbortedByUser) break;
+
+        dailySyncState.status = 'syncing';
+        dailySyncState.attempt = retryIdx;
+        dailySyncState.countdownSec = 0;
+        dailySyncState.message = `Mencoba menyinkronkan data (${retryIdx}/${DAILY_SYNC_MAX_RETRIES})...`;
+        updateDailySyncOverlayUI();
+        broadcastDailySyncStateSafe();
+
+        attemptRes = await attemptSingleDailySync({ fromUserGesture: false });
+        if (attemptRes.ok) {
+          finalizeDailySyncSuccess(todayStr, attemptRes.mode || 'synced');
+          return attemptRes;
+        }
+        if (attemptRes.reason === 'needs_oauth_gesture') {
+          dailySyncState.status = 'needs_oauth_gesture';
+          dailySyncState.lastError = attemptRes.error || '';
+          updateDailySyncOverlayUI();
+          broadcastDailySyncStateSafe();
+          try { localStorage.setItem(DAILY_SYNC_PENDING_KEY, 'true'); } catch (_) {}
+          if (!isAppVisiblyOpenForDailySync() || silentBackground) {
+            runPostDailySyncNotifications('offline_fallback');
+          }
+          return attemptRes;
+        }
+        if (attemptRes.reason === 'pin_error' || attemptRes.reason === 'auth_error') {
+          break;
+        }
+      }
+
+      finalizeDailySyncOfflineFallback(todayStr, attemptRes.error || 'Koneksi internet tidak tersedia.', {
+        silent: silentBackground
+      });
+      return { ok: false, mode: 'offline_fallback', reason: attemptRes.reason || 'offline' };
+    } finally {
+      activeDailySyncPromise = null;
+      dailySyncSkipWaitFn = null;
+    }
+  })();
+
+  return activeDailySyncPromise;
+}
+
+function continueOfflineFromDailySync() {
+  dailySyncAbortedByUser = true;
+  if (typeof dailySyncSkipWaitFn === 'function') {
+    dailySyncSkipWaitFn('aborted');
+  }
+  const todayStr = getTodayDateStrSafe();
+  finalizeDailySyncOfflineFallback(todayStr, 'Pengguna melanjutkan menggunakan data lokal.', { suppressToast: true });
+}
+
+function retryNowFromDailySync() {
+  if (typeof dailySyncSkipWaitFn === 'function') {
+    dailySyncSkipWaitFn('skipped');
+  } else if (!activeDailySyncPromise) {
+    ensureDailySyncBeforeReady({ reason: 'manual_retry', force: false });
+  }
+}
+
+async function retryDailySyncWithGesture() {
+  if (!isCloudSyncConfiguredForDailyGate()) {
+    continueOfflineFromDailySync();
+    return;
+  }
+  dailySyncState.status = 'syncing';
+  dailySyncState.silentBackground = false;
+  dailySyncState.message = 'Menghubungkan ulang Google Drive dan menyinkronkan data...';
+  updateDailySyncOverlayUI();
+  broadcastDailySyncStateSafe();
+
+  const res = await attemptSingleDailySync({ fromUserGesture: true });
+  const todayStr = getTodayDateStrSafe();
+  if (res.ok) {
+    finalizeDailySyncSuccess(todayStr, res.mode || 'synced');
+  } else if (res.reason === 'needs_oauth_gesture') {
+    dailySyncState.status = 'needs_oauth_gesture';
+    dailySyncState.lastError = res.error || '';
+    updateDailySyncOverlayUI();
+    broadcastDailySyncStateSafe();
+  } else {
+    activeDailySyncPromise = null;
+    await ensureDailySyncBeforeReady({ reason: 'gesture_retry', force: true, fromUserGesture: false });
+  }
+}
+
+function handleSystemWakeOrDayRollover(reason = 'wake') {
+  if (isTrayPopupContext()) return;
+  const todayStr = getTodayDateStrSafe();
+  if (!isCloudSyncConfiguredForDailyGate()) return;
+
+  if (!isTodayDailySyncDone(todayStr) || isDailySyncPending()) {
+    const isVisible = isAppVisiblyOpenForDailySync();
+    ensureDailySyncBeforeReady({
+      reason,
+      silentIfFallbackAlreadyShown: !isVisible
+    });
+  }
+}
+
+function installDailyWakeHeartbeat() {
+  if (dailyHeartbeatInstalled || typeof window === 'undefined' || isTrayPopupContext()) return;
+  dailyHeartbeatInstalled = true;
+  lastDailyHeartbeatMs = Date.now();
+  lastDailyHeartbeatDate = getTodayDateStrSafe();
+
+  setInterval(() => {
+    const nowMs = Date.now();
+    const nowDate = getTodayDateStrSafe();
+    const elapsedMs = nowMs - lastDailyHeartbeatMs;
+    const dateChanged = nowDate !== lastDailyHeartbeatDate;
+    const wokeFromSleep = elapsedMs > 30000;
+
+    lastDailyHeartbeatMs = nowMs;
+    lastDailyHeartbeatDate = nowDate;
+
+    if (dateChanged || wokeFromSleep) {
+      handleSystemWakeOrDayRollover(dateChanged ? 'day_rollover' : 'sleep_resume_heartbeat');
+    }
+  }, 15000);
+}
+
+installDailyWakeHeartbeat();
+
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     nextAutoGestureRefreshRetryAt = 0;
-    triggerInitialCloudAutoSync();
+    if (!isTrayPopupContext() && isCloudSyncConfiguredForDailyGate() && (isDailySyncPending() || !isTodayDailySyncDone())) {
+      ensureDailySyncBeforeReady({
+        reason: 'online_reconnect',
+        silentIfFallbackAlreadyShown: dailySyncState.status === 'offline_fallback' || !isAppVisiblyOpenForDailySync()
+      });
+    } else {
+      triggerInitialCloudAutoSync();
+    }
   });
   window.addEventListener('focus', () => {
     if (document.visibilityState === 'visible') {
-      handleAppReturnCloudSync('focus');
+      if (!isTrayPopupContext() && isCloudSyncConfiguredForDailyGate() && !isTodayDailySyncDone()) {
+        handleSystemWakeOrDayRollover('focus');
+      } else {
+        handleAppReturnCloudSync('focus');
+      }
     }
   });
   window.addEventListener('pageshow', (e) => {
     if (e && e.persisted) {
-      handleAppReturnCloudSync('pageshow');
+      if (!isTrayPopupContext() && isCloudSyncConfiguredForDailyGate() && !isTodayDailySyncDone()) {
+        handleSystemWakeOrDayRollover('pageshow');
+      } else {
+        handleAppReturnCloudSync('pageshow');
+      }
     }
   });
 }

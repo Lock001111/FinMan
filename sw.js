@@ -33,6 +33,7 @@ const ASSETS_TO_CACHE = [
   './js/manual-diagrams.js',
   './js/manual-tour.js',
   './js/manual-book.js',
+  './js/changelog.js',
   './js/native-bridge.js',
   './js/app-init.js',
   // Pustaka Tampilan & Desain

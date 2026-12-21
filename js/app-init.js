@@ -88,30 +88,55 @@ window.addEventListener('DOMContentLoaded', async () => {
         })
     );
   }
-  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.init === 'function') {
-    backgroundStartupTasks.push(
-      Promise.resolve(DesktopBridge.init()).catch((deskErr) => {
+  const desktopInitPromise = (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.init === 'function')
+    ? Promise.resolve(DesktopBridge.init()).catch((deskErr) => {
         console.warn('Gagal menginisialisasi DesktopBridge:', deskErr);
       })
-    );
-  }
+    : Promise.resolve();
+  backgroundStartupTasks.push(desktopInitPromise);
   backgroundStartupTasks.push(
     Promise.resolve(initFsAutoBackup()).catch(() => {})
   );
+  if (typeof ChangelogEngine !== 'undefined' && typeof ChangelogEngine.init === 'function') {
+    backgroundStartupTasks.push(
+      Promise.resolve(ChangelogEngine.init()).catch((clErr) => {
+        console.warn('Gagal menginisialisasi ChangelogEngine:', clErr);
+      })
+    );
+  }
   Promise.allSettled(backgroundStartupTasks);
 
   checkPeriodicAutoBackup();
   fetchAppVersionFromSW();
   checkPostUpdateNotice();
-  checkDueRecurringNotifications();
-  if (typeof checkWeeklyReconcileNotification === 'function') {
-    checkWeeklyReconcileNotification();
+
+  // Tunggu sebentar inisialisasi visibilitas DesktopBridge (jika Tauri) agar mode idle System Tray tetap senyap tanpa overlay
+  if (typeof isTauriDesktopRuntime === 'function' && isTauriDesktopRuntime()) {
+    await desktopInitPromise;
   }
-  if (typeof triggerInitialCloudAutoSync === 'function') {
-    triggerInitialCloudAutoSync();
+
+  if (typeof ensureDailySyncBeforeReady === 'function') {
+    ensureDailySyncBeforeReady({ reason: 'startup' });
+  } else {
+    checkDueRecurringNotifications();
+    if (typeof checkWeeklyReconcileNotification === 'function') {
+      checkWeeklyReconcileNotification();
+    }
+    if (typeof triggerInitialCloudAutoSync === 'function') {
+      triggerInitialCloudAutoSync();
+    }
   }
-  // Periksa notifikasi tagihan & rekonsiliasi mingguan setiap 30 menit
+  // Periksa notifikasi tagihan & rekonsiliasi mingguan setiap 30 menit (tetap menghormati gerbang sinkronisasi harian)
   setInterval(() => {
+    if (typeof isTodayDailySyncDone === 'function' && typeof isCloudSyncConfiguredForDailyGate === 'function'
+      && isCloudSyncConfiguredForDailyGate() && !isTodayDailySyncDone()
+      && typeof ensureDailySyncBeforeReady === 'function') {
+      ensureDailySyncBeforeReady({
+        reason: 'periodic_day_check',
+        silentIfFallbackAlreadyShown: typeof isAppVisiblyOpenForDailySync === 'function' ? !isAppVisiblyOpenForDailySync() : false
+      });
+      return;
+    }
     checkDueRecurringNotifications();
     if (typeof checkWeeklyReconcileNotification === 'function') {
       checkWeeklyReconcileNotification();
@@ -126,6 +151,7 @@ window.addEventListener('DOMContentLoaded', async () => {
       && typeof getGdrivePin === 'function' && getGdrivePin()
       && (typeof isSyncConflictLocked === 'undefined' || !isSyncConflictLocked)
       && (typeof hasPendingCloudChanges !== 'function' || !hasPendingCloudChanges())
+      && (typeof isDailySyncBlockedForNotifications !== 'function' || !isDailySyncBlockedForNotifications())
       && ((typeof isAndroidNativeCloudAuth === 'function' && isAndroidNativeCloudAuth())
         || (typeof isGdriveTokenValid === 'function' && isGdriveTokenValid(60000)))
       && typeof autoPullFromCloud === 'function') {
@@ -135,6 +161,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
+      if (typeof isTodayDailySyncDone === 'function' && typeof isCloudSyncConfiguredForDailyGate === 'function'
+        && isCloudSyncConfiguredForDailyGate() && !isTodayDailySyncDone()
+        && typeof ensureDailySyncBeforeReady === 'function') {
+        ensureDailySyncBeforeReady({ reason: 'visibility' });
+        return;
+      }
       checkDueRecurringNotifications();
       if (typeof checkWeeklyReconcileNotification === 'function') {
         checkWeeklyReconcileNotification();

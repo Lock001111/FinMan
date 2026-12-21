@@ -1701,8 +1701,12 @@
     if (importedCount > 0 && typeof renderAll === 'function') {
       renderAll();
     }
-    if (restoredCloudCfg && typeof triggerInitialCloudAutoSync === 'function') {
-      triggerInitialCloudAutoSync();
+    if (restoredCloudCfg) {
+      if (typeof ensureDailySyncBeforeReady === 'function') {
+        ensureDailySyncBeforeReady({ reason: 'native_config_restored' });
+      } else if (typeof triggerInitialCloudAutoSync === 'function') {
+        triggerInitialCloudAutoSync();
+      }
     }
 
     if (!nativeListenersInitialized) {
@@ -1734,12 +1738,21 @@
             } catch (_) {}
             await drainPendingWidgetTransactions({ skipRender: false, silent: false });
             syncWidgetSnapshotNow();
-            if (typeof handleAppReturnCloudSync === 'function') {
-              await handleAppReturnCloudSync('capacitor_resume');
+            const needsDailyGate = (typeof isCloudSyncConfiguredForDailyGate === 'function'
+              && isCloudSyncConfiguredForDailyGate()
+              && typeof isTodayDailySyncDone === 'function'
+              && !isTodayDailySyncDone()
+              && typeof ensureDailySyncBeforeReady === 'function');
+            if (needsDailyGate) {
+              await ensureDailySyncBeforeReady({ reason: 'capacitor_resume' });
+            } else {
+              if (typeof handleAppReturnCloudSync === 'function') {
+                await handleAppReturnCloudSync('capacitor_resume');
+              }
+              if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
+              if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
+              scheduleNotificationSync(400);
             }
-            if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
-            if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
-            scheduleNotificationSync(400);
             refreshApkDownloadStatus();
             if (isAutoApkUpdateCheckEnabled()) {
               checkAndroidApkUpdate(true);
@@ -1755,8 +1768,19 @@
       const Network = getPlugin('Network');
       if (Network && typeof Network.addListener === 'function') {
         Network.addListener('networkStatusChange', (status) => {
-          if (status && status.connected && typeof triggerInitialCloudAutoSync === 'function') {
-            triggerInitialCloudAutoSync();
+          if (status && status.connected) {
+            if (typeof ensureDailySyncBeforeReady === 'function'
+              && typeof isDailySyncPending === 'function'
+              && typeof isCloudSyncConfiguredForDailyGate === 'function'
+              && isCloudSyncConfiguredForDailyGate()
+              && (isDailySyncPending() || (typeof isTodayDailySyncDone === 'function' && !isTodayDailySyncDone()))) {
+              ensureDailySyncBeforeReady({
+                reason: 'network_reconnect',
+                silentIfFallbackAlreadyShown: true
+              });
+            } else if (typeof triggerInitialCloudAutoSync === 'function') {
+              triggerInitialCloudAutoSync();
+            }
           }
         });
       }

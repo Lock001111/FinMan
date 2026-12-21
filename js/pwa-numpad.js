@@ -417,7 +417,16 @@ document.addEventListener('visibilitychange', () => {
     // Saat aplikasi ditinggalkan/ditutup ke latar belakang: langsung unggah jika ada pending
     flushPendingCloudPush();
   } else if (document.visibilityState === 'visible') {
-    // Saat aplikasi dibuka kembali: langsung periksa data baru, notifikasi, & pembaruan versi PWA
+    // Saat aplikasi dibuka kembali: jika sinkronisasi wajib hari ini belum selesai, jalankan gerbang terlebih dahulu
+    const needsDailyGate = (typeof isCloudSyncConfiguredForDailyGate === 'function'
+      && isCloudSyncConfiguredForDailyGate()
+      && typeof isTodayDailySyncDone === 'function'
+      && !isTodayDailySyncDone()
+      && typeof ensureDailySyncBeforeReady === 'function');
+    if (needsDailyGate) {
+      ensureDailySyncBeforeReady({ reason: 'visibility' });
+      return;
+    }
     if (navigator.onLine) {
       if (typeof handleAppReturnCloudSync === 'function') {
         handleAppReturnCloudSync('visibility');
