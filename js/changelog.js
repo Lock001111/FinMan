@@ -357,6 +357,7 @@
 
     const boilerplateLinePatterns = [
       /^#{1,3}\s*FinTrack\s+(Android|Windows Desktop)\s+v?\d+\.\d+/i,
+      /^[-*•]?\s*Pembaruan\s+(Windows Desktop\s+)?versi\s+v?\d+\.\d+.*lihat ringkasan perubahan otomatis di bawah\)?\.?$/i,
       /^[-*•]\s*\*\*Unduh APK\*\*:/i,
       /^[-*•]\s*\*\*Package ID\*\*:/i,
       /^[-*•]\s*\*\*Mode Tanda Tangan\*\*:/i,
@@ -374,7 +375,26 @@
       return !boilerplateLinePatterns.some(re => re.test(trimmed));
     });
 
-    const cleaned = keptLines
+    // Hapus heading "## What's Changed" bila tidak ada isi/poin di bawahnya
+    const finalLines = [];
+    for (let i = 0; i < keptLines.length; i++) {
+      const trimmed = keptLines[i].trim();
+      if (/^#{1,3}\s*What'?s Changed\s*$/i.test(trimmed)) {
+        let hasContentBelow = false;
+        for (let j = i + 1; j < keptLines.length; j++) {
+          const next = keptLines[j].trim();
+          if (/^#{1,3}\s+/.test(next)) break;
+          if (next) {
+            hasContentBelow = true;
+            break;
+          }
+        }
+        if (!hasContentBelow) continue;
+      }
+      finalLines.push(keptLines[i]);
+    }
+
+    const cleaned = finalLines
       .join('\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
@@ -659,6 +679,7 @@
     recordInstalledVersion,
     loadInstalledHistory,
     getMergedChangelogEntries,
+    stripBoilerplateFromReleaseNotes,
     upsertGithubReleaseCache,
     fetchGithubReleasesForChangelog,
     renderChangelogSettingsCard,

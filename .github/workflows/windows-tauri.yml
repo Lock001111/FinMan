@@ -132,23 +132,12 @@ jobs:
           else
             echo "Creating GitHub Release $TAG with Windows installers..."
             NOTES_FILE=$(mktemp)
-            if [ -f "CHANGELOG.md" ]; then
-              awk -v tag="$TAG" '
-                $0 ~ "^## " tag "([[:space:]]|$)" { found=1; next }
-                found && /^## / { exit }
-                found { print }
-              ' CHANGELOG.md > "$NOTES_FILE"
-            fi
-            if [ ! -s "$NOTES_FILE" ]; then
-              cat <<EOF > "$NOTES_FILE"
-          ## FinTrack Windows Desktop ${TAG}
-
-          - Pembaruan Windows Desktop versi ${TAG} (lihat ringkasan perubahan otomatis di bawah).
-          EOF
-            fi
+            node scripts/generate-release-notes.mjs \
+              --tag "$TAG" \
+              --platform "Windows Desktop" \
+              --out "$NOTES_FILE"
             gh release create "$TAG" "${FILES[@]}" \
               --title "FinTrack ${TAG}" \
-              --notes-file "$NOTES_FILE" \
-              --generate-notes
+              --notes-file "$NOTES_FILE"
             rm -f "$NOTES_FILE"
           fi

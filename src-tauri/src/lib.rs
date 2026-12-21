@@ -249,6 +249,7 @@ fn tray_popup_spec(kind: &str) -> (&'static str, f64, f64, f64, f64) {
     match kind {
         "balances" => ("Saldo Sumber Dana — FinTrack", 390.0, 476.0, 320.0, 340.0),
         "bills" => ("Tagihan Bulan Ini — FinTrack", 442.0, 494.0, 340.0, 360.0),
+        "update" => ("Pembaruan Aplikasi — FinTrack", 540.0, 500.0, 440.0, 380.0),
         _ => ("Catat Transaksi — FinTrack", 700.0, 532.0, 640.0, 490.0),
     }
 }
@@ -338,7 +339,7 @@ fn open_or_focus_popup_window(app: &AppHandle, kind: &str) -> Result<(), String>
         .map(|s| *s.dark_mode.lock().unwrap_or_else(|e| e.into_inner()))
         .unwrap_or(false);
 
-    if matches!(kind, "quick-add" | "balances" | "bills") {
+    if matches!(kind, "quick-add" | "balances" | "bills" | "update") {
         let (title, width, height, min_w, min_h) = tray_popup_spec(kind);
         let existed = app.get_webview_window(TRAY_POPUP_LABEL).is_some();
         let seq = app
@@ -375,12 +376,6 @@ fn open_or_focus_popup_window(app: &AppHandle, kind: &str) -> Result<(), String>
             }
             reveal_tray_popup(&app_fallback, seq);
         });
-        return Ok(());
-    }
-
-    if kind == "update" {
-        focus_main_window(app);
-        let _ = app.emit_to(MAIN_WINDOW_LABEL, "fintrack-open-update-modal", ());
         return Ok(());
     }
 

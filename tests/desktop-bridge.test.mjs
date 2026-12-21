@@ -174,12 +174,14 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
   assert.ok(rs.includes('tray-mode=standby'), 'Tray popup must pre-warm index.html?tray-mode=standby');
   assert.ok(rs.includes('fintrack-tray-show-view'), 'Tray popup must emit fintrack-tray-show-view');
   assert.ok(rs.includes('reveal_tray_popup'), 'Tray popup must defer reveal until rendered view ACK');
-  assert.ok(rs.includes('fintrack-open-update-modal'), 'Update menu must open modal inside main window');
+  assert.ok(rs.includes('matches!(kind, "quick-add" | "balances" | "bills" | "update")'), 'Update popup must open inside standalone tray-popup window without showing main window');
+  assert.ok(html.includes('html.ft-tray-update #desktop-update-modal'), 'index.html must include standalone CSS layout for tray update popup');
+  assert.ok(bridgeJs.includes('vf_pending_desktop_update') && bridgeJs.includes("openTrayPopup('update')"), 'DesktopBridge must pass pending update state to standalone tray update popup');
   assert.ok(rs.includes("'/S'"), 'Updater must run NSIS silent in-place install with /S');
   assert.ok(rs.includes('TrayIconEvent::DoubleClick'), 'Tray must open main window on double-click');
   assert.ok(!rs.includes('"Buka FinTrack"'), 'Tray must not include Buka FinTrack item');
   assert.ok(rs.includes('DwmSetWindowAttribute'), 'Must sync Windows title bar color via DWM');
-  assert.ok(rs.includes('390.0, 476.0') && rs.includes('442.0, 494.0') && rs.includes('700.0, 532.0'), 'Tray popup windows must use compact landscape quick-add and balance/bill dimensions');
+  assert.ok(rs.includes('390.0, 476.0') && rs.includes('442.0, 494.0') && rs.includes('700.0, 532.0') && rs.includes('540.0, 500.0'), 'Tray popup windows must use compact standalone dimensions including update popup');
   assert.ok(html.includes('bg-slate-100/95 border-b-2 border-emerald-500/85'), 'Main header must use soft Slate-100 background with emerald bottom accent');
   assert.ok(html.includes('calc(env(safe-area-inset-top, 0px) + 4.625rem) !important'), 'In-app toast stack must sit cleanly below main header across all breakpoints');
   assert.ok(html.includes('html.ft-tray-popup #app-toast-stack'), 'Tray popups must override toast stack top offset');
@@ -207,6 +209,8 @@ test('Daily mandatory sync gate, 5x5s retry policy, notification gate, and Chang
   const sw = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   const changelog = fs.readFileSync(path.join(rootDir, 'js', 'changelog.js'), 'utf8');
   const exclusions = fs.readFileSync(path.join(rootDir, 'js', 'exclusions.js'), 'utf8');
+  const androidWf = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'android-release.yml'), 'utf8');
+  const winWf = fs.readFileSync(path.join(rootDir, '.github', 'workflows', 'windows-tauri.yml'), 'utf8');
 
   assert.ok(cloudSync.includes('DAILY_SYNC_MAX_RETRIES = 5'), 'Must retry up to 5 times');
   assert.ok(cloudSync.includes('DAILY_SYNC_RETRY_DELAY_MS = 5000'), 'Must wait 5 seconds between retries');
@@ -219,4 +223,15 @@ test('Daily mandatory sync gate, 5x5s retry policy, notification gate, and Chang
   assert.ok(sw.includes('./js/changelog.js'), 'sw.js must precache changelog.js');
   assert.ok(exclusions.includes("id: 'changelog_history'"), 'Settings layout must register changelog_history');
   assert.ok(changelog.includes('vf_app_version_history') && changelog.includes('BUILTIN_CHANGELOG_ENTRIES'), 'ChangelogEngine must merge local history with built-in release notes');
+  assert.ok(fs.existsSync(path.join(rootDir, 'scripts', 'generate-release-notes.mjs')), 'Release notes generator script must exist');
+  assert.ok(androidWf.includes('scripts/generate-release-notes.mjs') && !androidWf.includes('lihat ringkasan perubahan otomatis di bawah'), 'Android workflow must generate real release notes');
+  assert.ok(winWf.includes('scripts/generate-release-notes.mjs') && !winWf.includes('lihat ringkasan perubahan otomatis di bawah'), 'Windows workflow must generate real release notes');
+
+  const clWin = {};
+  const clCtx = vm.createContext({ window: clWin, globalThis: clWin, document: { getElementById: () => null }, localStorage: { getItem: () => null, setItem: () => {} }, console, setTimeout, clearTimeout });
+  vm.runInContext(changelog, clCtx);
+  const strippedLegacy = clWin.ChangelogEngine.stripBoilerplateFromReleaseNotes(
+    "## FinTrack Android v1.5.22 (versionCode: `10522`)\n\n- Pembaruan versi v1.5.22 (lihat ringkasan perubahan otomatis di bawah).\n\n## What's Changed\n"
+  );
+  assert.equal(strippedLegacy, '', 'Legacy empty placeholder release note must be stripped completely');
 });

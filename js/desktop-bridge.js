@@ -463,8 +463,14 @@
             error: ''
           });
           if (fromTray && isTauriDesktopRuntime()) {
-            await showMainWindow();
-            openDesktopUpdateModal();
+            savePendingDesktopUpdate(cachedDesktopRelease, lastUpdateState);
+            const opened = await openTrayPopup('update');
+            if (!opened) {
+              sendDesktopNotification(
+                `FinTrack ${info.tagName} Tersedia`,
+                `Pembaruan Windows Desktop siap dipasang (versi Anda: ${installedVer}).`
+              );
+            }
           } else if (silent && isTauriDesktopRuntime()) {
             sendDesktopNotification(
               `FinTrack ${info.tagName} Tersedia`,
@@ -480,8 +486,14 @@
             error: ''
           });
           if (fromTray && isTauriDesktopRuntime()) {
-            await showMainWindow();
-            openDesktopUpdateModal();
+            savePendingDesktopUpdate(cachedDesktopRelease, lastUpdateState);
+            const opened = await openTrayPopup('update');
+            if (!opened) {
+              sendDesktopNotification(
+                `FinTrack ${info.tagName} Ditemukan`,
+                `Aset installer Windows (.exe/.msi) belum tersedia di rilis ini.`
+              );
+            }
           } else if (!silent) {
             openDesktopUpdateModal();
           }
@@ -788,7 +800,10 @@
     }
 
     if (notesWrap && notesText) {
-      const body = String(rel?.body || '').trim();
+      const rawBody = String(rel?.body || '').trim();
+      const body = (typeof ChangelogEngine !== 'undefined' && typeof ChangelogEngine.stripBoilerplateFromReleaseNotes === 'function')
+        ? ChangelogEngine.stripBoilerplateFromReleaseNotes(rawBody)
+        : rawBody;
       notesWrap.classList.toggle('hidden', !body);
       notesText.innerHTML = body ? formatReleaseNotesHtml(body) : '';
     }
@@ -1280,14 +1295,36 @@
     }
   }
 
+  const PENDING_UPDATE_STORAGE_KEY = 'vf_pending_desktop_update';
+
+  function savePendingDesktopUpdate(release, state) {
+    try {
+      localStorage.setItem(PENDING_UPDATE_STORAGE_KEY, JSON.stringify({
+        release: release || null,
+        state: state || null,
+        savedAt: Date.now()
+      }));
+    } catch (_) {}
+  }
+
+  function loadPendingDesktopUpdate() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PENDING_UPDATE_STORAGE_KEY) || 'null');
+      if (!raw || typeof raw !== 'object') return null;
+      return raw;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function showTrayView(mode, darkMode, seq) {
-    const cleanMode = ['quick-add', 'balances', 'bills'].includes(mode) ? mode : 'standby';
+    const cleanMode = ['quick-add', 'balances', 'bills', 'update'].includes(mode) ? mode : 'standby';
     activeTrayMode = cleanMode;
 
     if (typeof closeAllOpenModals === 'function') closeAllOpenModals();
     if (typeof closeInAppNumpad === 'function') closeInAppNumpad();
 
-    const modeClasses = ['ft-tray-standby', 'ft-tray-quick-add', 'ft-tray-balances', 'ft-tray-bills'];
+    const modeClasses = ['ft-tray-standby', 'ft-tray-quick-add', 'ft-tray-balances', 'ft-tray-bills', 'ft-tray-update'];
     document.documentElement.classList.add('ft-tray-popup');
     document.documentElement.classList.remove(...modeClasses);
     document.documentElement.classList.add(`ft-tray-${cleanMode}`);
@@ -1320,6 +1357,22 @@
         renderTrayBalancesPopup();
       } else if (cleanMode === 'bills') {
         renderTrayBillsPopup();
+      } else if (cleanMode === 'update') {
+        const pending = loadPendingDesktopUpdate();
+        if (pending && pending.release) {
+          cachedDesktopRelease = pending.release;
+          if (pending.state && typeof pending.state === 'object') {
+            lastUpdateState = { ...lastUpdateState, ...pending.state };
+          }
+          if (typeof ChangelogEngine !== 'undefined' && typeof ChangelogEngine.upsertGithubReleaseCache === 'function') {
+            ChangelogEngine.upsertGithubReleaseCache([pending.release]);
+          }
+        }
+        openDesktopUpdateModal();
+        if (!pending || !pending.release) {
+          checkDesktopGithubRelease(getDesktopRepoSlug(), { bypassCooldown: true });
+        }
+        if (typeof lucide !== 'undefined') lucide.createIcons({ root: document.getElementById('desktop-update-modal') });
       }
     } catch (err) {
       console.warn('Gagal merender pop-up tray:', err);
