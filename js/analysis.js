@@ -81,11 +81,7 @@ function updateAnalysisSettingsSummaryMeta() {
 }
 
 function populateAnalysisFilterOptions() {
-  const accSel = document.getElementById('ana-filter-account');
-  const catSel = document.getElementById('ana-filter-category');
-  const subSel = document.getElementById('ana-filter-subcategory');
   const typeVal = analysisFilterState.type || 'all';
-
   const accList = Array.isArray(accounts) ? accounts : [];
   const catList = Array.isArray(categories) ? categories : [];
 
@@ -93,13 +89,8 @@ function populateAnalysisFilterOptions() {
     analysisFilterState.accountId = '';
   }
 
-  if (accSel) {
-    const prev = analysisFilterState.accountId || '';
-    accSel.innerHTML = `<option value="">Semua Sumber Dana</option>` + accList
-      .map(a => `<option value="${escapeHtml(String(a.id))}">${escapeHtml(a.name || 'Rekening')}</option>`)
-      .join('');
-    accSel.value = prev;
-  }
+  const accOptions = [{ value: '', label: 'Semua Sumber Dana' }]
+    .concat(accList.map(a => ({ value: String(a.id), label: a.name || 'Rekening' })));
 
   const eligibleCats = typeVal === 'transfer'
     ? []
@@ -112,20 +103,14 @@ function populateAnalysisFilterOptions() {
     analysisFilterState.subcategory = '';
   }
 
-  if (catSel) {
-    const prev = analysisFilterState.categoryId || '';
-    const isTransfer = typeVal === 'transfer';
-    catSel.disabled = isTransfer;
-    catSel.innerHTML = `<option value="">${isTransfer ? 'Tidak berlaku (Transfer)' : 'Semua Kategori'}</option>` + eligibleCats
-      .map(c => {
-        const typeSuffix = (typeVal === 'all' && c.type)
-          ? ` (${c.type === 'income' ? 'Masuk' : 'Keluar'})`
-          : '';
-        return `<option value="${escapeHtml(String(c.id))}">${escapeHtml(c.name || 'Kategori')}${typeSuffix}</option>`;
-      })
-      .join('');
-    catSel.value = isTransfer ? '' : prev;
-  }
+  const isTransfer = typeVal === 'transfer';
+  const catOptions = [{ value: '', label: isTransfer ? 'Tidak berlaku (Transfer)' : 'Semua Kategori' }]
+    .concat(eligibleCats.map(c => {
+      const typeSuffix = (typeVal === 'all' && c.type)
+        ? ` (${c.type === 'income' ? 'Masuk' : 'Keluar'})`
+        : '';
+      return { value: String(c.id), label: `${c.name || 'Kategori'}${typeSuffix}` };
+    }));
 
   const selectedCat = analysisFilterState.categoryId
     ? eligibleCats.find(c => String(c.id) === String(analysisFilterState.categoryId))
@@ -138,14 +123,31 @@ function populateAnalysisFilterOptions() {
     analysisFilterState.subcategory = '';
   }
 
-  if (subSel) {
-    const canPickSub = Boolean(selectedCat && subList.length > 0 && typeVal !== 'transfer');
-    subSel.disabled = !canPickSub;
-    subSel.innerHTML = `<option value="">Semua Subkategori</option>` + subList
-      .map(s => `<option value="${escapeHtml(String(s))}">${escapeHtml(String(s))}</option>`)
-      .join('');
-    subSel.value = canPickSub ? (analysisFilterState.subcategory || '') : '';
+  const canPickSub = Boolean(selectedCat && subList.length > 0 && !isTransfer);
+  const subOptions = [{ value: '', label: 'Semua Subkategori' }]
+    .concat(subList.map(s => ({ value: String(s), label: String(s) })));
+
+  if (typeof searchableFilterData !== 'undefined' && searchableFilterData) {
+    searchableFilterData['ana-filter-account'] = accOptions;
+    searchableFilterData['ana-filter-category'] = catOptions;
+    searchableFilterData['ana-filter-subcategory'] = subOptions;
   }
+
+  const catLabel = document.getElementById('label-ana-filter-category');
+  const catBtn = document.getElementById('btn-ana-filter-category');
+  const catDd = document.getElementById('dropdown-ana-filter-category');
+  if (catLabel) catLabel.disabled = isTransfer;
+  if (catBtn) catBtn.disabled = isTransfer;
+  if (isTransfer && catDd) catDd.classList.add('hidden');
+
+  const subLabel = document.getElementById('label-ana-filter-subcategory');
+  const subBtn = document.getElementById('btn-ana-filter-subcategory');
+  const subDd = document.getElementById('dropdown-ana-filter-subcategory');
+  if (subLabel) subLabel.disabled = !canPickSub;
+  if (subBtn) subBtn.disabled = !canPickSub;
+  if (!canPickSub && subDd) subDd.classList.add('hidden');
+
+  syncAnalysisFilterInputsFromState();
 }
 
 function syncAnalysisFilterInputsFromState() {
@@ -168,6 +170,12 @@ function syncAnalysisFilterInputsFromState() {
   if (catEl) catEl.value = analysisFilterState.categoryId || '';
   if (subEl) subEl.value = analysisFilterState.subcategory || '';
   if (clsEl) clsEl.value = analysisFilterState.expenseClass || '';
+
+  if (typeof syncSearchableFilterDisplay === 'function') {
+    ['ana-filter-type', 'ana-filter-account', 'ana-filter-category', 'ana-filter-subcategory', 'ana-filter-class'].forEach(k => {
+      syncSearchableFilterDisplay(k);
+    });
+  }
 }
 
 function updateAnalysisSettingsPanelUI(unfilteredCount = null, filteredCount = null) {

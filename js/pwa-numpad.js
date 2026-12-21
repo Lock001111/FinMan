@@ -308,9 +308,20 @@ async function fetchAppVersionFromSW(options = {}) {
   // 1. Tampilkan versi yang SAH terpasang saat ini (otomatis selaras jika kode aktif sudah lebih baru)
   const installedVer = getEffectiveInstalledVersion();
   setText('app-installed-version', installedVer);
+  setText('android-version-label', installedVer);
 
   // Di APK Android Native tidak memakai sw.js web; pembaruan APK dicek via GitHub Releases
   if (isRunningNativeAndroid()) {
+    try {
+      if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.resolveInstalledAndroidVersion === 'function') {
+        const nativeVer = await NativeBridge.resolveInstalledAndroidVersion();
+        if (nativeVer) {
+          setText('app-installed-version', nativeVer);
+          setText('android-version-label', nativeVer);
+          return nativeVer;
+        }
+      }
+    } catch (_) {}
     return installedVer;
   }
 
@@ -601,13 +612,26 @@ function getSoftKeyboardOverlayInset() {
   return diff > 60 ? diff : 0;
 }
 
-function isAnySoftInputFocusedInModal() {
+let ftBaselineViewportHeight = 0;
+let ftLastViewportWidth = 0;
+
+function isAnySoftInputFocused() {
   const active = document.activeElement;
   if (!active || !isMobileDevice()) return false;
   const tag = String(active.tagName || '').toUpperCase();
   if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return false;
-  if (active.readOnly || active.getAttribute('inputmode') === 'none') return false;
-  return Boolean(active.closest && active.closest('[id$="-modal"]:not(.hidden)'));
+  if (tag === 'INPUT') {
+    const t = String(active.type || 'text').toLowerCase();
+    if (['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'hidden'].includes(t)) return false;
+  }
+  if (active.readOnly || active.disabled || active.getAttribute('inputmode') === 'none') return false;
+  return true;
+}
+
+function isAnySoftInputFocusedInModal() {
+  if (!isAnySoftInputFocused()) return false;
+  const active = document.activeElement;
+  return Boolean(active && active.closest && active.closest('[id$="-modal"]:not(.hidden)'));
 }
 
 function syncViewportKeyboardInset() {
@@ -621,9 +645,24 @@ function syncViewportKeyboardInset() {
 
   const numpadH = getActiveNumpadHeight();
   const kbInset = getSoftKeyboardOverlayInset();
+  const curW = Math.round(window.innerWidth || 0);
   const vvH = window.visualViewport ? Math.round(window.visualViewport.height) : window.innerHeight;
+  const winH = Math.round(window.innerHeight || vvH);
+
+  // Reset baseline on orientation change / width change
+  if (!ftLastViewportWidth || Math.abs(curW - ftLastViewportWidth) > 80) {
+    ftLastViewportWidth = curW;
+    ftBaselineViewportHeight = Math.max(winH, vvH);
+  } else if (!isAnySoftInputFocused() && numpadH === 0 && window.__ftNativeImeOpen !== true) {
+    ftBaselineViewportHeight = Math.max(ftBaselineViewportHeight, winH, vvH);
+  } else if (Math.max(winH, vvH) > ftBaselineViewportHeight) {
+    ftBaselineViewportHeight = Math.max(winH, vvH);
+  }
+
+  const shrunkFromBaseline = ftBaselineViewportHeight > 0 && (ftBaselineViewportHeight - Math.min(winH, vvH)) > 110;
+  const nativeImeFlag = window.__ftNativeImeOpen === true;
   const overlayBottom = Math.max(numpadH, kbInset);
-  const nativeKbLikelyOpen = kbInset > 60 || (isAnySoftInputFocusedInModal() && vvH < (window.screen?.height || 800) * 0.78);
+  const nativeKbLikelyOpen = nativeImeFlag || kbInset > 60 || (isAnySoftInputFocused() && shrunkFromBaseline);
   const shouldShiftUp = overlayBottom > 0 || nativeKbLikelyOpen;
 
   root.style.setProperty('--ft-overlay-bottom', overlayBottom + 'px');
@@ -695,6 +734,8 @@ if (typeof window !== 'undefined') {
     if (!tgt || !isMobileDevice()) return;
     if (tgt.closest && tgt.closest('[id$="-modal"]:not(.hidden)')) {
       scheduleViewportKeyboardSync(tgt);
+    } else if (isAnySoftInputFocused()) {
+      scheduleViewportKeyboardSync(null);
     }
   });
   document.addEventListener('focusout', () => {

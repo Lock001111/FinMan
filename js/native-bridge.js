@@ -725,7 +725,7 @@
 
     const appMeta = {
       androidRepo: getAndroidRepoSlug(),
-      installedVersion: (typeof CURRENT_APP_VERSION !== 'undefined' && CURRENT_APP_VERSION) ? String(CURRENT_APP_VERSION) : 'v1.5.8',
+      installedVersion: (typeof APP_VERSION !== 'undefined' && APP_VERSION) ? String(APP_VERSION).trim() : 'v1.5.13',
       autoCheckUpdate: isAutoApkUpdateCheckEnabled(),
       activePeriodKey
     };
@@ -1106,7 +1106,7 @@
         }
       }
     } catch (_) {}
-    let installedVer = typeof APP_VERSION !== 'undefined' ? String(APP_VERSION).trim() : 'v1.5.0';
+    let installedVer = typeof APP_VERSION !== 'undefined' ? String(APP_VERSION).trim() : 'v1.5.13';
     return installedVer.startsWith('v') ? installedVer : `v${installedVer}`;
   }
 
@@ -1608,6 +1608,16 @@
         : 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0';
     }
 
+    const verBadge = document.getElementById('android-version-label');
+    const resolvedVer = await resolveInstalledAndroidVersion();
+    if (verBadge && resolvedVer) verBadge.textContent = resolvedVer;
+    if (native && resolvedVer) {
+      const footerVer = document.getElementById('app-installed-version');
+      if (footerVer) footerVer.textContent = resolvedVer;
+      const clVer = document.getElementById('changelog-current-version-label');
+      if (clVer) clVer.textContent = resolvedVer;
+    }
+
     if (native) {
       const granted = await ensureNativeNotificationPermission(false);
       if (notifBadge) {
@@ -1856,6 +1866,7 @@
     handleInAppApkAction,
     refreshApkDownloadStatus,
     renderAndroidNativeSettingsUI,
+    resolveInstalledAndroidVersion,
     requestAndroidNotificationPermissionUI
   };
 

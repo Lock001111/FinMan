@@ -102,7 +102,42 @@ const searchableFilterData = {
   'trend-subcategory-filter': [],
   'trend-tag-filter': [
     { value: 'ALL', label: 'Semua Tag' }
+  ],
+  'ana-filter-type': [
+    { value: 'all', label: 'Semua Jenis' },
+    { value: 'income', label: 'Pemasukan' },
+    { value: 'expense', label: 'Pengeluaran' },
+    { value: 'transfer', label: 'Transfer' }
+  ],
+  'ana-filter-account': [
+    { value: '', label: 'Semua Sumber Dana' }
+  ],
+  'ana-filter-category': [
+    { value: '', label: 'Semua Kategori' }
+  ],
+  'ana-filter-subcategory': [
+    { value: '', label: 'Semua Subkategori' }
+  ],
+  'ana-filter-class': [
+    { value: '', label: 'Semua Kelas' },
+    { value: 'fixed', label: 'Tetap' },
+    { value: 'periodic', label: 'Berkala' },
+    { value: 'dynamic', label: 'Dinamis' }
   ]
+};
+
+const ALL_SEARCHABLE_FILTER_KEYS = [
+  'filter-account', 'filter-category', 'filter-subcategory', 'filter-type', 'filter-expense-class', 'filter-tag',
+  'trend-category-filter', 'trend-subcategory-filter', 'trend-tag-filter',
+  'ana-filter-type', 'ana-filter-account', 'ana-filter-category', 'ana-filter-subcategory', 'ana-filter-class'
+];
+
+const ANALYSIS_SEARCHABLE_FIELD_MAP = {
+  'ana-filter-type': 'type',
+  'ana-filter-account': 'accountId',
+  'ana-filter-category': 'categoryId',
+  'ana-filter-subcategory': 'subcategory',
+  'ana-filter-class': 'expenseClass'
 };
 
 const inlineFilterSearchActive = {};
@@ -125,7 +160,8 @@ function setSearchableFilterDisplay(filterId, label) {
 }
 
 function syncSearchableFilterDisplay(filterId) {
-  const hiddenVal = document.getElementById(filterId)?.value || 'ALL';
+  const hiddenEl = document.getElementById(filterId);
+  const hiddenVal = hiddenEl ? String(hiddenEl.value ?? '') : 'ALL';
   const items = searchableFilterData[filterId] || [];
   const opt = items.find(o => o.value === hiddenVal) || items.find(o => o.value.toLowerCase() === hiddenVal.toLowerCase()) || items[0];
   if (opt) {
@@ -177,11 +213,10 @@ function openInlineFilterDropdown(filterId) {
     inlineFilterBlurTimers[filterId] = null;
   }
 
-  const allFilterKeys = [
-    'filter-account', 'filter-category', 'filter-subcategory', 'filter-type', 'filter-expense-class', 'filter-tag',
-    'trend-category-filter', 'trend-subcategory-filter', 'trend-tag-filter'
-  ];
-  allFilterKeys.forEach(k => {
+  const inp = document.getElementById('label-' + filterId);
+  if (inp && inp.disabled) return;
+
+  ALL_SEARCHABLE_FILTER_KEYS.forEach(k => {
     if (k !== filterId) {
       const d = document.getElementById('dropdown-' + k);
       if (d && !d.classList.contains('hidden')) {
@@ -196,7 +231,6 @@ function openInlineFilterDropdown(filterId) {
   });
 
   const dropdown = document.getElementById('dropdown-' + filterId);
-  const inp = document.getElementById('label-' + filterId);
   if (!dropdown) return;
 
   inlineFilterSearchActive[filterId] = false;
@@ -220,6 +254,7 @@ function toggleSearchableDropdown(filterId, event) {
 
   if (isInlineSearchableFilter(filterId)) {
     const inp = document.getElementById('label-' + filterId);
+    if (inp && inp.disabled) return;
     if (isHidden) {
       if (inp) inp.focus();
       openInlineFilterDropdown(filterId);
@@ -233,11 +268,7 @@ function toggleSearchableDropdown(filterId, event) {
   }
 
   // 1. Tutup dropdown lain yang sedang terbuka
-  const allFilterKeys = [
-    'filter-account', 'filter-category', 'filter-subcategory', 'filter-type', 'filter-expense-class', 'filter-tag',
-    'trend-category-filter', 'trend-subcategory-filter', 'trend-tag-filter'
-  ];
-  allFilterKeys.forEach(k => {
+  ALL_SEARCHABLE_FILTER_KEYS.forEach(k => {
     if (k !== filterId) {
       const d = document.getElementById('dropdown-' + k);
       if (d) d.classList.add('hidden');
@@ -291,7 +322,7 @@ function commitBestInlineFilterMatch(filterId) {
   const raw = (inp?.value || '').trim();
 
   if (raw === '') {
-    const allOpt = (searchableFilterData[filterId] || []).find(o => o.value === 'ALL');
+    const allOpt = (searchableFilterData[filterId] || []).find(o => o.value === 'ALL' || o.value === '' || o.value === 'all');
     if (allOpt) {
       selectSearchableOption(filterId, allOpt.value, allOpt.label);
       return true;
@@ -412,7 +443,8 @@ function renderSearchableDropdownList(filterId, query = '') {
   const listContainer = document.getElementById('list-' + filterId);
   if (!listContainer) return;
 
-  const currentVal = document.getElementById(filterId)?.value || 'ALL';
+  const hiddenEl = document.getElementById(filterId);
+  const currentVal = hiddenEl ? String(hiddenEl.value ?? '') : 'ALL';
   const isInline = isInlineSearchableFilter(filterId);
   const matchedItems = getMatchedSearchableFilterItems(filterId, query);
 
@@ -462,7 +494,11 @@ function selectSearchableOption(filterId, value, label) {
   if (dropdown) dropdown.classList.add('hidden');
 
   // Panggil aksi sesuai filter yang dipilih
-  if (filterId === 'filter-category') {
+  if (filterId in ANALYSIS_SEARCHABLE_FIELD_MAP) {
+    if (typeof onAnalysisFilterChange === 'function') {
+      onAnalysisFilterChange(ANALYSIS_SEARCHABLE_FIELD_MAP[filterId], value);
+    }
+  } else if (filterId === 'filter-category') {
     onFilterCategoryChange();
   } else if (filterId === 'trend-category-filter') {
     onTrendCategoryFilterChange();
@@ -476,11 +512,7 @@ function selectSearchableOption(filterId, value, label) {
 
 // Tutup dropdown searchable jika user mengklik area lain
 document.addEventListener('pointerdown', (e) => {
-  const allFilterKeys = [
-    'filter-account', 'filter-category', 'filter-subcategory', 'filter-type', 'filter-expense-class', 'filter-tag',
-    'trend-category-filter', 'trend-subcategory-filter', 'trend-tag-filter'
-  ];
-  allFilterKeys.forEach(k => {
+  ALL_SEARCHABLE_FILTER_KEYS.forEach(k => {
     const wrap = document.getElementById('wrap-' + k);
     const dropdown = document.getElementById('dropdown-' + k);
     if (wrap && dropdown && !wrap.contains(e.target)) {

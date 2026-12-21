@@ -750,6 +750,10 @@
       html.ft-kb-open #tx-modal-body {
         padding-bottom: 0.75rem;
       }
+      html.ft-kb-open #mobile-bottom-nav,
+      html.ft-kb-open #mobile-fab-add {
+        display: none !important;
+      }
     }
     /* Smart upward-flipped searchable dropdowns */
     .ft-dd-open-up {
@@ -1623,8 +1627,8 @@
       </div>
 
       <!-- Unified Collapsible Pengaturan Analisa (Search, Filter & Pengecualian Analisa) -->
-      <div id="ana-excl-container" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden transition-colors">
-        <button type="button" id="ana-settings-toggle-btn" onclick="toggleAnalysisSettingsPanel()" aria-expanded="false" aria-controls="ana-settings-body" class="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 transition cursor-pointer">
+      <div id="ana-excl-container" class="bg-white rounded-2xl border border-slate-200 shadow-sm transition-colors">
+        <button type="button" id="ana-settings-toggle-btn" onclick="toggleAnalysisSettingsPanel()" aria-expanded="false" aria-controls="ana-settings-body" class="w-full px-4 py-3 flex items-center justify-between gap-3 text-left rounded-2xl hover:bg-slate-50/80 transition cursor-pointer">
           <div class="flex items-center gap-2 min-w-0">
             <i data-lucide="sliders-horizontal" class="w-4 h-4 text-emerald-600 shrink-0"></i>
             <span class="text-xs sm:text-sm font-bold text-slate-900 whitespace-nowrap">Pengaturan Analisa</span>
@@ -1666,45 +1670,134 @@
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+              <!-- 1. JENIS -->
               <div class="space-y-1 min-w-0">
-                <label for="ana-filter-type" class="block text-[11px] font-semibold text-slate-500">Jenis</label>
-                <select id="ana-filter-type" onchange="onAnalysisFilterChange('type', this.value)" class="w-full h-9 px-2.5 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition">
-                  <option value="all">Semua Jenis</option>
-                  <option value="income">Pemasukan</option>
-                  <option value="expense">Pengeluaran</option>
-                  <option value="transfer">Transfer</option>
-                </select>
+                <label for="label-ana-filter-type" class="block text-[11px] font-semibold text-slate-500">Jenis</label>
+                <div class="relative w-full searchable-filter-wrap" id="wrap-ana-filter-type">
+                  <input type="hidden" id="ana-filter-type" value="all" />
+                  <div class="relative">
+                    <input type="text" id="label-ana-filter-type" autocomplete="off" enterkeyhint="done"
+                      onfocus="openInlineFilterDropdown('ana-filter-type')"
+                      oninput="onSearchableDropdownInput('ana-filter-type')"
+                      onkeydown="onSearchableDropdownKeydown('ana-filter-type', event)"
+                      onbeforeinput="onInlineFilterBeforeInput('ana-filter-type', event)"
+                      onchange="onInlineFilterChange('ana-filter-type')"
+                      onblur="onInlineFilterBlur('ana-filter-type')"
+                      value="Semua Jenis"
+                      placeholder="Cari Jenis..."
+                      class="w-full h-9 pl-2.5 pr-7 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                    <button type="button" id="btn-ana-filter-type" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('ana-filter-type', event)" aria-label="Buka daftar jenis" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                      <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                  <div id="dropdown-ana-filter-type" class="hidden absolute left-0 top-full mt-1 w-full min-w-[180px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
+                    <div id="list-ana-filter-type" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
+                  </div>
+                </div>
               </div>
 
+              <!-- 2. SUMBER DANA -->
               <div class="space-y-1 min-w-0">
-                <label for="ana-filter-account" class="block text-[11px] font-semibold text-slate-500">Sumber Dana</label>
-                <select id="ana-filter-account" onchange="onAnalysisFilterChange('accountId', this.value)" class="w-full h-9 px-2.5 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition">
-                  <option value="">Semua Sumber Dana</option>
-                </select>
+                <label for="label-ana-filter-account" class="block text-[11px] font-semibold text-slate-500">Sumber Dana</label>
+                <div class="relative w-full searchable-filter-wrap" id="wrap-ana-filter-account">
+                  <input type="hidden" id="ana-filter-account" value="" />
+                  <div class="relative">
+                    <input type="text" id="label-ana-filter-account" autocomplete="off" enterkeyhint="done"
+                      onfocus="openInlineFilterDropdown('ana-filter-account')"
+                      oninput="onSearchableDropdownInput('ana-filter-account')"
+                      onkeydown="onSearchableDropdownKeydown('ana-filter-account', event)"
+                      onbeforeinput="onInlineFilterBeforeInput('ana-filter-account', event)"
+                      onchange="onInlineFilterChange('ana-filter-account')"
+                      onblur="onInlineFilterBlur('ana-filter-account')"
+                      value="Semua Sumber Dana"
+                      placeholder="Cari Sumber Dana..."
+                      class="w-full h-9 pl-2.5 pr-7 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                    <button type="button" id="btn-ana-filter-account" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('ana-filter-account', event)" aria-label="Buka daftar sumber dana" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                      <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                  <div id="dropdown-ana-filter-account" class="hidden absolute left-0 top-full mt-1 w-full min-w-[200px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
+                    <div id="list-ana-filter-account" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
+                  </div>
+                </div>
               </div>
 
+              <!-- 3. KATEGORI -->
               <div class="space-y-1 min-w-0">
-                <label for="ana-filter-category" class="block text-[11px] font-semibold text-slate-500">Kategori</label>
-                <select id="ana-filter-category" onchange="onAnalysisFilterChange('categoryId', this.value)" class="w-full h-9 px-2.5 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition">
-                  <option value="">Semua Kategori</option>
-                </select>
+                <label for="label-ana-filter-category" class="block text-[11px] font-semibold text-slate-500">Kategori</label>
+                <div class="relative w-full searchable-filter-wrap" id="wrap-ana-filter-category">
+                  <input type="hidden" id="ana-filter-category" value="" />
+                  <div class="relative">
+                    <input type="text" id="label-ana-filter-category" autocomplete="off" enterkeyhint="done"
+                      onfocus="openInlineFilterDropdown('ana-filter-category')"
+                      oninput="onSearchableDropdownInput('ana-filter-category')"
+                      onkeydown="onSearchableDropdownKeydown('ana-filter-category', event)"
+                      onbeforeinput="onInlineFilterBeforeInput('ana-filter-category', event)"
+                      onchange="onInlineFilterChange('ana-filter-category')"
+                      onblur="onInlineFilterBlur('ana-filter-category')"
+                      value="Semua Kategori"
+                      placeholder="Cari Kategori..."
+                      class="w-full h-9 pl-2.5 pr-7 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                    <button type="button" id="btn-ana-filter-category" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('ana-filter-category', event)" aria-label="Buka daftar kategori" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed">
+                      <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                  <div id="dropdown-ana-filter-category" class="hidden absolute left-0 top-full mt-1 w-full min-w-[200px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
+                    <div id="list-ana-filter-category" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
+                  </div>
+                </div>
               </div>
 
+              <!-- 4. SUBKATEGORI -->
               <div class="space-y-1 min-w-0">
-                <label for="ana-filter-subcategory" class="block text-[11px] font-semibold text-slate-500">Subkategori</label>
-                <select id="ana-filter-subcategory" onchange="onAnalysisFilterChange('subcategory', this.value)" disabled class="w-full h-9 px-2.5 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition">
-                  <option value="">Semua Subkategori</option>
-                </select>
+                <label for="label-ana-filter-subcategory" class="block text-[11px] font-semibold text-slate-500">Subkategori</label>
+                <div class="relative w-full searchable-filter-wrap" id="wrap-ana-filter-subcategory">
+                  <input type="hidden" id="ana-filter-subcategory" value="" />
+                  <div class="relative">
+                    <input type="text" id="label-ana-filter-subcategory" autocomplete="off" enterkeyhint="done" disabled
+                      onfocus="openInlineFilterDropdown('ana-filter-subcategory')"
+                      oninput="onSearchableDropdownInput('ana-filter-subcategory')"
+                      onkeydown="onSearchableDropdownKeydown('ana-filter-subcategory', event)"
+                      onbeforeinput="onInlineFilterBeforeInput('ana-filter-subcategory', event)"
+                      onchange="onInlineFilterChange('ana-filter-subcategory')"
+                      onblur="onInlineFilterBlur('ana-filter-subcategory')"
+                      value="Semua Subkategori"
+                      placeholder="Cari Subkategori..."
+                      class="w-full h-9 pl-2.5 pr-7 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                    <button type="button" id="btn-ana-filter-subcategory" tabindex="-1" disabled onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('ana-filter-subcategory', event)" aria-label="Buka daftar subkategori" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed">
+                      <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                  <div id="dropdown-ana-filter-subcategory" class="hidden absolute left-0 top-full mt-1 w-full min-w-[200px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
+                    <div id="list-ana-filter-subcategory" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
+                  </div>
+                </div>
               </div>
 
+              <!-- 5. KELAS -->
               <div class="space-y-1 min-w-0 col-span-2 sm:col-span-1">
-                <label for="ana-filter-class" class="block text-[11px] font-semibold text-slate-500">Kelas</label>
-                <select id="ana-filter-class" onchange="onAnalysisFilterChange('expenseClass', this.value)" class="w-full h-9 px-2.5 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition">
-                  <option value="">Semua Kelas</option>
-                  <option value="fixed">Tetap</option>
-                  <option value="periodic">Berkala</option>
-                  <option value="dynamic">Dinamis</option>
-                </select>
+                <label for="label-ana-filter-class" class="block text-[11px] font-semibold text-slate-500">Kelas</label>
+                <div class="relative w-full searchable-filter-wrap" id="wrap-ana-filter-class">
+                  <input type="hidden" id="ana-filter-class" value="" />
+                  <div class="relative">
+                    <input type="text" id="label-ana-filter-class" autocomplete="off" enterkeyhint="done"
+                      onfocus="openInlineFilterDropdown('ana-filter-class')"
+                      oninput="onSearchableDropdownInput('ana-filter-class')"
+                      onkeydown="onSearchableDropdownKeydown('ana-filter-class', event)"
+                      onbeforeinput="onInlineFilterBeforeInput('ana-filter-class', event)"
+                      onchange="onInlineFilterChange('ana-filter-class')"
+                      onblur="onInlineFilterBlur('ana-filter-class')"
+                      value="Semua Kelas"
+                      placeholder="Cari Kelas..."
+                      class="w-full h-9 pl-2.5 pr-7 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                    <button type="button" id="btn-ana-filter-class" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('ana-filter-class', event)" aria-label="Buka daftar kelas" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                      <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                  <div id="dropdown-ana-filter-class" class="hidden absolute left-0 top-full mt-1 w-full min-w-[180px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
+                    <div id="list-ana-filter-class" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -3762,6 +3855,7 @@
           </button>
 
           <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <span id="android-version-label" class="h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-mono tabular-nums font-semibold text-slate-700 inline-flex items-center whitespace-nowrap">v1.5.13</span>
             <button type="button" onclick="NativeBridge?.syncWidgetSnapshotNow()" class="h-9 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold px-3 rounded-xl inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
               <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
               <span>Sinkron Widget</span>
@@ -3880,7 +3974,7 @@
           </button>
 
           <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
-            <span id="desktop-version-label" class="h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-mono font-semibold text-slate-700 inline-flex items-center whitespace-nowrap">v1.5.10</span>
+            <span id="desktop-version-label" class="h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-mono tabular-nums font-semibold text-slate-700 inline-flex items-center whitespace-nowrap">v1.5.13</span>
           </div>
         </div>
 
@@ -3996,7 +4090,7 @@
   </main>
 
   <!-- ==================== FOOTER / VERSI APLIKASI ==================== -->
-  <footer class="max-w-7xl w-full mx-auto px-4 py-3 flex flex-wrap items-center justify-end gap-2 text-[11px] text-slate-400 select-none">
+  <footer class="max-w-7xl w-full mx-auto px-4 pt-3 pb-24 md:pb-3 flex flex-wrap items-center justify-end gap-2 text-[11px] text-slate-400 select-none">
     <button type="button" onclick="startInteractivePageTour()" class="inline-flex items-center gap-1.5 bg-slate-100/80 hover:bg-slate-200/80 text-slate-600 hover:text-emerald-700 px-2.5 py-1 rounded-full border border-slate-200 transition font-semibold">
       <i data-lucide="sparkles" class="w-3 h-3"></i>
       <span>Jelaskan Halaman Ini</span>
