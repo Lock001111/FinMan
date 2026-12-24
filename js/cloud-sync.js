@@ -1428,6 +1428,52 @@ async function triggerManualFlushFromSyncModal() {
     showAppAlert('Harap masukkan PIN Enkripsi Google Drive di Pengaturan terlebih dahulu.');
     return;
   }
+
+  // Jalur Windows Desktop Native (OAuth PKCE + browser sistem + Refresh Token DPAPI)
+  const isTauriWin = typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime();
+  if (isTauriWin && typeof DesktopBridge.desktopOAuthSignIn === 'function') {
+    const secretEl = document.getElementById('gdrive-client-secret');
+    const typedSecret = secretEl ? String(secretEl.value || '').trim() : '';
+    const oauthSt = typeof DesktopBridge.getDesktopOAuthStatus === 'function' ? DesktopBridge.getDesktopOAuthStatus() : {};
+    const useDesktopNative = Boolean(typedSecret) || Boolean(oauthSt?.hasClientSecret) || Boolean(oauthSt?.hasRefreshToken);
+    if (useDesktopNative) {
+      const clientId = getGdriveClientId();
+      if (!clientId) {
+        showAppAlert('Harap masukkan Google OAuth Client ID (tipe Desktop app) terlebih dahulu.');
+        return;
+      }
+      try {
+        setSyncBadge('syncing', 'Membuka Browser...');
+        const res = await DesktopBridge.desktopOAuthSignIn({
+          clientId,
+          clientSecret: typedSecret,
+          forceSelectAccount: shouldForceAccountChooser
+        });
+        if (secretEl) secretEl.value = '';
+        if (!res || !res.accessToken) {
+          throw new Error('Token akses Google Drive tidak diterima.');
+        }
+        applyReceivedGdriveAccessToken(res.accessToken, res.expiresInSec || 3500, res.email || '');
+        await autoPullFromCloud(true);
+        if (!isSyncConflictLocked && hasPendingCloudChanges()) {
+          await flushPendingCloudPush();
+        }
+        if (typeof onAfterLogin === 'function') {
+          await onAfterLogin();
+        }
+      } catch (err) {
+        const msg = String(err?.message || err || '');
+        if (msg.toLowerCase().includes('dibatalkan')) {
+          if (isGdriveSessionActive()) updateSyncBadgeForRefreshNeeded();
+          else setSyncBadge('offline');
+          return;
+        }
+        setSyncBadge('error', 'Login Gagal');
+        showAppAlert('Gagal login Google Desktop: ' + msg);
+      }
+      return;
+    }
+  }
   if (!hasGdriveClientConfig()) {
     showAppAlert('Harap masukkan Google OAuth Client ID di Pengaturan terlebih dahulu.');
     return;
@@ -2032,6 +2078,37 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
         return null;
       } catch (err) {
         console.warn('Native Android token refresh gagal:', err);
+        updateSyncBadgeForRefreshNeeded();
+        return null;
+      } finally {
+        pendingTokenRefreshPromise = null;
+      }
+    })();
+    return pendingTokenRefreshPromise;
+  }
+
+  // Jalur Windows Desktop Native (OAuth PKCE + Refresh Token terenkripsi DPAPI - senyap di System Tray)
+  if (isDesktopNativeCloudAuth()) {
+    if (pendingTokenRefreshPromise) return pendingTokenRefreshPromise;
+    pendingTokenRefreshPromise = (async () => {
+      try {
+        const res = await DesktopBridge.desktopOAuthGetAccessToken(Boolean(forceRefresh));
+        if (res && res.accessToken) {
+          applyReceivedGdriveAccessToken(res.accessToken, res.expiresInSec || 3500, res.email || '');
+          return res.accessToken;
+        }
+        if (res && res.needsReauth) {
+          gdriveAccessToken = null;
+          localStorage.removeItem('vf_gdrive_access_token');
+          localStorage.removeItem('vf_gdrive_token_expires');
+          setSyncBadge('error', 'Perlu Login Ulang');
+          updateGdriveStatusUI(false);
+          return null;
+        }
+        updateSyncBadgeForRefreshNeeded();
+        return null;
+      } catch (err) {
+        console.warn('Native Windows token refresh gagal:', err);
         updateSyncBadgeForRefreshNeeded();
         return null;
       } finally {
