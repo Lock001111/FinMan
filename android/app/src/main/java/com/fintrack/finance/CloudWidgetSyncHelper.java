@@ -173,7 +173,7 @@ public final class CloudWidgetSyncHelper {
             }
 
             JSONArray pendingTxs = WidgetDataStore.getPendingTransactions(appCtx);
-            boolean hasPending = pendingTxs != null && pendingTxs.length() > 0;
+            boolean hasPending = WidgetDataStore.hasPendingTransactionsForCloud(appCtx);
 
             JSONObject fileMeta = findBackupFile(token);
             if (fileMeta != null && fileMeta.optInt("_httpStatus", 200) == 401) {
@@ -233,18 +233,32 @@ public final class CloudWidgetSyncHelper {
                     }
                 }
 
+                Set<String> cloudDeletedIds = new HashSet<>();
+                JSONArray cloudDeletedArr = data.optJSONArray("deletedTransactions");
+                if (cloudDeletedArr != null) {
+                    for (int i = 0; i < cloudDeletedArr.length(); i++) {
+                        JSONObject d = cloudDeletedArr.optJSONObject(i);
+                        if (d == null) continue;
+                        String did = d.optString("id", "");
+                        if (!did.isEmpty()) cloudDeletedIds.add(did);
+                    }
+                }
+
                 List<String> alreadySyncedIds = new ArrayList<>();
+                List<String> invalidIds = new ArrayList<>();
                 List<JSONObject> toPushTxs = new ArrayList<>();
                 List<String> toPushIds = new ArrayList<>();
 
                 for (int i = 0; i < pendingTxs.length(); i++) {
                     JSONObject raw = pendingTxs.optJSONObject(i);
                     if (raw == null) continue;
+                    // Sudah diunggah ke Cloud (tahap 1 selesai); tunggu aplikasi utama menyerap & menghapusnya
+                    if (raw.optBoolean("_cloudPushed", false)) continue;
                     String tid = raw.optString("id", "");
                     String wid = raw.optString("widgetTxId", tid);
                     if (tid.isEmpty()) continue;
 
-                    if (cloudTxIds.contains(tid) || (!wid.isEmpty() && cloudTxIds.contains(wid))) {
+                    if (cloudTxIds.contains(tid) || (!wid.isEmpty() && cloudTxIds.contains(wid)) || cloudDeletedIds.contains(tid)) {
                         alreadySyncedIds.add(tid);
                         continue;
                     }
@@ -255,7 +269,7 @@ public final class CloudWidgetSyncHelper {
                     }
                     double amount = raw.optDouble("amount", 0d);
                     if (amount <= 0d) {
-                        alreadySyncedIds.add(tid);
+                        invalidIds.add(tid);
                         continue;
                     }
 
@@ -309,8 +323,12 @@ public final class CloudWidgetSyncHelper {
                     }
                 }
 
+                if (!invalidIds.isEmpty()) {
+                    WidgetDataStore.ackPendingTransactions(appCtx, invalidIds);
+                }
+
                 if (!alreadySyncedIds.isEmpty() && toPushTxs.isEmpty()) {
-                    WidgetDataStore.ackPendingTransactions(appCtx, alreadySyncedIds);
+                    WidgetDataStore.markPendingTransactionsCloudPushed(appCtx, alreadySyncedIds);
                 }
 
                 if (!toPushTxs.isEmpty()) {
@@ -355,9 +373,9 @@ public final class CloudWidgetSyncHelper {
                     long newCloudModMs = parseIsoTimeMillis(uploadRes.optString("modifiedTime", ""));
                     if (newCloudModMs > 0) cloudModMs = newCloudModMs;
 
-                    List<String> allAck = new ArrayList<>(alreadySyncedIds);
-                    allAck.addAll(toPushIds);
-                    WidgetDataStore.ackPendingTransactions(appCtx, allAck);
+                    List<String> allPushed = new ArrayList<>(alreadySyncedIds);
+                    allPushed.addAll(toPushIds);
+                    WidgetDataStore.markPendingTransactionsCloudPushed(appCtx, allPushed);
                 }
             }
 
@@ -400,6 +418,8 @@ public final class CloudWidgetSyncHelper {
                 for (int i = 0; i < remainingPending.length(); i++) {
                     JSONObject ptx = remainingPending.optJSONObject(i);
                     if (ptx == null) continue;
+                    // Jangan terapkan ulang transaksi yang sudah berstatus _cloudPushed (mis. sudah dihapus di Cloud)
+                    if (ptx.optBoolean("_cloudPushed", false)) continue;
                     String pid = ptx.optString("id", "");
                     String pwid = ptx.optString("widgetTxId", pid);
                     if (cloudTxIds.contains(pid) || cloudTxIds.contains(pwid)) continue;

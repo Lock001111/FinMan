@@ -852,6 +852,26 @@
     }, delayMs);
   }
 
+  const RECENT_WIDGET_TX_IDS_KEY = 'vf_recent_widget_tx_ids';
+
+  function getRecentWidgetTxIds() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(RECENT_WIDGET_TX_IDS_KEY) || '[]');
+      return Array.isArray(raw) ? raw.map(id => String(id || '').trim()).filter(Boolean) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function recordRecentWidgetTxIds(ids) {
+    if (!Array.isArray(ids) || ids.length === 0) return;
+    try {
+      const next = [...new Set([...getRecentWidgetTxIds(), ...ids.map(id => String(id || '').trim()).filter(Boolean)])];
+      const capped = next.length > 100 ? next.slice(next.length - 100) : next;
+      localStorage.setItem(RECENT_WIDGET_TX_IDS_KEY, JSON.stringify(capped));
+    } catch (_) {}
+  }
+
   async function drainPendingWidgetTransactions(options = {}) {
     if (!isAndroidNative()) return 0;
     const bridge = getPlugin('FinTrackWidgetBridge');
@@ -865,6 +885,11 @@
       if (typeof transactions === 'undefined' || !Array.isArray(transactions)) return 0;
       const existingIds = new Set(transactions.map(t => String(t.id || '')));
       const existingWidgetIds = new Set(transactions.map(t => String(t.widgetTxId || '')).filter(Boolean));
+      const existingDeletedIds = new Set(
+        (typeof deletedTransactions !== 'undefined' && Array.isArray(deletedTransactions))
+          ? deletedTransactions.map(d => String(d?.id || '')).filter(Boolean)
+          : []
+      );
 
       const ackIds = [];
       let addedCount = 0;
@@ -875,7 +900,7 @@
         const txId = String(raw.id);
         const wId = String(raw.widgetTxId || txId);
         ackIds.push(txId);
-        if (existingIds.has(txId) || existingWidgetIds.has(wId)) continue;
+        if (existingIds.has(txId) || existingWidgetIds.has(wId) || existingDeletedIds.has(txId)) continue;
 
         const cleanType = ['income', 'expense', 'transfer'].includes(raw.type) ? raw.type : 'expense';
         const amount = parseFloat(raw.amount) || 0;
@@ -941,6 +966,13 @@
       }
 
       if (addedCount > 0) {
+        const importedIds = [];
+        pending.forEach((raw) => {
+          if (!raw || !raw.id) return;
+          importedIds.push(String(raw.id));
+          if (raw.widgetTxId) importedIds.push(String(raw.widgetTxId));
+        });
+        recordRecentWidgetTxIds(importedIds);
         if (typeof persistState === 'function') persistState(true);
         if (!options.skipRender && typeof renderAll === 'function') renderAll();
         if (!options.silent && typeof showAppToast === 'function') {
@@ -1695,11 +1727,13 @@
     } catch (_) {}
 
     const bridge = getPlugin('FinTrackWidgetBridge');
-    const [launchRes, importedCount, restoredCloudCfg] = await Promise.all([
+    // Ambil transaksi widget lebih dulu sebelum memulihkan config/menjalankan auto-pull
+    // agar tidak terjadi balapan antara impor antrean widget dan pengecekan konflik Cloud.
+    const importedCount = await drainPendingWidgetTransactions({ skipRender: true, silent: true }).catch(() => 0);
+    const [launchRes, restoredCloudCfg] = await Promise.all([
       bridge && typeof bridge.getLaunchTab === 'function'
         ? bridge.getLaunchTab().catch(() => null)
         : Promise.resolve(null),
-      drainPendingWidgetTransactions({ skipRender: true, silent: true }).catch(() => 0),
       restoreCloudConfigFromNative().catch(() => false),
       syncStatusBarTheme(),
       hideSplashIfReady()

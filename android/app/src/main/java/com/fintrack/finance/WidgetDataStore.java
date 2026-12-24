@@ -607,6 +607,61 @@ public final class WidgetDataStore {
         }
     }
 
+    public static synchronized boolean hasPendingTransactionsForCloud(Context context) {
+        JSONArray cur = getPendingTransactions(context);
+        for (int i = 0; i < cur.length(); i++) {
+            JSONObject obj = cur.optJSONObject(i);
+            if (obj == null) continue;
+            if (!obj.optBoolean("_cloudPushed", false)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Two-phase ack tahap 1: tandai transaksi widget sudah ada di Google Drive
+     * tanpa menghapusnya dari antrean, agar aplikasi utama tetap menerimanya saat dibuka.
+     * Transaksi baru dihapus permanen saat aplikasi utama memanggil ackPendingTransactions().
+     */
+    public static synchronized void markPendingTransactionsCloudPushed(Context context, List<String> pushedIds) {
+        if (pushedIds == null || pushedIds.isEmpty()) return;
+        Set<String> pushedSet = new HashSet<>(pushedIds);
+        JSONArray cur = getPendingTransactions(context);
+        JSONArray next = new JSONArray();
+        int cloudPushedCount = 0;
+        for (int i = 0; i < cur.length(); i++) {
+            JSONObject obj = cur.optJSONObject(i);
+            if (obj == null) continue;
+            String id = obj.optString("id", "");
+            String wid = obj.optString("widgetTxId", "");
+            if (pushedSet.contains(id) || (!wid.isEmpty() && pushedSet.contains(wid))) {
+                try {
+                    obj.put("_cloudPushed", true);
+                    obj.put("_cloudPushedAt", System.currentTimeMillis());
+                } catch (Exception ignored) {}
+            }
+            if (obj.optBoolean("_cloudPushed", false)) cloudPushedCount++;
+            next.put(obj);
+        }
+        // Jaga ukuran antrean tetap ringkas tanpa pernah membuang transaksi yang belum terunggah ke Cloud
+        if (cloudPushedCount > 100) {
+            int toDrop = cloudPushedCount - 100;
+            JSONArray trimmed = new JSONArray();
+            for (int i = 0; i < next.length(); i++) {
+                JSONObject obj = next.optJSONObject(i);
+                if (obj == null) continue;
+                if (toDrop > 0 && obj.optBoolean("_cloudPushed", false)) {
+                    toDrop--;
+                    continue;
+                }
+                trimmed.put(obj);
+            }
+            next = trimmed;
+        }
+        getPrefs(context).edit().putString(KEY_PENDING_TX_JSON, next.toString()).apply();
+    }
+
     public static synchronized void ackPendingTransactions(Context context, List<String> ackIds) {
         if (ackIds == null || ackIds.isEmpty()) return;
         Set<String> ackSet = new HashSet<>(ackIds);

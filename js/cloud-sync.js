@@ -182,6 +182,221 @@ function hasLocalUnsyncedChanges() {
   return localModifiedTime > 0;
 }
 
+function getRecentWidgetTxIdSet() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('vf_recent_widget_tx_ids') || '[]');
+    if (!Array.isArray(raw)) return new Set();
+    return new Set(raw.map(id => String(id || '').trim()).filter(Boolean));
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function isWidgetOriginatedTx(tx, recentWidgetIds) {
+  if (!tx || typeof tx !== 'object') return false;
+  const wId = String(tx.widgetTxId || '').trim();
+  if (wId) return true;
+  const txId = String(tx.id || '').trim();
+  return Boolean(txId && recentWidgetIds && recentWidgetIds.has(txId));
+}
+
+function stripBillScheduleAdvanceFields(bill) {
+  if (!bill || typeof bill !== 'object') return bill;
+  const copy = Object.assign({}, bill);
+  delete copy.lastPaidDate;
+  delete copy.lastPaidDueDate;
+  delete copy.lastPaidAt;
+  delete copy.lastPaidAmount;
+  delete copy.lastPaidAccountId;
+  delete copy.customDueDate;
+  delete copy.dueDate;
+  return copy;
+}
+
+function resolveSafeWidgetRecurringBillsMerge(localBillsRaw, cloudBillsRaw, hasCloudWidgetExpense, hasLocalWidgetExpense) {
+  const localBills = Array.isArray(localBillsRaw) ? localBillsRaw : [];
+  const cloudBills = Array.isArray(cloudBillsRaw) ? cloudBillsRaw : [];
+  const localMap = new Map(localBills.map(b => [String(b?.id || ''), b]));
+  const cloudMap = new Map(cloudBills.map(b => [String(b?.id || ''), b]));
+  const allIds = new Set([...localMap.keys(), ...cloudMap.keys()].filter(Boolean));
+
+  const mergedBills = [];
+  let billNeedsPush = false;
+
+  for (const id of allIds) {
+    const lBill = localMap.get(id) || null;
+    const cBill = cloudMap.get(id) || null;
+
+    if (lBill && !cBill) {
+      // Tagihan 1x bayar dihapus di Cloud saat widget membayar tagihan
+      if (lBill.cycleType === 'once' && hasCloudWidgetExpense) continue;
+      return null;
+    }
+    if (!lBill && cBill) {
+      // Tagihan 1x bayar dihapus di Lokal saat widget membayar tagihan
+      if (cBill.cycleType === 'once' && hasLocalWidgetExpense) {
+        billNeedsPush = true;
+        continue;
+      }
+      return null;
+    }
+
+    if (stableSerializeForSync(lBill) === stableSerializeForSync(cBill)) {
+      mergedBills.push(cBill);
+      continue;
+    }
+
+    // Hanya izinkan perbedaan jika murni field kemajuan jadwal bayar tagihan
+    if (stableSerializeForSync(stripBillScheduleAdvanceFields(lBill)) !== stableSerializeForSync(stripBillScheduleAdvanceFields(cBill))) {
+      return null;
+    }
+    if (!hasCloudWidgetExpense && !hasLocalWidgetExpense) {
+      return null;
+    }
+
+    const lPaidDate = String(lBill.lastPaidDate || '');
+    const cPaidDate = String(cBill.lastPaidDate || '');
+    const lPaidAt = Number(lBill.lastPaidAt || 0);
+    const cPaidAt = Number(cBill.lastPaidAt || 0);
+
+    let winner = cBill;
+    if (lPaidDate > cPaidDate || (lPaidDate === cPaidDate && lPaidAt > cPaidAt)) {
+      winner = lBill;
+      if (stableSerializeForSync(winner) !== stableSerializeForSync(cBill)) {
+        billNeedsPush = true;
+      }
+    }
+    mergedBills.push(winner);
+  }
+
+  // Pertahankan urutan Cloud untuk item yang tetap ada
+  const mergedById = new Map(mergedBills.map(b => [String(b?.id || ''), b]));
+  const ordered = [];
+  cloudBills.forEach(cb => {
+    const id = String(cb?.id || '');
+    if (mergedById.has(id)) {
+      ordered.push(mergedById.get(id));
+      mergedById.delete(id);
+    }
+  });
+  mergedById.forEach(b => ordered.push(b));
+
+  return { mergedBills: ordered, billNeedsPush };
+}
+
+function tryAutoMergeWidgetOnlyConflict(cloudPayload, cloudModifiedTime) {
+  if (!cloudPayload || !cloudPayload.data) return null;
+  if (localStorage.getItem('vf_data_restored_offline') === 'true') return null;
+
+  const cd = cloudPayload.data;
+  const localTxList = Array.isArray(transactions) ? transactions : [];
+  const cloudTxList = Array.isArray(cd.transactions) ? cd.transactions : [];
+  const localDeleted = Array.isArray(deletedTransactions) ? deletedTransactions : [];
+  const cloudDeleted = Array.isArray(cd.deletedTransactions) ? cd.deletedTransactions : [];
+  const localDeletedIds = new Set(localDeleted.map(d => String(d?.id || '')).filter(Boolean));
+  const cloudDeletedIds = new Set(cloudDeleted.map(d => String(d?.id || '')).filter(Boolean));
+  const recentWidgetIds = getRecentWidgetTxIdSet();
+
+  const localTxMap = new Map();
+  const cloudTxMap = new Map();
+  for (const t of localTxList) {
+    if (!t || !t.id) return null;
+    localTxMap.set(String(t.id), t);
+  }
+  for (const t of cloudTxList) {
+    if (!t || !t.id) return null;
+    cloudTxMap.set(String(t.id), t);
+  }
+
+  // Jika ada transaksi yang sama-sama ada di Lokal & Cloud namun isinya diubah -> konflik nyata
+  for (const [id, lTx] of localTxMap.entries()) {
+    const cTx = cloudTxMap.get(id);
+    if (cTx && stableSerializeForSync(lTx) !== stableSerializeForSync(cTx)) {
+      return null;
+    }
+  }
+
+  const localOnlyTxs = [];
+  for (const [id, lTx] of localTxMap.entries()) {
+    if (cloudTxMap.has(id)) continue;
+    if (cloudDeletedIds.has(id)) return null;
+    if (!isWidgetOriginatedTx(lTx, recentWidgetIds)) return null;
+    localOnlyTxs.push(lTx);
+  }
+
+  const cloudOnlyTxs = [];
+  for (const [id, cTx] of cloudTxMap.entries()) {
+    if (localTxMap.has(id)) continue;
+    if (localDeletedIds.has(id)) return null;
+    if (!isWidgetOriginatedTx(cTx, recentWidgetIds)) return null;
+    cloudOnlyTxs.push(cTx);
+  }
+
+  const nonTxDiffs = computeNonTxConflicts(cloudPayload);
+  let safeBillMerge = null;
+  if (nonTxDiffs.length > 0) {
+    const onlyRecurringBills = nonTxDiffs.length === 1 && nonTxDiffs[0].key === 'recurringBills';
+    if (!onlyRecurringBills) return null;
+    const hasCloudWidgetExpense = cloudOnlyTxs.some(t => t.type === 'expense')
+      || cloudTxList.some(t => isWidgetOriginatedTx(t, recentWidgetIds) && t.type === 'expense');
+    const hasLocalWidgetExpense = localOnlyTxs.some(t => t.type === 'expense')
+      || localTxList.some(t => isWidgetOriginatedTx(t, recentWidgetIds) && t.type === 'expense');
+    safeBillMerge = resolveSafeWidgetRecurringBillsMerge(
+      recurringBills,
+      cd.recurringBills,
+      hasCloudWidgetExpense,
+      hasLocalWidgetExpense
+    );
+    if (!safeBillMerge) return null;
+  }
+
+  // Izinkan juga kasus tanpa tx baru hanya jika ada penyesuaian jadwal tagihan widget
+  // atau urutan array transaksi berbeda tanpa perbedaan isi (mis. karena worker & app jalan bersamaan).
+  const hasOrderOnlyDiff = localOnlyTxs.length === 0
+    && cloudOnlyTxs.length === 0
+    && nonTxDiffs.length === 0
+    && (localTxList.some(t => isWidgetOriginatedTx(t, recentWidgetIds))
+      || cloudTxList.some(t => isWidgetOriginatedTx(t, recentWidgetIds)))
+    && stableSerializeForSync(localTxList) !== stableSerializeForSync(cloudTxList);
+
+  if (localOnlyTxs.length === 0 && cloudOnlyTxs.length === 0 && !safeBillMerge && !hasOrderOnlyDiff) {
+    return null;
+  }
+
+  const mergedPayload = JSON.parse(JSON.stringify(cloudPayload));
+  const seenIds = new Set();
+  const seenWidgetIds = new Set();
+  const mergedTransactions = [];
+
+  const pushUnique = (tx) => {
+    const id = String(tx?.id || '');
+    const wid = String(tx?.widgetTxId || '').trim();
+    if (!id || seenIds.has(id) || (wid && seenWidgetIds.has(wid))) return;
+    seenIds.add(id);
+    if (wid) seenWidgetIds.add(wid);
+    mergedTransactions.push(tx);
+  };
+
+  // Taruh transaksi widget lokal terbaru di atas agar tetap rapi dan langsung terlihat
+  localOnlyTxs.forEach(pushUnique);
+  cloudTxList.forEach(pushUnique);
+
+  mergedPayload.data.transactions = mergedTransactions;
+  if (safeBillMerge) {
+    mergedPayload.data.recurringBills = safeBillMerge.mergedBills;
+  }
+
+  const needsPush = localOnlyTxs.length > 0 || Boolean(safeBillMerge && safeBillMerge.billNeedsPush);
+  return {
+    payload: mergedPayload,
+    needsPush,
+    cloudFp: buildCloudDataFingerprint(cloudPayload),
+    localOnlyCount: localOnlyTxs.length,
+    cloudOnlyCount: cloudOnlyTxs.length,
+    cloudModifiedTime: cloudModifiedTime || Date.now()
+  };
+}
+
 function computeNonTxConflicts(cloudPayload) {
   const cd = cloudPayload?.data || {};
   const diffs = [];
@@ -2410,6 +2625,29 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}
 
           // Konflik sejati hanya terjadi jika perangkat INI memiliki perubahan lokal yang belum tersinkron (atau habis restore offline)
           if (hasLocalUnsyncedChanges()) {
+            const widgetMerge = tryAutoMergeWidgetOnlyConflict(decryptedPayload, cloudModifiedTime);
+            if (widgetMerge) {
+              applyCloudPayloadState(widgetMerge.payload, cloudModifiedTime);
+              if (widgetMerge.needsPush) {
+                // Pertahankan fingerprint Cloud & tanda modifikasi lokal agar transaksi widget lokal ikut terunggah ke Cloud
+                localStorage.setItem('vf_last_synced_fingerprint', widgetMerge.cloudFp);
+                localStorage.setItem('vf_local_modified_timestamp', String(Math.max(Date.now(), cloudModifiedTime + 1)));
+                setSyncBadge('waiting', 'Menyinkronkan Widget...');
+                setTimeout(() => {
+                  if (!isSyncConflictLocked) {
+                    const activePin = getGdrivePin();
+                    if (activePin) executeCloudPush(activePin, false).catch(() => {});
+                  }
+                }, 0);
+              } else {
+                setSyncBadge('downloaded');
+                setTimeout(() => {
+                  if (!isSyncConflictLocked) setSyncBadge('synced');
+                }, 3500);
+              }
+              lastAutoPullOutcome = 'synced';
+              return true;
+            }
             lastAutoPullOutcome = 'conflict';
             pendingConflictPayload = cloudFile;
             await showConflictComparisonModal(cloudFile, decryptedPayload);
@@ -3306,8 +3544,8 @@ async function executeCloudPush(pin, forcePush = false) {
 
   isCloudPushInFlight = true;
   try {
-    const rawPayload = buildBackupPayload();
-    const localFp = buildCloudDataFingerprint(rawPayload);
+    let rawPayload = buildBackupPayload();
+    let localFp = buildCloudDataFingerprint(rawPayload);
     const lastSyncTime = parseInt(localStorage.getItem('vf_last_sync_timestamp') || '0', 10);
     const lastSyncedFp = localStorage.getItem('vf_last_synced_fingerprint') || '';
     const isRestoredOffline = localStorage.getItem('vf_data_restored_offline') === 'true';
@@ -3370,11 +3608,27 @@ async function executeCloudPush(pin, forcePush = false) {
         }
 
         if (hasLocalUnsyncedChanges()) {
-          // STOP! Konflik sejati terdeteksi -> kunci sinkron & tampilkan perbandingan
-          isSyncConflictLocked = true;
-          pendingConflictPayload = existingFile;
-          await showConflictComparisonModal(existingFile, cloudPayload);
-          return false;
+          const widgetMerge = tryAutoMergeWidgetOnlyConflict(cloudPayload, cloudModifiedTime);
+          if (widgetMerge) {
+            applyCloudPayloadState(widgetMerge.payload, cloudModifiedTime);
+            if (!widgetMerge.needsPush) {
+              setSyncBadge('downloaded');
+              setTimeout(() => {
+                if (!isSyncConflictLocked) setSyncBadge('synced');
+              }, 3500);
+              return true;
+            }
+            localStorage.setItem('vf_last_synced_fingerprint', widgetMerge.cloudFp);
+            localStorage.setItem('vf_local_modified_timestamp', String(Math.max(Date.now(), cloudModifiedTime + 1)));
+            rawPayload = buildBackupPayload();
+            localFp = buildCloudDataFingerprint(rawPayload);
+          } else {
+            // STOP! Konflik sejati terdeteksi -> kunci sinkron & tampilkan perbandingan
+            isSyncConflictLocked = true;
+            pendingConflictPayload = existingFile;
+            await showConflictComparisonModal(existingFile, cloudPayload);
+            return false;
+          }
         } else {
           // Tidak ada perubahan lokal yang belum tersimpan, jangan menimpa Cloud -> muat dari Cloud
           applyCloudPayloadState(cloudPayload, cloudModifiedTime);

@@ -46,7 +46,7 @@ public class CloudSyncWorker extends Worker {
         }
         NativeNotificationHelper.checkAndNotifyApkUpdateIfDue(appCtx, WidgetDataStore.loadSnapshot(appCtx));
         if ((res == CloudWidgetSyncHelper.RESULT_ERROR || res == CloudWidgetSyncHelper.RESULT_NO_NETWORK)
-                && WidgetDataStore.getPendingTransactions(appCtx).length() > 0) {
+                && WidgetDataStore.hasPendingTransactionsForCloud(appCtx)) {
             return Result.retry();
         }
         return Result.success();
