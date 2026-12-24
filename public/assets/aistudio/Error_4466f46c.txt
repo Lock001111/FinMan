@@ -1,0 +1,112 @@
+error[E0428]: the name `desktop_oauth` is defined multiple times
+  --> src\lib.rs:21:1
+   |
+19 | mod desktop_oauth;
+   | ------------------ previous definition of the module `desktop_oauth` here
+20 |
+21 | mod desktop_oauth;
+   | ^^^^^^^^^^^^^^^^^^ `desktop_oauth` redefined here
+   |
+   = note: `desktop_oauth` must be defined only once in the type namespace of this module
+
+error[E0428]: the name `__tauri_command_name_desktop_oauth_status` is defined multiple times
+   --> src\desktop_oauth.rs:698:1
+    |
+698 | #[tauri::command]
+    | ^^^^^^^^^^^^^^^^^
+    | |
+    | `__tauri_command_name_desktop_oauth_status` redefined here
+    | previous definition of the macro `__tauri_command_name_desktop_oauth_status` here
+    |
+    = note: `__tauri_command_name_desktop_oauth_status` must be defined only once in the macro namespace of this module
+    = note: this error originates in the attribute macro `tauri::command` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0428]: the name `__cmd__desktop_oauth_status` is defined multiple times
+   --> src\desktop_oauth.rs:698:1
+    |
+698 | #[tauri::command]
+    | ^^^^^^^^^^^^^^^^^
+    | |
+    | `__cmd__desktop_oauth_status` redefined here
+    | previous definition of the macro `__cmd__desktop_oauth_status` here
+    |
+    = note: `__cmd__desktop_oauth_status` must be defined only once in the macro namespace of this module
+    = note: this error originates in the attribute macro `tauri::command` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0428]: the name `__tauri_command_name_desktop_oauth_sign_in` is defined multiple times
+   --> src\desktop_oauth.rs:718:1
+    |
+718 | #[tauri::command]
+    | ^^^^^^^^^^^^^^^^^
+    | |
+    | `__tauri_command_name_desktop_oauth_sign_in` redefined here
+    | previous definition of the macro `__tauri_command_name_desktop_oauth_sign_in` here
+    |
+    = note: `__tauri_command_name_desktop_oauth_sign_in` must be defined only once in the macro namespace of this module
+    = note: this error originates in the attribute macro `tauri::command` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0428]: the name `__cmd__desktop_oauth_sign_in` is defined multiple times
+   --> src\desktop_oauth.rs:718:1
+    |
+718 | #[tauri::command]
+    | ^^^^^^^^^^^^^^^^^
+    | |
+    | `__cmd__desktop_oauth_sign_in` redefined here
+    | previous definition of the macro `__cmd__desktop_oauth_sign_in` here
+    |
+    = note: `__cmd__desktop_oauth_sign_in` must be defined only once in the macro namespace of this module
+    = note: this error originates in the attribute macro `tauri::command` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0428]: the name `__tauri_command_name_desktop_oauth_get_access_token` is defined multiple times
+   --> src\desktop_oauth.rs:877:1
+    |
+877 | #[tauri::command]
+    | ^^^^^^^^^^^^^^^^^
+    | |
+    | `__tauri_command_name_desktop_oauth_get_access_token` redefined here
+    | previous definition of the macro `__tauri_command_name_desktop_oauth_get_access_token` here
+    |
+    = note: `__tauri_command_name_desktop_oauth_get_access_token` must be defined only once in the macro namespace of this module
+    = note: this error originates in the attribute macro `tauri::command` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0428]: the name `__cmd__desktop_oauth_get_access_token` is defined multiple times
+   --> src\desktop_oauth.rs:877:1
+    |
+877 | #[tauri::command]
+    | ^^^^^^^^^^^^^^^^^
+    | |
+    | `__cmd__desktop_oauth_get_access_token` redefined here
+    | previous definition of the macro `__cmd__desktop_oauth_get_access_token` here
+    |
+    = note: `__cmd__desktop_oauth_get_access_token` must be defined only once in the macro namespace of this module
+    = note: this error originates in the attribute macro `tauri::command` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0428]: the name `__tauri_command_name_desktop_oauth_sign_out` is defined multiple times
+   --> src\desktop_oauth.rs:979:1
+    |
+979 | #[tauri::command]
+    | ^^^^^^^^^^^^^^^^^
+    | |
+    | `__tauri_command_name_desktop_oauth_sign_out` redefined here
+    | previous definition of the macro `__tauri_command_name_desktop_oauth_sign_out` here
+    |
+    = note: `__tauri_command_name_desktop_oauth_sign_out` must be defined only once in the macro namespace of this module
+    = note: this error originates in the attribute macro `tauri::command` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0428]: the name `__cmd__desktop_oauth_sign_out` is defined multiple times
+   --> src\desktop_oauth.rs:979:1
+    |
+979 | #[tauri::command]
+    | ^^^^^^^^^^^^^^^^^
+    | |
+    | `__cmd__desktop_oauth_sign_out` redefined here
+    | previous definition of the macro `__cmd__desktop_oauth_sign_out` here
+    |
+    = note: `__cmd__desktop_oauth_sign_out` must be defined only once in the macro namespace of this module
+    = note: this error originates in the attribute macro `tauri::command` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+For more information about this error, try `rustc --explain E0428`.
+error: could not compile `fintrack-desktop` (lib) due to 9 previous errors
+failed to build app: failed to build app
+       Error failed to build app: failed to build app
+Error: Process completed with exit code 1.

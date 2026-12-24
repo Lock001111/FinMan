@@ -18,8 +18,6 @@ use tauri_plugin_opener::OpenerExt;
 
 mod desktop_oauth;
 
-mod desktop_oauth;
-
 const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_POPUP_LABEL: &str = "tray-popup";
 const APP_NAME: &str = "FinTrack";
@@ -1648,7 +1646,6 @@ pub fn run() {
             tray_show_seq: AtomicU64::new(0),
             tray_revealed_seq: AtomicU64::new(0),
         })
-        .manage(desktop_oauth::DesktopOAuthState::default())
         .manage(desktop_oauth::DesktopOAuthState::default())
         .setup(|app| {
             let app_handle = app.handle().clone();
