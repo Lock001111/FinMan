@@ -1388,6 +1388,83 @@
     renderTrayBalancesPopup();
   }
 
+  let cachedDesktopOAuthStatus = {
+    hasCredentials: false,
+    hasClientSecret: false,
+    hasRefreshToken: false,
+    clientId: '',
+    email: ''
+  };
+
+  async function desktopOAuthStatus() {
+    if (!isTauriDesktopRuntime()) return cachedDesktopOAuthStatus;
+    try {
+      const res = await invokeDesktop('desktop_oauth_status');
+      if (res && typeof res === 'object') {
+        cachedDesktopOAuthStatus = {
+          hasCredentials: Boolean(res.hasCredentials),
+          hasClientSecret: Boolean(res.hasClientSecret),
+          hasRefreshToken: Boolean(res.hasRefreshToken),
+          clientId: String(res.clientId || ''),
+          email: String(res.email || '')
+        };
+      }
+    } catch (_) {}
+    return cachedDesktopOAuthStatus;
+  }
+
+  function getDesktopOAuthStatus() {
+    return cachedDesktopOAuthStatus;
+  }
+
+  function hasDesktopNativeOAuth() {
+    return isTauriDesktopRuntime() && Boolean(cachedDesktopOAuthStatus && cachedDesktopOAuthStatus.hasRefreshToken);
+  }
+
+  async function desktopOAuthSignIn({ clientId, clientSecret = '', forceSelectAccount = false } = {}) {
+    if (!isTauriDesktopRuntime()) {
+      throw new Error('Login OAuth native desktop hanya tersedia pada aplikasi Windows Desktop.');
+    }
+    const res = await invokeDesktop('desktop_oauth_sign_in', {
+      clientId: String(clientId || '').trim(),
+      clientSecret: String(clientSecret || '').trim() || null,
+      forceSelectAccount: Boolean(forceSelectAccount)
+    });
+    await desktopOAuthStatus();
+    return res;
+  }
+
+  async function desktopOAuthGetAccessToken(forceRefresh = false) {
+    if (!isTauriDesktopRuntime()) {
+      return { accessToken: '', expiresInSec: 0, email: '', needsReauth: true };
+    }
+    const res = await invokeDesktop('desktop_oauth_get_access_token', {
+      forceRefresh: Boolean(forceRefresh)
+    });
+    if (res && res.needsReauth) {
+      cachedDesktopOAuthStatus = Object.assign({}, cachedDesktopOAuthStatus, {
+        hasRefreshToken: false
+      });
+    } else if (res && res.email && !cachedDesktopOAuthStatus.email) {
+      cachedDesktopOAuthStatus = Object.assign({}, cachedDesktopOAuthStatus, {
+        email: String(res.email)
+      });
+    }
+    return res;
+  }
+
+  async function desktopOAuthSignOut(clearCredentials = false) {
+    if (!isTauriDesktopRuntime()) return false;
+    try {
+      await invokeDesktop('desktop_oauth_sign_out', {
+        clearCredentials: Boolean(clearCredentials)
+      });
+    } finally {
+      await desktopOAuthStatus();
+    }
+    return true;
+  }
+
   async function init() {
     const trayMode = getTrayPopupMode();
     activeTrayMode = trayMode;
@@ -1411,13 +1488,14 @@
     const isDarkNow = Boolean(typeof uiPrefs !== 'undefined' ? uiPrefs?.darkMode : document.documentElement.classList.contains('dark'));
     syncWindowTheme(isDarkNow);
     if (!trayMode) {
-      invokeDesktop('get_main_window_visible')
+      const visPromise = invokeDesktop('get_main_window_visible')
         .then((visible) => {
           if (typeof setDesktopMainWindowVisible === 'function') {
             setDesktopMainWindowVisible(Boolean(visible));
           }
         })
         .catch(() => {});
+      await Promise.allSettled([visPromise, desktopOAuthStatus()]);
     }
 
     if (!desktopListenersInitialized) {
@@ -1617,6 +1695,12 @@
       if (!isTauriDesktopRuntime()) return;
       invokeDesktop('broadcast_daily_sync_state', { payload: payload || {} }).catch(() => {});
     },
+    desktopOAuthStatus,
+    getDesktopOAuthStatus,
+    hasDesktopNativeOAuth,
+    desktopOAuthSignIn,
+    desktopOAuthGetAccessToken,
+    desktopOAuthSignOut,
     init
   };
 

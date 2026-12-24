@@ -147,7 +147,11 @@ test('all custom Tauri commands are registered in build.rs AppManifest and capab
     'get_main_window_visible',
     'broadcast_daily_sync_state',
     'show_main_window',
-    'tray_popup_ready'
+    'tray_popup_ready',
+    'desktop_oauth_status',
+    'desktop_oauth_sign_in',
+    'desktop_oauth_get_access_token',
+    'desktop_oauth_sign_out'
   ];
 
   for (const cmd of commands) {

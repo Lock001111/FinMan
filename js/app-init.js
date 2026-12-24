@@ -152,12 +152,27 @@ window.addEventListener('DOMContentLoaded', async () => {
       && (typeof isSyncConflictLocked === 'undefined' || !isSyncConflictLocked)
       && (typeof hasPendingCloudChanges !== 'function' || !hasPendingCloudChanges())
       && (typeof isDailySyncBlockedForNotifications !== 'function' || !isDailySyncBlockedForNotifications())
-      && ((typeof isAndroidNativeCloudAuth === 'function' && isAndroidNativeCloudAuth())
+      && ((typeof isNativeSilentCloudAuth === 'function' && isNativeSilentCloudAuth())
         || (typeof isGdriveTokenValid === 'function' && isGdriveTokenValid(60000)))
       && typeof autoPullFromCloud === 'function') {
       autoPullFromCloud(false, 0, { silent: true });
     }
   }, 20 * 1000);
+
+  // Pada Windows Desktop Native OAuth saat berada di System Tray, tetap tarik transaksi & periksa notifikasi tiap 5 menit secara senyap
+  setInterval(async () => {
+    if (document.visibilityState === 'visible') return;
+    if (typeof isDesktopNativeCloudAuth !== 'function' || !isDesktopNativeCloudAuth()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (typeof getGdrivePin !== 'function' || !getGdrivePin()) return;
+    if (typeof isSyncConflictLocked !== 'undefined' && isSyncConflictLocked) return;
+    if (typeof hasPendingCloudChanges === 'function' && hasPendingCloudChanges()) return;
+    if (typeof autoPullFromCloud === 'function') {
+      await autoPullFromCloud(false, 0, { silent: true });
+    }
+    if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
+    if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
+  }, 5 * 60 * 1000);
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {

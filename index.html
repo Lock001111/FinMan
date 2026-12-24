@@ -3612,11 +3612,16 @@
                   <span class="text-slate-600">APK Android langsung menggunakan Google Play Services bawaan HP tanpa perlu mengisi Client ID secara manual.</span>
                 </div>
               </div>
+              <div id="gdrive-client-secret-wrap" class="hidden">
+                <label class="font-semibold text-slate-700 block mb-1">Google OAuth Client Secret <span class="font-normal text-slate-400">(khusus Desktop app)</span>:</label>
+                <input type="password" id="gdrive-client-secret" placeholder="GOCSPX-xxxx (disimpan aman via Windows DPAPI)" autocomplete="off" class="w-full h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-blue-500" />
+                <p id="gdrive-client-secret-saved-hint" class="hidden text-[10px] font-semibold text-emerald-700 mt-1">Client Secret sudah tersimpan terenkripsi di Windows DPAPI (kosongkan jika tidak ingin mengubah).</p>
+              </div>
               <div id="gdrive-desktop-auth-note" class="hidden sm:col-span-2 p-2.5 rounded-lg bg-white/90 border border-sky-200/80 text-[11px] text-sky-900 leading-relaxed flex items-start gap-2 min-w-0 overflow-hidden">
                 <i data-lucide="monitor" class="w-4 h-4 text-sky-600 shrink-0 mt-0.5"></i>
                 <div class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-                  <span class="font-bold block">Mode Windows Desktop (Tauri WebView2)</span>
-                  <span class="text-slate-600">Pastikan <code class="font-mono text-[10px] bg-slate-100 px-1 rounded">http://localhost:14200</code> sudah ditambahkan pada <strong>Authorized JavaScript origins</strong> di Google Cloud Console OAuth 2.0 Client ID Anda (bukan <code class="font-mono text-[10px] bg-slate-100 px-1 rounded">tauri.localhost</code>).</span>
+                  <span id="gdrive-desktop-auth-title" class="font-bold block">Mode Windows Desktop (Auto-Refresh Latar Belakang)</span>
+                  <span id="gdrive-desktop-auth-desc" class="text-slate-600">Gunakan OAuth 2.0 Client ID bertipe <strong>Desktop app</strong> (isi Client ID + Client Secret di atas) agar refresh token disimpan aman lewat Windows DPAPI dan sinkronisasi tetap berjalan otomatis saat PC menyala dari Sleep/Hibernate di System Tray. Jika memakai tipe Web, tambahkan <code class="font-mono text-[10px] bg-slate-100 px-1 rounded">http://localhost:14200</code> ke Authorized JavaScript origins.</span>
                 </div>
               </div>
               <div>

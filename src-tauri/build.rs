@@ -25,6 +25,10 @@ fn main() {
                 "broadcast_daily_sync_state",
                 "show_main_window",
                 "tray_popup_ready",
+                "desktop_oauth_status",
+                "desktop_oauth_sign_in",
+                "desktop_oauth_get_access_token",
+                "desktop_oauth_sign_out",
             ]),
         ),
     )

@@ -16,6 +16,8 @@ use tauri::{
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartManagerExt};
 use tauri_plugin_opener::OpenerExt;
 
+mod desktop_oauth;
+
 const MAIN_WINDOW_LABEL: &str = "main";
 const TRAY_POPUP_LABEL: &str = "tray-popup";
 const APP_NAME: &str = "FinTrack";
@@ -1644,6 +1646,7 @@ pub fn run() {
             tray_show_seq: AtomicU64::new(0),
             tray_revealed_seq: AtomicU64::new(0),
         })
+        .manage(desktop_oauth::DesktopOAuthState::default())
         .setup(|app| {
             let app_handle = app.handle().clone();
             let prefs = load_desktop_prefs(&app_handle);
@@ -1864,7 +1867,11 @@ pub fn run() {
             get_main_window_visible,
             broadcast_daily_sync_state,
             show_main_window,
-            tray_popup_ready
+            tray_popup_ready,
+            desktop_oauth::desktop_oauth_status,
+            desktop_oauth::desktop_oauth_sign_in,
+            desktop_oauth::desktop_oauth_get_access_token,
+            desktop_oauth::desktop_oauth_sign_out
         ])
         .run(tauri::generate_context!())
         .expect("error while running FinTrack desktop application");

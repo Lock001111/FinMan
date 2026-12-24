@@ -48,6 +48,10 @@
     "allow-get-main-window-visible",
     "allow-broadcast-daily-sync-state",
     "allow-show-main-window",
-    "allow-tray-popup-ready"
+    "allow-tray-popup-ready",
+    "allow-desktop-oauth-status",
+    "allow-desktop-oauth-sign-in",
+    "allow-desktop-oauth-get-access-token",
+    "allow-desktop-oauth-sign-out"
   ]
 }

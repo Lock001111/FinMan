@@ -1861,12 +1861,27 @@ function isAndroidNativeCloudAuth() {
   return typeof NativeBridge !== 'undefined' && typeof NativeBridge.isAndroidNative === 'function' && NativeBridge.isAndroidNative();
 }
 
+function isDesktopNativeCloudAuth() {
+  return typeof DesktopBridge !== 'undefined'
+    && typeof DesktopBridge.isTauriDesktopRuntime === 'function'
+    && DesktopBridge.isTauriDesktopRuntime()
+    && typeof DesktopBridge.hasDesktopNativeOAuth === 'function'
+    && DesktopBridge.hasDesktopNativeOAuth();
+}
+
+function isNativeSilentCloudAuth() {
+  return isAndroidNativeCloudAuth() || isDesktopNativeCloudAuth();
+}
+
 function getGdriveClientId() {
-  return (document.getElementById('gdrive-client-id')?.value || localStorage.getItem('vf_gdrive_client_id') || '').trim();
+  const desktopId = (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.getDesktopOAuthStatus === 'function')
+    ? String(DesktopBridge.getDesktopOAuthStatus()?.clientId || '').trim()
+    : '';
+  return (document.getElementById('gdrive-client-id')?.value || localStorage.getItem('vf_gdrive_client_id') || desktopId || '').trim();
 }
 
 function hasGdriveClientConfig() {
-  return isAndroidNativeCloudAuth() || Boolean(getGdriveClientId());
+  return isNativeSilentCloudAuth() || Boolean(getGdriveClientId());
 }
 
 function getGdrivePin() {
@@ -1952,7 +1967,7 @@ function applyReceivedGdriveAccessToken(token, expiresInSec = 3300, nativeEmail 
 }
 
 function prewarmGdriveAuthClient() {
-  if (isAndroidNativeCloudAuth()) return Promise.resolve(true);
+  if (isNativeSilentCloudAuth()) return Promise.resolve(true);
   if (!isGdriveSessionActive() || !getGdriveClientId()) return Promise.resolve(false);
   if (typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) {
     return Promise.resolve(initGdriveAuth());
@@ -1977,7 +1992,8 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
   const savedToken = gdriveAccessToken || localStorage.getItem('vf_gdrive_access_token');
 
   // Jika sudah melebihi batas idle sesi, tandai sesi berakhir tanpa menghapus Client ID / PIN / Email
-  if (!isGdriveSessionActive()) {
+  // Pengecualian: Windows Desktop Native OAuth dengan refresh token DPAPI tetap diperbarui diam-diam selama tidak logout manual.
+  if (!isGdriveSessionActive() && !(isDesktopNativeCloudAuth() && localStorage.getItem('vf_gdrive_manual_logout') !== 'true')) {
     gdriveNeedsGestureRefresh = false;
     if (savedToken) {
       gdriveAccessToken = null;
@@ -2016,6 +2032,37 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
         return null;
       } catch (err) {
         console.warn('Native Android token refresh gagal:', err);
+        updateSyncBadgeForRefreshNeeded();
+        return null;
+      } finally {
+        pendingTokenRefreshPromise = null;
+      }
+    })();
+    return pendingTokenRefreshPromise;
+  }
+
+  // Jalur Windows Desktop Native (OAuth PKCE + Refresh Token terenkripsi DPAPI - senyap di System Tray)
+  if (isDesktopNativeCloudAuth()) {
+    if (pendingTokenRefreshPromise) return pendingTokenRefreshPromise;
+    pendingTokenRefreshPromise = (async () => {
+      try {
+        const res = await DesktopBridge.desktopOAuthGetAccessToken(Boolean(forceRefresh));
+        if (res && res.accessToken) {
+          applyReceivedGdriveAccessToken(res.accessToken, res.expiresInSec || 3500, res.email || '');
+          return res.accessToken;
+        }
+        if (res && res.needsReauth) {
+          gdriveAccessToken = null;
+          localStorage.removeItem('vf_gdrive_access_token');
+          localStorage.removeItem('vf_gdrive_token_expires');
+          setSyncBadge('error', 'Perlu Login Ulang');
+          updateGdriveStatusUI(false);
+          return null;
+        }
+        updateSyncBadgeForRefreshNeeded();
+        return null;
+      } catch (err) {
+        console.warn('Native Windows token refresh gagal:', err);
         updateSyncBadgeForRefreshNeeded();
         return null;
       } finally {
@@ -2313,6 +2360,11 @@ async function disconnectGdrive(showAlert = true) {
   const prevTok = gdriveAccessToken;
   if (isAndroidNativeCloudAuth()) {
     try { await NativeBridge.nativeGoogleSignOut(prevTok || ''); } catch (_) {}
+  } else if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime()) {
+    try { await DesktopBridge.desktopOAuthSignOut(false); } catch (_) {}
+    if (prevTok && typeof google !== 'undefined') {
+      try { google.accounts.oauth2.revoke(prevTok, () => {}); } catch (e) {}
+    }
   } else if (prevTok && typeof google !== 'undefined') {
     try { google.accounts.oauth2.revoke(prevTok, () => {}); } catch (e) {}
   }
@@ -2369,6 +2421,52 @@ async function loginGdrive(onAfterLogin = null, forceSelectAccount = false) {
     return;
   }
 
+  // Jalur Windows Desktop Native (OAuth PKCE + browser sistem + Refresh Token DPAPI)
+  const isTauriWin = typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime();
+  if (isTauriWin && typeof DesktopBridge.desktopOAuthSignIn === 'function') {
+    const secretEl = document.getElementById('gdrive-client-secret');
+    const typedSecret = secretEl ? String(secretEl.value || '').trim() : '';
+    const oauthSt = typeof DesktopBridge.getDesktopOAuthStatus === 'function' ? DesktopBridge.getDesktopOAuthStatus() : {};
+    const useDesktopNative = Boolean(typedSecret) || Boolean(oauthSt?.hasClientSecret) || Boolean(oauthSt?.hasRefreshToken);
+    if (useDesktopNative) {
+      const clientId = getGdriveClientId();
+      if (!clientId) {
+        showAppAlert('Harap masukkan Google OAuth Client ID (tipe Desktop app) terlebih dahulu.');
+        return;
+      }
+      try {
+        setSyncBadge('syncing', 'Membuka Browser...');
+        const res = await DesktopBridge.desktopOAuthSignIn({
+          clientId,
+          clientSecret: typedSecret,
+          forceSelectAccount: shouldForceAccountChooser
+        });
+        if (secretEl) secretEl.value = '';
+        if (!res || !res.accessToken) {
+          throw new Error('Token akses Google Drive tidak diterima.');
+        }
+        applyReceivedGdriveAccessToken(res.accessToken, res.expiresInSec || 3500, res.email || '');
+        await autoPullFromCloud(true);
+        if (!isSyncConflictLocked && hasPendingCloudChanges()) {
+          await flushPendingCloudPush();
+        }
+        if (typeof onAfterLogin === 'function') {
+          await onAfterLogin();
+        }
+      } catch (err) {
+        const msg = String(err?.message || err || '');
+        if (msg.toLowerCase().includes('dibatalkan')) {
+          if (isGdriveSessionActive()) updateSyncBadgeForRefreshNeeded();
+          else setSyncBadge('offline');
+          return;
+        }
+        setSyncBadge('error', 'Login Gagal');
+        showAppAlert('Gagal login Google Desktop: ' + msg);
+      }
+      return;
+    }
+  }
+
   const ok = initGdriveAuth(async () => {
     await autoPullFromCloud(true);
     if (!isSyncConflictLocked && hasPendingCloudChanges()) {
@@ -2417,12 +2515,31 @@ function updateGdriveStatusUI(isLoggedIn) {
   const btnDownload = document.getElementById('btn-gdrive-download');
   const snapPanel = document.getElementById('gdrive-snapshots-panel');
   const clientIdWrap = document.getElementById('gdrive-client-id-wrap');
+  const clientSecretWrap = document.getElementById('gdrive-client-secret-wrap');
+  const clientSecretHint = document.getElementById('gdrive-client-secret-saved-hint');
   const nativeAuthNote = document.getElementById('gdrive-native-auth-note');
+  const desktopAuthNote = document.getElementById('gdrive-desktop-auth-note');
+  const desktopAuthTitle = document.getElementById('gdrive-desktop-auth-title');
+  const desktopAuthDesc = document.getElementById('gdrive-desktop-auth-desc');
   const ownerEmail = getGdriveOwnerEmail();
   const isNativeAndroid = isAndroidNativeCloudAuth();
+  const isTauriWin = typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime();
+  const isNativeDesktop = isDesktopNativeCloudAuth();
+  const desktopSt = (isTauriWin && typeof DesktopBridge.getDesktopOAuthStatus === 'function') ? DesktopBridge.getDesktopOAuthStatus() : null;
 
   if (clientIdWrap) clientIdWrap.classList.toggle('hidden', isNativeAndroid);
   if (nativeAuthNote) nativeAuthNote.classList.toggle('hidden', !isNativeAndroid);
+  if (clientSecretWrap) clientSecretWrap.classList.toggle('hidden', !isTauriWin);
+  if (clientSecretHint) clientSecretHint.classList.toggle('hidden', !(isTauriWin && desktopSt?.hasClientSecret));
+  if (desktopAuthNote) desktopAuthNote.classList.toggle('hidden', !isTauriWin);
+  if (desktopAuthTitle && isTauriWin) {
+    desktopAuthTitle.textContent = isNativeDesktop
+      ? 'Login Native Desktop Aktif (Auto-Refresh System Tray)'
+      : 'Mode Windows Desktop (Auto-Refresh Latar Belakang)';
+  }
+  if (desktopAuthDesc && isTauriWin && isNativeDesktop) {
+    desktopAuthDesc.textContent = 'Refresh token tersimpan terenkripsi lewat Windows DPAPI. FinTrack otomatis memperbarui token & data setiap PC menyala dari Sleep/Hibernate atau saat idle di System Tray.';
+  }
 
   if (accountLbl) {
     if (ownerEmail && isLoggedIn) {
@@ -2755,7 +2872,7 @@ function maybeTriggerGdriveRefreshOnUserGesture(targetEl = null) {
     if (targetEl.closest('#btn-gdrive-refresh, #btn-gdrive-login')) return;
   }
 
-  if (!isAndroidNativeCloudAuth() && (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2)) {
+  if (!isNativeSilentCloudAuth() && (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2)) {
     prewarmGdriveAuthClient();
     return;
   }
@@ -2781,7 +2898,7 @@ async function triggerInitialCloudAutoSync() {
     nextAutoGestureRefreshRetryAt = 0;
     const needsRefresh = !isGdriveTokenValid(60000);
     if (needsRefresh) {
-      if (isAndroidNativeCloudAuth()) {
+      if (isNativeSilentCloudAuth()) {
         return await triggerGdriveAutoRefreshAndSync();
       }
       // Pre-warm client di latar belakang agar siap pada interaksi pertama (tanpa menunda user gesture)
@@ -2825,7 +2942,7 @@ async function handleAppReturnCloudSync(source = 'visibility') {
   prewarmGdriveAuthClient();
 
   if (gdriveNeedsGestureRefresh || !isGdriveTokenValid(60000)) {
-    if (isAndroidNativeCloudAuth()) {
+    if (isNativeSilentCloudAuth()) {
       return await triggerGdriveAutoRefreshAndSync();
     }
     if (hasBrowserUserActivation() && typeof google !== 'undefined' && google.accounts && google.accounts.oauth2) {
@@ -2913,7 +3030,9 @@ function isTrayPopupContext() {
 
 function isCloudSyncConfiguredForDailyGate() {
   try {
-    return isGdriveSessionActive() && Boolean(getGdrivePin());
+    const sessionOk = isGdriveSessionActive()
+      || (isDesktopNativeCloudAuth() && localStorage.getItem('vf_gdrive_manual_logout') !== 'true');
+    return sessionOk && Boolean(getGdrivePin());
   } catch (_) {
     return false;
   }
@@ -3124,7 +3243,7 @@ async function attemptSingleDailySync(options = {}) {
     nextAutoGestureRefreshRetryAt = 0;
     const needsRefresh = !isGdriveTokenValid(60000);
     if (needsRefresh) {
-      if (isAndroidNativeCloudAuth()) {
+      if (isNativeSilentCloudAuth()) {
         const refreshed = await triggerGdriveAutoRefreshAndSync();
         if (refreshed) return { ok: true, mode: 'synced' };
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -3408,7 +3527,7 @@ async function retryDailySyncWithGesture() {
   }
 }
 
-function handleSystemWakeOrDayRollover(reason = 'wake') {
+async function handleSystemWakeOrDayRollover(reason = 'wake') {
   if (isTrayPopupContext()) return;
   const todayStr = getTodayDateStrSafe();
   if (!isCloudSyncConfiguredForDailyGate()) return;
@@ -3419,6 +3538,20 @@ function handleSystemWakeOrDayRollover(reason = 'wake') {
       reason,
       silentIfFallbackAlreadyShown: !isVisible
     });
+    return;
+  }
+
+  // Pada Windows Desktop Native OAuth, setiap PC bangun dari sleep/hibernate atau pergantian jam
+  // tetap lakukan pull senyap + cek ulang notifikasi tagihan meski sinkronisasi harian sudah selesai.
+  if (isDesktopNativeCloudAuth()
+    && (typeof navigator === 'undefined' || navigator.onLine !== false)
+    && (typeof isSyncConflictLocked === 'undefined' || !isSyncConflictLocked)
+    && (typeof hasPendingCloudChanges !== 'function' || !hasPendingCloudChanges())) {
+    try {
+      await autoPullFromCloud(false, 0, { silent: true });
+      if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
+      if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
+    } catch (_) {}
   }
 }
 
