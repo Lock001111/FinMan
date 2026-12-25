@@ -1620,11 +1620,22 @@
     if (!card) return;
 
     const native = isAndroidNative();
+    const profile = typeof getFinTrackRuntimeProfile === 'function'
+      ? getFinTrackRuntimeProfile()
+      : { label: 'Web App / Browser', shortLabel: 'Web / Browser' };
     const envBadge = document.getElementById('android-native-env-badge');
     const notifBadge = document.getElementById('android-notif-perm-badge');
     const btnNotif = document.getElementById('btn-android-notif-perm');
+    const btnSyncHeader = document.getElementById('btn-android-sync-widget-header');
+    const btnSyncBody = document.getElementById('btn-android-sync-widget');
     const repoInput = document.getElementById('android-github-repo-input');
+    const btnCheckApk = document.getElementById('btn-android-check-update');
     const autoCheckChk = document.getElementById('android-auto-check-update-chk');
+    const autoCheckLabel = document.getElementById('label-android-auto-check-update');
+    const apkStatusEl = document.getElementById('android-apk-update-status');
+    const btnApkInApp = document.getElementById('btn-android-apk-inapp');
+    const btnApkCancel = document.getElementById('btn-android-apk-cancel');
+    const btnApkPerm = document.getElementById('btn-android-apk-perm');
 
     if (repoInput && document.activeElement !== repoInput) {
       repoInput.value = getAndroidRepoSlug();
@@ -1634,10 +1645,21 @@
     }
 
     if (envBadge) {
-      envBadge.textContent = native ? 'Android Native Aktif' : 'Mode Browser / Web PWA';
+      envBadge.textContent = native
+        ? 'Android APK Aktif'
+        : `Khusus Android APK · Aktif: ${profile.shortLabel}`;
       envBadge.className = native
         ? 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap shrink-0'
         : 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0';
+    }
+
+    [btnSyncHeader, btnSyncBody, btnNotif, repoInput, btnCheckApk, autoCheckChk, btnApkInApp, btnApkCancel, btnApkPerm].forEach((el) => {
+      if (el) el.disabled = !native;
+    });
+    if (autoCheckLabel) {
+      autoCheckLabel.classList.toggle('opacity-60', !native);
+      autoCheckLabel.classList.toggle('cursor-not-allowed', !native);
+      autoCheckLabel.classList.toggle('cursor-pointer', native);
     }
 
     const verBadge = document.getElementById('android-version-label');
@@ -1666,6 +1688,12 @@
         notifBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-300 shrink-0';
       }
       if (btnNotif) btnNotif.classList.add('hidden');
+      if (apkStatusEl) {
+        apkStatusEl.textContent = `Fitur Android Native & pembaruan APK otomatis dinonaktifkan karena Anda membuka dari ${profile.label}.`;
+      }
+    }
+    if (typeof renderSettingsDeviceIndicator === 'function') {
+      renderSettingsDeviceIndicator();
     }
   }
 
@@ -1856,6 +1884,7 @@
     scheduleWidgetSync(200);
     scheduleNotificationSync(800);
     refreshApkDownloadStatus();
+    renderAndroidNativeSettingsUI();
     setTimeout(() => {
       if (isAutoApkUpdateCheckEnabled()) {
         checkAndroidApkUpdate(true, { bypassCooldown: true });

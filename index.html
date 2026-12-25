@@ -2868,11 +2868,17 @@
     <div id="view-settings" class="hidden space-y-6">
       <div class="bg-white px-4 py-3 sm:px-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
         <div class="min-w-0">
-          <h2 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
-            <i data-lucide="settings" class="w-4 h-4 text-emerald-600 shrink-0"></i>
-            <span>Pengaturan Aplikasi</span>
-          </h2>
-          <p class="text-[11px] text-slate-500 mt-0.5">Nomor urut mengikuti posisi tampilan dari atas ke bawah. Atur urutan kartu sesuai kebutuhan Anda.</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+              <i data-lucide="settings" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+              <span>Pengaturan Aplikasi</span>
+            </h2>
+            <span id="settings-active-device-indicator" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap shrink-0">
+              <i data-lucide="globe" id="settings-active-device-icon" class="w-3.5 h-3.5 shrink-0"></i>
+              <span id="settings-active-device-label">Perangkat Aktif: Web App / Browser</span>
+            </span>
+          </div>
+          <p id="settings-active-device-desc" class="text-[11px] text-slate-500 mt-0.5">Nomor urut mengikuti posisi tampilan dari atas ke bawah. Fitur khusus perangkat lain otomatis dinonaktifkan.</p>
         </div>
         <div class="flex items-center gap-2 shrink-0">
           <button type="button" id="btn-open-settings-log" onclick="openSettingsLogModal()" data-tooltip="Log Perubahan &amp; Konflik Pengaturan" aria-label="Log Perubahan dan Konflik Pengaturan" class="relative h-9 w-9 inline-flex items-center justify-center rounded-xl bg-white hover:bg-slate-50 text-slate-600 hover:text-emerald-700 border border-slate-200 shadow-2xs transition shrink-0">
@@ -3613,15 +3619,18 @@
                 </div>
               </div>
               <div id="gdrive-client-secret-wrap" class="hidden">
-                <label class="font-semibold text-slate-700 block mb-1">Google OAuth Client Secret <span class="font-normal text-slate-400">(khusus Desktop app)</span>:</label>
-                <input type="password" id="gdrive-client-secret" placeholder="GOCSPX-xxxx (disimpan aman via Windows DPAPI)" autocomplete="off" class="w-full h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-blue-500" />
+                <label class="font-semibold text-slate-700 block mb-1">Google OAuth Client Secret <span class="font-normal text-slate-400">(khusus Desktop app · awalan GOCSPX-)</span>:</label>
+                <input type="password" id="gdrive-client-secret" placeholder="GOCSPX-xxxx (BUKAN Client ID! Disimpan via Windows DPAPI)" autocomplete="off" class="w-full h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-blue-500" />
                 <p id="gdrive-client-secret-saved-hint" class="hidden text-[10px] font-semibold text-emerald-700 mt-1">Client Secret sudah tersimpan terenkripsi di Windows DPAPI (kosongkan jika tidak ingin mengubah).</p>
               </div>
               <div id="gdrive-desktop-auth-note" class="hidden sm:col-span-2 p-2.5 rounded-lg bg-white/90 border border-sky-200/80 text-[11px] text-sky-900 leading-relaxed flex items-start gap-2 min-w-0 overflow-hidden">
                 <i data-lucide="monitor" class="w-4 h-4 text-sky-600 shrink-0 mt-0.5"></i>
                 <div class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-                  <span id="gdrive-desktop-auth-title" class="font-bold block">Mode Windows Desktop (Auto-Refresh Latar Belakang)</span>
-                  <span id="gdrive-desktop-auth-desc" class="text-slate-600">Gunakan OAuth 2.0 Client ID bertipe <strong>Desktop app</strong> (isi Client ID + Client Secret di atas) agar refresh token disimpan aman lewat Windows DPAPI dan sinkronisasi tetap berjalan otomatis saat PC menyala dari Sleep/Hibernate di System Tray. Jika memakai tipe Web, tambahkan <code class="font-mono text-[10px] bg-slate-100 px-1 rounded">http://localhost:14200</code> ke Authorized JavaScript origins.</span>
+                  <div class="flex flex-wrap items-center justify-between gap-1.5 mb-0.5">
+                    <span id="gdrive-desktop-auth-title" class="font-bold">Mode Windows Desktop (Auto-Refresh Latar Belakang)</span>
+                    <span id="gdrive-desktop-auth-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0">Belum Dikonfigurasi</span>
+                  </div>
+                  <span id="gdrive-desktop-auth-desc" class="text-slate-600">Salin <strong>Client ID</strong> (<code class="font-mono text-[10px]">...apps.googleusercontent.com</code>) ke kolom Client ID dan <strong>Client secret</strong> (<code class="font-mono text-[10px]">GOCSPX-...</code>) dari OAuth Client bertipe <strong>Desktop app</strong> di Google Cloud Console ke kolom Client Secret agar refresh token disimpan aman lewat Windows DPAPI. Jika memakai tipe Web, tambahkan <code class="font-mono text-[10px] bg-slate-100 px-1 rounded">http://localhost:14200</code> ke Authorized JavaScript origins.</span>
                 </div>
               </div>
               <div>
@@ -3704,7 +3713,7 @@
 
               <div>
                 <label class="font-semibold text-slate-700 block mb-1">Jeda Waktu Auto-Save</label>
-                <select id="fs-delay-select" onchange="updateFsConfig()" class="w-full h-9 border border-slate-300 rounded-lg px-2.5 bg-white font-medium text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500">
+                <select id="fs-delay-select" onchange="updateFsConfig()" class="w-full h-9 border border-slate-300 rounded-lg px-2.5 bg-white font-medium text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-100">
                   <option value="15">15 Detik</option>
                   <option value="30">30 Detik</option>
                   <option value="60">1 Menit</option>
@@ -3721,7 +3730,7 @@
                 <button type="button" onclick="disconnectFsTarget()" id="btn-fs-disconnect" class="hidden h-9 px-3.5 rounded-xl text-xs text-rose-600 hover:text-rose-700 font-semibold border border-rose-200 bg-white hover:bg-rose-50 transition inline-flex items-center gap-1.5 whitespace-nowrap">
                   Putuskan Sambungan
                 </button>
-                <button type="button" onclick="connectFsTarget()" id="btn-fs-connect" class="h-9 px-3.5 rounded-xl text-xs font-semibold text-emerald-700 bg-white hover:bg-emerald-50 border border-emerald-200 shadow-2xs transition inline-flex items-center gap-1.5 whitespace-nowrap">
+                <button type="button" onclick="connectFsTarget()" id="btn-fs-connect" class="h-9 px-3.5 rounded-xl text-xs font-semibold text-emerald-700 bg-white hover:bg-emerald-50 border border-emerald-200 shadow-2xs transition inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                   <i data-lucide="folder-open" class="w-4 h-4"></i> Hubungkan Berkas di File Explorer
                 </button>
               </div>
@@ -3888,7 +3897,7 @@
 
           <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
             <span id="android-version-label" class="h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-mono tabular-nums font-semibold text-slate-700 inline-flex items-center whitespace-nowrap">v1.5.13</span>
-            <button type="button" onclick="NativeBridge?.syncWidgetSnapshotNow()" class="h-9 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold px-3 rounded-xl inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
+            <button type="button" id="btn-android-sync-widget-header" onclick="NativeBridge?.syncWidgetSnapshotNow()" class="h-9 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold px-3 rounded-xl inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed">
               <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
               <span>Sinkron Widget</span>
             </button>
@@ -3911,10 +3920,10 @@
                 </span>
               </div>
               <div class="flex flex-wrap items-center gap-2">
-                <button type="button" id="btn-android-notif-perm" onclick="NativeBridge?.requestAndroidNotificationPermissionUI()" class="hidden h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+                <button type="button" id="btn-android-notif-perm" onclick="NativeBridge?.requestAndroidNotificationPermissionUI()" class="hidden h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                   <i data-lucide="bell-ring" class="w-3.5 h-3.5"></i> Aktifkan Izin Notifikasi
                 </button>
-                <button type="button" onclick="NativeBridge?.syncWidgetSnapshotNow().then((ok) => { if (ok && typeof showAppToast === 'function') showAppToast('Widget Disinkronkan', 'Data Ringkasan, Transaksi & Analisa widget Android diperbarui.', { tone: 'emerald', duration: 3000 }); })" class="h-9 px-3.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+                <button type="button" id="btn-android-sync-widget" onclick="NativeBridge?.syncWidgetSnapshotNow().then((ok) => { if (ok && typeof showAppToast === 'function') showAppToast('Widget Disinkronkan', 'Data Ringkasan, Transaksi & Analisa widget Android diperbarui.', { tone: 'emerald', duration: 3000 }); })" class="h-9 px-3.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                   <i data-lucide="layout-grid" class="w-3.5 h-3.5 text-emerald-600"></i> Perbarui Data Widget
                 </button>
               </div>
@@ -3931,13 +3940,13 @@
               <div class="space-y-2.5">
                 <label for="android-github-repo-input" class="text-[11px] font-semibold text-slate-700 block">Repositori GitHub (format: owner/nama-repo):</label>
                 <div class="flex flex-col sm:flex-row gap-2">
-                  <input type="text" id="android-github-repo-input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="contoh: username/fintrack-app" onchange="saveAndroidRepoSetting()" class="flex-1 h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-emerald-500" />
-                  <button type="button" onclick="saveAndroidRepoSetting(); NativeBridge?.checkAndroidApkUpdate(false, { bypassCooldown: true })" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
+                  <input type="text" id="android-github-repo-input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="contoh: username/fintrack-app" onchange="saveAndroidRepoSetting()" class="flex-1 h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-100" />
+                  <button type="button" id="btn-android-check-update" onclick="saveAndroidRepoSetting(); NativeBridge?.checkAndroidApkUpdate(false, { bypassCooldown: true })" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed">
                     <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Cek Update APK
                   </button>
                 </div>
-                <label for="android-auto-check-update-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
-                  <input type="checkbox" id="android-auto-check-update-chk" onchange="toggleAndroidAutoCheckUpdateSetting(this.checked)" class="m-0 h-4 w-4 rounded accent-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0" />
+                <label id="label-android-auto-check-update" for="android-auto-check-update-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="android-auto-check-update-chk" onchange="toggleAndroidAutoCheckUpdateSetting(this.checked)" class="m-0 h-4 w-4 rounded accent-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed" />
                   <span class="text-[11px] font-semibold text-slate-700 leading-snug">
                     Cek pembaruan versi APK otomatis setiap aplikasi dibuka
                   </span>
@@ -3963,14 +3972,14 @@
                     </div>
                   </div>
                   <div class="flex flex-wrap items-center gap-2">
-                    <button type="button" id="btn-android-apk-inapp" onclick="NativeBridge?.handleInAppApkAction()" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+                    <button type="button" id="btn-android-apk-inapp" onclick="NativeBridge?.handleInAppApkAction()" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                       <i data-lucide="download" class="w-3.5 h-3.5"></i>
                       <span id="android-apk-download-label">Unduh &amp; Pasang APK</span>
                     </button>
-                    <button type="button" id="btn-android-apk-cancel" onclick="NativeBridge?.cancelInAppApkDownload()" class="hidden h-9 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+                    <button type="button" id="btn-android-apk-cancel" onclick="NativeBridge?.cancelInAppApkDownload()" class="hidden h-9 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                       <i data-lucide="x" class="w-3.5 h-3.5"></i> Batal
                     </button>
-                    <button type="button" id="btn-android-apk-perm" onclick="NativeBridge?.openApkInstallPermissionSettings()" class="hidden h-9 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+                    <button type="button" id="btn-android-apk-perm" onclick="NativeBridge?.openApkInstallPermissionSettings()" class="hidden h-9 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                       <i data-lucide="shield-alert" class="w-3.5 h-3.5"></i> Izin Pasang APK
                     </button>
                     <a id="btn-android-apk-download" href="#" target="_blank" rel="noopener noreferrer" class="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
@@ -4021,14 +4030,14 @@
                 </p>
               </div>
               <div class="space-y-2">
-                <label for="desktop-autostart-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
-                  <input type="checkbox" id="desktop-autostart-chk" onchange="DesktopBridge?.handleDesktopAutostartToggle(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0" />
+                <label id="label-desktop-autostart" for="desktop-autostart-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="desktop-autostart-chk" onchange="DesktopBridge?.handleDesktopAutostartToggle(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed" />
                   <span class="text-[11px] font-semibold text-slate-700 leading-snug">
                     Jalankan otomatis saat Windows menyala (mulai tersembunyi di Tray)
                   </span>
                 </label>
-                <label for="desktop-minimize-tray-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
-                  <input type="checkbox" id="desktop-minimize-tray-chk" onchange="DesktopBridge?.handleDesktopMinimizeToTrayToggle(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0" />
+                <label id="label-desktop-minimize-tray" for="desktop-minimize-tray-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="desktop-minimize-tray-chk" onchange="DesktopBridge?.handleDesktopMinimizeToTrayToggle(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed" />
                   <span class="text-[11px] font-semibold text-slate-700 leading-snug">
                     Minimize to Tray saat tombol tutup (X) ditekan
                   </span>
@@ -4058,13 +4067,13 @@
               <div class="space-y-2.5 min-w-0">
                 <label for="desktop-github-repo-input" class="text-[11px] font-semibold text-slate-700 block">Repositori GitHub (format: owner/nama-repo):</label>
                 <div class="flex flex-col sm:flex-row gap-2 min-w-0">
-                  <input type="text" id="desktop-github-repo-input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="contoh: username/fintrack-app" onchange="saveDesktopRepoSetting()" class="flex-1 min-w-0 h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-sky-500" />
-                  <button type="button" onclick="saveDesktopRepoSetting(); DesktopBridge?.checkDesktopGithubRelease(undefined, { bypassCooldown: true })" class="h-9 px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
+                  <input type="text" id="desktop-github-repo-input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="contoh: username/fintrack-app" onchange="saveDesktopRepoSetting()" class="flex-1 min-w-0 h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-100" />
+                  <button type="button" id="btn-desktop-check-update" onclick="saveDesktopRepoSetting(); DesktopBridge?.checkDesktopGithubRelease(undefined, { bypassCooldown: true })" class="h-9 px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed">
                     <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Cek Update
                   </button>
                 </div>
-                <label for="desktop-auto-check-update-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
-                  <input type="checkbox" id="desktop-auto-check-update-chk" onchange="toggleDesktopAutoCheckUpdateSetting(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0" />
+                <label id="label-desktop-auto-check-update" for="desktop-auto-check-update-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="desktop-auto-check-update-chk" onchange="toggleDesktopAutoCheckUpdateSetting(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed" />
                   <span class="text-[11px] font-semibold text-slate-700 leading-snug">
                     Cek pembaruan Windows otomatis setiap aplikasi dibuka
                   </span>

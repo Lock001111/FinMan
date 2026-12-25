@@ -325,6 +325,22 @@ async function fetchAppVersionFromSW(options = {}) {
     return installedVer;
   }
 
+  // Di Windows Desktop (Tauri) tidak memakai sw.js web; pembaruan installer (.exe/.msi) dicek via GitHub Releases
+  if (isRunningTauriDesktop()) {
+    try {
+      if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.getDesktopInfo === 'function') {
+        const dInfo = await DesktopBridge.getDesktopInfo();
+        const dVer = dInfo?.version ? `v${String(dInfo.version).replace(/^v/i, '')}` : '';
+        if (dVer) {
+          setText('app-installed-version', dVer);
+          setText('desktop-version-label', dVer);
+          return dVer;
+        }
+      }
+    } catch (_) {}
+    return installedVer;
+  }
+
   if (activeSwVersionCheckPromise) {
     return activeSwVersionCheckPromise;
   }
@@ -444,7 +460,7 @@ document.addEventListener('visibilitychange', async () => {
       } else if (typeof isCloudAuthSessionActive === 'function' ? isCloudAuthSessionActive() : isGdriveSessionActive()) {
         try { await autoPullFromCloud(); } catch (_) {}
       }
-      if (!isRunningNativeAndroid()) {
+      if (!isRunningNativeAndroid() && !isRunningTauriDesktop()) {
         const nowMs = Date.now();
         if (nowMs - lastSwVersionCheckAt > 60 * 1000) {
           lastSwVersionCheckAt = nowMs;

@@ -389,6 +389,18 @@
     const fromTray = Boolean(options && options.fromTray);
     const bypassCooldown = Boolean(options && options.bypassCooldown);
 
+    if (!isTauriDesktopRuntime()) {
+      const profile = typeof getFinTrackRuntimeProfile === 'function'
+        ? getFinTrackRuntimeProfile()
+        : { label: 'perangkat ini' };
+      const msg = `Pembaruan installer Windows (.exe/.msi) dinonaktifkan karena Anda membuka dari ${profile.label}.`;
+      updateLocalProgressState({ status: 'idle', message: msg, error: '' });
+      if (!silent && typeof showAppAlert === 'function') {
+        showAppAlert(msg, 'Khusus Windows Desktop');
+      }
+      return null;
+    }
+
     if (!repo || !repo.includes('/')) {
       const errMsg = 'Isi nama repositori GitHub dengan format owner/nama-repo terlebih dahulu.';
       updateLocalProgressState({ status: 'error', message: '', error: errMsg });
@@ -582,6 +594,14 @@
   function renderDesktopStatusLine() {
     const statusEl = document.getElementById('desktop-update-status-text');
     if (!statusEl) return;
+    if (!isTauriDesktopRuntime()) {
+      const profile = typeof getFinTrackRuntimeProfile === 'function'
+        ? getFinTrackRuntimeProfile()
+        : { label: 'Web App / Browser' };
+      statusEl.className = 'text-[11px] font-medium text-slate-500 leading-relaxed min-w-0 flex-1 break-words [overflow-wrap:anywhere]';
+      statusEl.textContent = `Fitur Windows Desktop & pembaruan installer (.exe/.msi) dinonaktifkan karena Anda membuka dari ${profile.label}.`;
+      return;
+    }
     const st = lastUpdateState;
     if (st.status === 'error' && st.error) {
       statusEl.className = 'text-[11px] font-medium text-rose-700 leading-relaxed min-w-0 flex-1 break-words [overflow-wrap:anywhere]';
@@ -606,15 +626,22 @@
     if (!card) return;
 
     const isDesktop = isTauriDesktopRuntime();
+    const profile = typeof getFinTrackRuntimeProfile === 'function'
+      ? getFinTrackRuntimeProfile()
+      : { label: 'Web App / Browser', shortLabel: 'Web / Browser' };
     const envBadge = document.getElementById('desktop-env-badge');
     const verBadge = document.getElementById('desktop-version-label');
     const autoStartChk = document.getElementById('desktop-autostart-chk');
     const minTrayChk = document.getElementById('desktop-minimize-tray-chk');
     const autoCheckChk = document.getElementById('desktop-auto-check-update-chk');
     const repoInp = document.getElementById('desktop-github-repo-input');
+    const btnCheckUpdate = document.getElementById('btn-desktop-check-update');
     const runAdminBtn = document.getElementById('btn-desktop-settings-admin');
     const testToastBtn = document.getElementById('btn-desktop-test-toast');
     const gdriveDesktopNote = document.getElementById('gdrive-desktop-auth-note');
+    const labelAutostart = document.getElementById('label-desktop-autostart');
+    const labelMinTray = document.getElementById('label-desktop-minimize-tray');
+    const labelAutoCheck = document.getElementById('label-desktop-auto-check-update');
 
     if (repoInp && document.activeElement !== repoInp) {
       repoInp.value = getDesktopRepoSlug();
@@ -627,11 +654,23 @@
     }
 
     if (envBadge) {
-      envBadge.textContent = isDesktop ? 'Windows Desktop Aktif' : 'Khusus Windows Desktop';
+      envBadge.textContent = isDesktop
+        ? 'Windows Desktop Aktif'
+        : `Khusus Windows Desktop · Aktif: ${profile.shortLabel}`;
       envBadge.className = isDesktop
         ? 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap shrink-0'
         : 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0';
     }
+
+    [repoInp, btnCheckUpdate, autoCheckChk, runAdminBtn, testToastBtn].forEach((el) => {
+      if (el) el.disabled = !isDesktop;
+    });
+    [labelAutostart, labelMinTray, labelAutoCheck].forEach((lbl) => {
+      if (!lbl) return;
+      lbl.classList.toggle('opacity-60', !isDesktop);
+      lbl.classList.toggle('cursor-not-allowed', !isDesktop);
+      lbl.classList.toggle('cursor-pointer', isDesktop);
+    });
 
     if (isDesktop) {
       const info = await getDesktopInfo();
@@ -644,8 +683,6 @@
         minTrayChk.disabled = false;
         minTrayChk.checked = Boolean(info.minimizeToTray);
       }
-      if (runAdminBtn) runAdminBtn.disabled = false;
-      if (testToastBtn) testToastBtn.disabled = false;
     } else {
       if (verBadge) verBadge.textContent = getInstalledVersionFallback();
       if (autoStartChk) {
@@ -656,11 +693,12 @@
         minTrayChk.checked = false;
         minTrayChk.disabled = true;
       }
-      if (runAdminBtn) runAdminBtn.disabled = true;
-      if (testToastBtn) testToastBtn.disabled = true;
     }
 
     renderDesktopStatusLine();
+    if (typeof renderSettingsDeviceIndicator === 'function') {
+      renderSettingsDeviceIndicator();
+    }
   }
 
   function escapeReleaseHtml(text) {
@@ -1636,6 +1674,9 @@
     }
 
     renderDesktopSettingsUI();
+    if (typeof updateGdriveStatusUI === 'function' && typeof isCloudAuthSessionActive === 'function') {
+      updateGdriveStatusUI(isCloudAuthSessionActive());
+    }
 
     if (isAutoDesktopUpdateCheckEnabled() && getDesktopRepoSlug()) {
       setTimeout(() => {

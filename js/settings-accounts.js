@@ -743,6 +743,7 @@ function renderSettings() {
   if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
   renderCustomParameters();
   if (typeof renderCustomPaydaySettingsUI === 'function') renderCustomPaydaySettingsUI();
+  if (typeof renderSettingsDeviceIndicator === 'function') renderSettingsDeviceIndicator();
   renderBackupSettingsView();
   if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.renderAndroidNativeSettingsUI === 'function') {
     NativeBridge.renderAndroidNativeSettingsUI();
@@ -752,6 +753,40 @@ function renderSettings() {
   }
   if (typeof updateSettingsLogBadge === 'function') updateSettingsLogBadge();
   lucide.createIcons();
+}
+
+function renderSettingsDeviceIndicator() {
+  const pill = document.getElementById('settings-active-device-indicator');
+  const labelEl = document.getElementById('settings-active-device-label');
+  const descEl = document.getElementById('settings-active-device-desc');
+  const iconEl = document.getElementById('settings-active-device-icon');
+  if (!pill || !labelEl) return;
+
+  const profile = typeof getFinTrackRuntimeProfile === 'function'
+    ? getFinTrackRuntimeProfile()
+    : {
+        platform: 'web',
+        label: 'Web App / Browser',
+        badgeTone: 'indigo',
+        icon: 'globe',
+        detail: 'Nomor urut mengikuti posisi tampilan dari atas ke bawah. Fitur khusus perangkat lain otomatis dinonaktifkan.'
+      };
+
+  const toneClassMap = {
+    emerald: 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap shrink-0',
+    sky: 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-50 text-sky-800 border border-sky-200 whitespace-nowrap shrink-0',
+    indigo: 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap shrink-0'
+  };
+
+  pill.className = toneClassMap[profile.badgeTone] || toneClassMap.indigo;
+  labelEl.textContent = `Perangkat Aktif: ${profile.label}`;
+  if (descEl && profile.detail) {
+    descEl.textContent = `Nomor urut mengikuti posisi tampilan dari atas ke bawah. ${profile.detail}`;
+  }
+  if (iconEl) {
+    iconEl.setAttribute('data-lucide', profile.icon || 'globe');
+    if (typeof lucide !== 'undefined') lucide.createIcons({ root: pill });
+  }
 }
 
 // ==================== JADWAL GAJIAN / SIKLUS TUTUP BUKU KUSTOM ====================

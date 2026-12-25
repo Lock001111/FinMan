@@ -267,3 +267,74 @@ test('System audit safeguards: SW precache, sync modal flush, single desktop ref
   assert.ok(!notifHelper.includes('WidgetDataStore.setLaunchTab(context, launchTab)'), 'Posting notifications must not overwrite launcher launchTab before user tap');
 });
 
+test('Desktop OAuth secret validation, DPAPI connection indicator, and automatic device detection/disabling', () => {
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const coreHelpers = fs.readFileSync(path.join(rootDir, 'js', 'core-helpers.js'), 'utf8');
+  const cloudSync = fs.readFileSync(path.join(rootDir, 'js', 'cloud-sync.js'), 'utf8');
+  const nativeBridge = fs.readFileSync(path.join(rootDir, 'js', 'native-bridge.js'), 'utf8');
+  const desktopBridge = fs.readFileSync(path.join(rootDir, 'js', 'desktop-bridge.js'), 'utf8');
+  const settingsAccounts = fs.readFileSync(path.join(rootDir, 'js', 'settings-accounts.js'), 'utf8');
+  const pwaNumpad = fs.readFileSync(path.join(rootDir, 'js', 'pwa-numpad.js'), 'utf8');
+
+  assert.ok(html.includes('id="gdrive-desktop-auth-badge"'), 'index.html must include gdrive-desktop-auth-badge indicator');
+  assert.ok(html.includes('id="settings-active-device-indicator"'), 'index.html must include settings-active-device-indicator badge');
+  assert.ok(html.includes('id="btn-android-sync-widget-header"') && html.includes('id="btn-android-sync-widget"') && html.includes('id="btn-android-check-update"'), 'Android settings buttons must have stable IDs');
+  assert.ok(html.includes('id="btn-desktop-check-update"'), 'Desktop update check button must have stable ID');
+
+  assert.ok(cloudSync.includes('Terkoneksi · DPAPI Tray Aktif') && cloudSync.includes('Terhubung · Tray Auto-Sync'), 'cloud-sync.js must show unambiguous DPAPI tray connection indicators');
+  assert.ok(settingsAccounts.includes('function renderSettingsDeviceIndicator()'), 'settings-accounts.js must render active device indicator');
+  assert.ok(nativeBridge.includes('el.disabled = !native'), 'native-bridge.js must disable all Android settings controls when not on Android APK');
+  assert.ok(desktopBridge.includes('el.disabled = !isDesktop'), 'desktop-bridge.js must disable all Windows Desktop settings controls when not on Windows Desktop');
+  assert.ok(pwaNumpad.includes('if (isRunningTauriDesktop())') && pwaNumpad.includes('!isRunningNativeAndroid() && !isRunningTauriDesktop()'), 'pwa-numpad.js must skip web Service Worker update checks on Tauri Windows Desktop');
+
+  // Execute validateDesktopOAuthCredentials in VM
+  const valMatch = cloudSync.match(/function validateDesktopOAuthCredentials\([\s\S]*?\n\}/);
+  assert.ok(valMatch, 'validateDesktopOAuthCredentials must exist in cloud-sync.js');
+  const csCtx = vm.createContext({});
+  vm.runInContext(valMatch[0], csCtx);
+  const clientIdAsSecret = csCtx.validateDesktopOAuthCredentials('12345.apps.googleusercontent.com', '12345.apps.googleusercontent.com');
+  assert.equal(clientIdAsSecret.ok, false, 'Must reject Client ID pasted into Client Secret');
+  const otherClientIdAsSecret = csCtx.validateDesktopOAuthCredentials('12345.apps.googleusercontent.com', '99999.apps.googleusercontent.com');
+  assert.equal(otherClientIdAsSecret.ok, false, 'Must reject any .apps.googleusercontent.com value in Client Secret');
+  const swappedId = csCtx.validateDesktopOAuthCredentials('GOCSPX-abc123', 'GOCSPX-abc123');
+  assert.equal(swappedId.ok, false, 'Must reject GOCSPX secret pasted into Client ID');
+  const validPair = csCtx.validateDesktopOAuthCredentials('12345.apps.googleusercontent.com', 'GOCSPX-real-secret');
+  assert.equal(validPair.ok, true, 'Must accept valid Desktop Client ID and GOCSPX Client Secret');
+
+  // Execute getFinTrackRuntimeProfile in VM across Web, Android, and Windows Desktop
+  const rtMatch = coreHelpers.match(/function getFinTrackRuntimeProfile\(\) \{[\s\S]*?\n\}/);
+  assert.ok(rtMatch, 'getFinTrackRuntimeProfile must exist in core-helpers.js');
+
+  const webCtx = vm.createContext({
+    navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0', platform: 'Win32' },
+    window: { matchMedia: () => ({ matches: false }) }
+  });
+  vm.runInContext(rtMatch[0], webCtx);
+  const webProf = webCtx.getFinTrackRuntimeProfile();
+  assert.equal(webProf.platform, 'web');
+  assert.equal(webProf.hostOsHint, 'Windows');
+
+  const androidCtx = vm.createContext({
+    NativeBridge: { isAndroidNative: () => true },
+    DesktopBridge: { isTauriDesktopRuntime: () => false },
+    navigator: { userAgent: 'Android', platform: 'Linux armv8l' },
+    window: {}
+  });
+  vm.runInContext(rtMatch[0], androidCtx);
+  const androidProf = androidCtx.getFinTrackRuntimeProfile();
+  assert.equal(androidProf.platform, 'android');
+  assert.equal(androidProf.isAndroid, true);
+
+  const winCtx = vm.createContext({
+    NativeBridge: { isAndroidNative: () => false },
+    DesktopBridge: { isTauriDesktopRuntime: () => true },
+    navigator: { userAgent: 'Mozilla/5.0 Windows NT 10.0', platform: 'Win32' },
+    window: {}
+  });
+  vm.runInContext(rtMatch[0], winCtx);
+  const winProf = winCtx.getFinTrackRuntimeProfile();
+  assert.equal(winProf.platform, 'windows');
+  assert.equal(winProf.isWindows, true);
+});
+
+

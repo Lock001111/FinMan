@@ -1748,3 +1748,84 @@ function handleFocusTrendLegendLeave(e, legendItem, legend) {
     legend.chart.canvas.style.cursor = 'default';
   }
 }
+
+// ==================== DETEKSI PERANGKAT / PLATFORM AKTIF ====================
+function getFinTrackRuntimeProfile() {
+  const isAndroid = (typeof NativeBridge !== 'undefined'
+    && typeof NativeBridge.isAndroidNative === 'function'
+    && NativeBridge.isAndroidNative());
+  const isWindows = !isAndroid && (
+    (typeof DesktopBridge !== 'undefined'
+      && typeof DesktopBridge.isTauriDesktopRuntime === 'function'
+      && DesktopBridge.isTauriDesktopRuntime())
+    || (typeof isTauriDesktopRuntime === 'function' && isTauriDesktopRuntime())
+  );
+  const isWeb = !isAndroid && !isWindows;
+
+  const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
+  const platformStr = typeof navigator !== 'undefined' ? String(navigator.platform || '') : '';
+  const isStandalonePwa = typeof window !== 'undefined' && Boolean(
+    (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches)
+    || window.navigator?.standalone === true
+  );
+  const supportsFsPicker = isAndroid || (typeof window !== 'undefined' && 'showSaveFilePicker' in window);
+
+  let hostOsHint = '';
+  if (/android/i.test(ua)) hostOsHint = 'Android';
+  else if (/win/i.test(platformStr) || /windows/i.test(ua)) hostOsHint = 'Windows';
+  else if (/mac/i.test(platformStr) || /macintosh|mac os/i.test(ua)) hostOsHint = 'macOS';
+  else if (/iphone|ipad|ipod/i.test(ua)) hostOsHint = 'iOS';
+  else if (/linux/i.test(platformStr) || /linux/i.test(ua)) hostOsHint = 'Linux';
+
+  if (isAndroid) {
+    return {
+      platform: 'android',
+      label: 'Aplikasi Android (APK)',
+      shortLabel: 'Android APK',
+      badgeTone: 'emerald',
+      icon: 'smartphone',
+      detail: 'Notifikasi native, widget layar utama, dan pembaruan APK GitHub aktif untuk perangkat ini.',
+      isAndroid: true,
+      isWindows: false,
+      isWeb: false,
+      isStandalonePwa: false,
+      supportsFsPicker: true,
+      hostOsHint: 'Android'
+    };
+  }
+
+  if (isWindows) {
+    return {
+      platform: 'windows',
+      label: 'Aplikasi Windows Desktop',
+      shortLabel: 'Windows Desktop',
+      badgeTone: 'sky',
+      icon: 'monitor',
+      detail: 'System Tray, autostart, toast Windows, OAuth DPAPI, dan pembaruan installer (.exe/.msi) aktif untuk perangkat ini.',
+      isAndroid: false,
+      isWindows: true,
+      isWeb: false,
+      isStandalonePwa: false,
+      supportsFsPicker,
+      hostOsHint: 'Windows'
+    };
+  }
+
+  return {
+    platform: 'web',
+    label: isStandalonePwa
+      ? `Web App / PWA Terpasang${hostOsHint ? ` (${hostOsHint})` : ''}`
+      : `Web App / Browser${hostOsHint ? ` (${hostOsHint})` : ''}`,
+    shortLabel: isStandalonePwa ? 'PWA Terpasang' : 'Web Browser',
+    badgeTone: 'indigo',
+    icon: 'globe',
+    detail: 'Pembaruan otomatis memakai Web App / Service Worker; tombol khusus Android APK & Windows Desktop dinonaktifkan.',
+    isAndroid: false,
+    isWindows: false,
+    isWeb: true,
+    isStandalonePwa,
+    supportsFsPicker,
+    hostOsHint
+  };
+}
+

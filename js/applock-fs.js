@@ -543,13 +543,32 @@ function updateFsStatusUI(isGranted) {
   const badge = document.getElementById('fs-status-badge');
   const btnDisconnect = document.getElementById('btn-fs-disconnect');
   const btnConnect = document.getElementById('btn-fs-connect');
+  const delaySelect = document.getElementById('fs-delay-select');
   const targetDisp = document.getElementById('fs-target-display');
   const syncLabel = document.getElementById('fs-last-sync-label');
 
   const isNative = typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative();
+  const isFsSupported = isNative || (typeof window !== 'undefined' && 'showSaveFilePicker' in window);
   const targetName = fsFileHandle?.name || fsBackupConfig.fileName || (isNative ? 'Documents/FinTrack/autobackup_keuangan.backup' : 'autobackup_keuangan.backup');
 
-  if ((isNative || fsFileHandle) && fsBackupConfig.enabled) {
+  if (btnConnect) btnConnect.disabled = !isFsSupported;
+  if (delaySelect) delaySelect.disabled = !isFsSupported;
+
+  if (!isFsSupported) {
+    if (targetDisp) {
+      targetDisp.textContent = '(Browser ini tidak mendukung File System Access API)';
+      targetDisp.classList.add('text-slate-400');
+      targetDisp.classList.remove('text-emerald-700', 'font-bold');
+    }
+    if (badge) {
+      badge.textContent = 'Tidak Didukung Browser Ini';
+      badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500 border border-slate-300 shrink-0';
+    }
+    if (btnDisconnect) btnDisconnect.classList.add('hidden');
+    if (btnConnect) {
+      btnConnect.innerHTML = `<i data-lucide="folder-open" class="w-4 h-4"></i> Tidak Didukung di Browser Ini`;
+    }
+  } else if ((isNative || fsFileHandle) && fsBackupConfig.enabled) {
     if (targetDisp) {
       targetDisp.textContent = isNative ? `📱 ${targetName}` : `📁 File Explorer: ${targetName}`;
       targetDisp.classList.remove('text-slate-400');
