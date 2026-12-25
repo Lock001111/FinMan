@@ -423,7 +423,7 @@ async function confirmExitApp() {
 }
 
 // Pemicu saat aplikasi diminimalkan / layar dimatikan / tab dibuka kembali (HP & PC)
-document.addEventListener('visibilitychange', () => {
+document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') {
     // Saat aplikasi ditinggalkan/ditutup ke latar belakang: langsung unggah jika ada pending
     flushPendingCloudPush();
@@ -440,9 +440,9 @@ document.addEventListener('visibilitychange', () => {
     }
     if (navigator.onLine) {
       if (typeof handleAppReturnCloudSync === 'function') {
-        handleAppReturnCloudSync('visibility');
+        try { await handleAppReturnCloudSync('visibility'); } catch (_) {}
       } else if (typeof isCloudAuthSessionActive === 'function' ? isCloudAuthSessionActive() : isGdriveSessionActive()) {
-        autoPullFromCloud();
+        try { await autoPullFromCloud(); } catch (_) {}
       }
       if (!isRunningNativeAndroid()) {
         const nowMs = Date.now();
@@ -458,7 +458,8 @@ document.addEventListener('visibilitychange', () => {
         }
       }
     }
-    if (typeof checkDueRecurringNotifications === 'function') {
+    if (typeof checkDueRecurringNotifications === 'function'
+      && (typeof isDailySyncBlockedForNotifications !== 'function' || !isDailySyncBlockedForNotifications())) {
       checkDueRecurringNotifications();
     }
   }

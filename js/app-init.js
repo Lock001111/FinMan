@@ -119,7 +119,10 @@ window.addEventListener('DOMContentLoaded', async () => {
   }
 
   if (typeof ensureDailySyncBeforeReady === 'function') {
-    ensureDailySyncBeforeReady({ reason: 'startup' });
+    ensureDailySyncBeforeReady({
+      reason: 'startup',
+      silentIfFallbackAlreadyShown: typeof isAppVisiblyOpenForDailySync === 'function' ? !isAppVisiblyOpenForDailySync() : false
+    });
   } else {
     checkDueRecurringNotifications();
     if (typeof checkWeeklyReconcileNotification === 'function') {
@@ -130,7 +133,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
   }
   // Periksa notifikasi tagihan & rekonsiliasi mingguan setiap 30 menit (tetap menghormati gerbang sinkronisasi harian)
-  setInterval(() => {
+  setInterval(async () => {
     if (typeof isTodayDailySyncDone === 'function' && typeof isCloudSyncConfiguredForDailyGate === 'function'
       && isCloudSyncConfiguredForDailyGate() && !isTodayDailySyncDone()
       && typeof ensureDailySyncBeforeReady === 'function') {
@@ -138,6 +141,9 @@ window.addEventListener('DOMContentLoaded', async () => {
         reason: 'periodic_day_check',
         silentIfFallbackAlreadyShown: typeof isAppVisiblyOpenForDailySync === 'function' ? !isAppVisiblyOpenForDailySync() : false
       });
+      return;
+    }
+    if (typeof isDailySyncBlockedForNotifications === 'function' && isDailySyncBlockedForNotifications()) {
       return;
     }
     checkDueRecurringNotifications();
@@ -181,14 +187,25 @@ window.addEventListener('DOMContentLoaded', async () => {
     if (typeof getGdrivePin !== 'function' || !getGdrivePin()) return;
     if (typeof isSyncConflictLocked !== 'undefined' && isSyncConflictLocked) return;
     if (typeof hasPendingCloudChanges === 'function' && hasPendingCloudChanges()) return;
-    if (typeof autoPullFromCloud === 'function') {
-      await autoPullFromCloud(false, 0, { silent: true });
+    if (typeof isTodayDailySyncDone === 'function' && !isTodayDailySyncDone()) {
+      if (typeof ensureDailySyncBeforeReady === 'function') {
+        await ensureDailySyncBeforeReady({ reason: 'tray_periodic_sync', silentIfFallbackAlreadyShown: true });
+      }
+      return;
     }
+    let pullOk = true;
+    if (typeof autoPullFromCloud === 'function') {
+      pullOk = await autoPullFromCloud(false, 0, { silent: true });
+    }
+    if (!pullOk && typeof lastAutoPullOutcome !== 'undefined' && (lastAutoPullOutcome === 'offline' || lastAutoPullOutcome === 'network_error')) {
+      return;
+    }
+    if (typeof isDailySyncBlockedForNotifications === 'function' && isDailySyncBlockedForNotifications()) return;
     if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
     if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
   }, 5 * 60 * 1000);
 
-  document.addEventListener('visibilitychange', () => {
+  document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState === 'visible') {
       if (typeof isTodayDailySyncDone === 'function' && typeof isCloudSyncConfiguredForDailyGate === 'function'
         && isCloudSyncConfiguredForDailyGate() && !isTodayDailySyncDone()
@@ -196,6 +213,10 @@ window.addEventListener('DOMContentLoaded', async () => {
         ensureDailySyncBeforeReady({ reason: 'visibility' });
         return;
       }
+      if (typeof activeAutoPullPromise !== 'undefined' && activeAutoPullPromise) {
+        try { await activeAutoPullPromise; } catch (_) {}
+      }
+      if (typeof isDailySyncBlockedForNotifications === 'function' && isDailySyncBlockedForNotifications()) return;
       checkDueRecurringNotifications();
       if (typeof checkWeeklyReconcileNotification === 'function') {
         checkWeeklyReconcileNotification();

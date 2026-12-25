@@ -3028,7 +3028,7 @@ const DAILY_SYNC_MAX_RETRIES = 5;
 const DAILY_SYNC_RETRY_DELAY_MS = 5000;
 
 const dailySyncState = {
-  status: 'idle', // idle | syncing | retrying | needs_oauth_gesture | offline_fallback | done
+  status: 'idle', // idle | syncing | retrying | waiting_for_network | needs_oauth_gesture | offline_fallback | done
   dateStr: '',
   attempt: 0,
   maxAttempts: DAILY_SYNC_MAX_RETRIES,
@@ -3047,6 +3047,9 @@ let desktopMainWindowVisible = true;
 let lastDailyHeartbeatMs = Date.now();
 let lastDailyHeartbeatDate = (typeof getLocalDateStr === 'function') ? getLocalDateStr() : '';
 let dailyHeartbeatInstalled = false;
+let trayNetworkSyncRetryTimer = null;
+let trayNetworkSyncRetryCount = 0;
+let postWakeTraySyncPending = false;
 
 function getTodayDateStrSafe() {
   if (typeof getLocalDateStr === 'function') return getLocalDateStr();
@@ -3090,10 +3093,29 @@ function isDailySyncPending() {
   }
 }
 
+function clearTrayNetworkSyncRetry() {
+  if (trayNetworkSyncRetryTimer) {
+    clearTimeout(trayNetworkSyncRetryTimer);
+    trayNetworkSyncRetryTimer = null;
+  }
+  trayNetworkSyncRetryCount = 0;
+}
+
 function setDesktopMainWindowVisible(visible) {
   desktopMainWindowVisible = Boolean(visible);
-  if (desktopMainWindowVisible && ['syncing', 'retrying', 'needs_oauth_gesture'].includes(dailySyncState.status)) {
-    dailySyncState.silentBackground = false;
+  if (desktopMainWindowVisible) {
+    if (['syncing', 'retrying', 'needs_oauth_gesture'].includes(dailySyncState.status)) {
+      dailySyncState.silentBackground = false;
+    }
+    if (dailySyncState.status === 'waiting_for_network') {
+      clearTrayNetworkSyncRetry();
+      ensureDailySyncBeforeReady({ reason: 'window_opened', silentIfFallbackAlreadyShown: false });
+      return;
+    }
+    if (postWakeTraySyncPending) {
+      postWakeTraySyncPending = false;
+      clearTrayNetworkSyncRetry();
+    }
   }
   updateDailySyncOverlayUI();
 }
@@ -3113,13 +3135,16 @@ function isAppVisiblyOpenForDailySync() {
 function isDailySyncBlockedForNotifications() {
   if (isTrayPopupContext()) return false;
   if (!isCloudSyncConfiguredForDailyGate()) return false;
+  if (postWakeTraySyncPending && !isAppVisiblyOpenForDailySync()) return true;
   const todayStr = getTodayDateStrSafe();
   if (isTodayDailySyncDone(todayStr)) return false;
+  if (!isAppVisiblyOpenForDailySync() && dailySyncState.status === 'waiting_for_network') return true;
   if (dailySyncHasCompletedNotificationsForDate === todayStr) return false;
   return Boolean(
     activeDailySyncPromise ||
     dailySyncState.status === 'syncing' ||
     dailySyncState.status === 'retrying' ||
+    dailySyncState.status === 'waiting_for_network' ||
     dailySyncState.status === 'needs_oauth_gesture'
   );
 }
@@ -3336,6 +3361,8 @@ async function attemptSingleDailySync(options = {}) {
 }
 
 function finalizeDailySyncSuccess(todayStr, mode = 'synced') {
+  clearTrayNetworkSyncRetry();
+  postWakeTraySyncPending = false;
   try {
     localStorage.setItem(DAILY_SYNC_DATE_KEY, todayStr);
     localStorage.removeItem(DAILY_SYNC_PENDING_KEY);
@@ -3360,7 +3387,122 @@ function finalizeDailySyncSuccess(todayStr, mode = 'synced') {
   runPostDailySyncNotifications(mode);
 }
 
+function scheduleTrayNetworkSyncRetry() {
+  if (isTrayPopupContext()) return;
+  if (!isCloudSyncConfiguredForDailyGate()) {
+    clearTrayNetworkSyncRetry();
+    postWakeTraySyncPending = false;
+    return;
+  }
+  if (isAppVisiblyOpenForDailySync()) return;
+  if (trayNetworkSyncRetryTimer) return;
+
+  const delayMs = trayNetworkSyncRetryCount < 8
+    ? 15000
+    : (trayNetworkSyncRetryCount < 20 ? 30000 : 60000);
+
+  trayNetworkSyncRetryTimer = setTimeout(async () => {
+    trayNetworkSyncRetryTimer = null;
+    if (isTrayPopupContext() || !isCloudSyncConfiguredForDailyGate()) {
+      postWakeTraySyncPending = false;
+      clearTrayNetworkSyncRetry();
+      return;
+    }
+    if (isAppVisiblyOpenForDailySync()) {
+      if (dailySyncState.status === 'waiting_for_network') {
+        ensureDailySyncBeforeReady({ reason: 'window_opened', silentIfFallbackAlreadyShown: false });
+      }
+      return;
+    }
+
+    const todayStr = getTodayDateStrSafe();
+    const needsDaily = !isTodayDailySyncDone(todayStr) || isDailySyncPending();
+    if (!needsDaily && !postWakeTraySyncPending) {
+      clearTrayNetworkSyncRetry();
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      trayNetworkSyncRetryCount++;
+      scheduleTrayNetworkSyncRetry();
+      return;
+    }
+
+    if (activeDailySyncPromise) {
+      scheduleTrayNetworkSyncRetry();
+      return;
+    }
+
+    if (needsDaily) {
+      const attemptRes = await attemptSingleDailySync({ fromUserGesture: false });
+      if (attemptRes.ok) {
+        finalizeDailySyncSuccess(todayStr, attemptRes.mode || 'synced');
+        return;
+      }
+      if (attemptRes.reason === 'needs_oauth_gesture') {
+        dailySyncState.status = 'needs_oauth_gesture';
+        dailySyncState.lastError = attemptRes.error || '';
+        updateDailySyncOverlayUI();
+        broadcastDailySyncStateSafe();
+        clearTrayNetworkSyncRetry();
+        return;
+      }
+      if (attemptRes.reason === 'pin_error' || attemptRes.reason === 'auth_error') {
+        postWakeTraySyncPending = false;
+        clearTrayNetworkSyncRetry();
+        return;
+      }
+      trayNetworkSyncRetryCount++;
+      scheduleTrayNetworkSyncRetry();
+      return;
+    }
+
+    if (postWakeTraySyncPending) {
+      if (isSyncConflictLocked || hasPendingCloudChanges()) {
+        postWakeTraySyncPending = false;
+        clearTrayNetworkSyncRetry();
+        return;
+      }
+      const pulled = await autoPullFromCloud(false, 0, { silent: true });
+      if (pulled) {
+        postWakeTraySyncPending = false;
+        clearTrayNetworkSyncRetry();
+        await runPostDailySyncNotifications('wake_synced');
+        return;
+      }
+      if (isSyncConflictLocked || ['conflict', 'pin_error', 'auth_error', 'no_session'].includes(lastAutoPullOutcome)) {
+        postWakeTraySyncPending = false;
+        clearTrayNetworkSyncRetry();
+        return;
+      }
+      trayNetworkSyncRetryCount++;
+      scheduleTrayNetworkSyncRetry();
+    }
+  }, delayMs);
+}
+
+function enterTrayWaitForNetworkDailySync(todayStr, reasonMsg = '') {
+  try {
+    localStorage.setItem(DAILY_SYNC_PENDING_KEY, 'true');
+  } catch (_) {}
+  dailySyncState.status = 'waiting_for_network';
+  dailySyncState.dateStr = todayStr;
+  dailySyncState.countdownSec = 0;
+  dailySyncState.lastError = String(reasonMsg || 'Menunggu koneksi internet...');
+  dailySyncState.silentBackground = true;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    setSyncBadge('offline');
+  } else {
+    setSyncBadge('waiting', 'Menunggu Internet...');
+  }
+  updateDailySyncOverlayUI();
+  broadcastDailySyncStateSafe();
+  scheduleTrayNetworkSyncRetry();
+}
+
 function finalizeDailySyncOfflineFallback(todayStr, reasonMsg = '', options = {}) {
+  clearTrayNetworkSyncRetry();
+  postWakeTraySyncPending = false;
   const silent = Boolean(options.silent) || !isAppVisiblyOpenForDailySync();
   try {
     localStorage.setItem(DAILY_SYNC_PENDING_KEY, 'true');
@@ -3385,6 +3527,7 @@ function finalizeDailySyncOfflineFallback(todayStr, reasonMsg = '', options = {}
 
 async function ensureDailySyncBeforeReady(options = {}) {
   if (isTrayPopupContext()) return { ok: true, mode: 'tray_popup' };
+  clearTrayNetworkSyncRetry();
 
   const todayStr = getTodayDateStrSafe();
   const force = Boolean(options.force);
@@ -3507,6 +3650,13 @@ async function ensureDailySyncBeforeReady(options = {}) {
         }
       }
 
+      if (!isAppVisiblyOpenForDailySync()
+        && isCloudSyncConfiguredForDailyGate()
+        && (attemptRes.reason === 'offline' || attemptRes.reason === 'network_error')) {
+        enterTrayWaitForNetworkDailySync(todayStr, attemptRes.error || 'Menunggu koneksi internet...');
+        return { ok: false, mode: 'waiting_for_network', reason: attemptRes.reason || 'offline' };
+      }
+
       finalizeDailySyncOfflineFallback(todayStr, attemptRes.error || 'Koneksi internet tidak tersedia.', {
         silent: silentBackground
       });
@@ -3578,16 +3728,40 @@ async function handleSystemWakeOrDayRollover(reason = 'wake') {
   }
 
   // Pada Windows Desktop Native OAuth, setiap PC bangun dari sleep/hibernate atau pergantian jam
-  // tetap lakukan pull senyap + cek ulang notifikasi tagihan meski sinkronisasi harian sudah selesai.
+  // tarik data terbaru secara senyap dan tunda notifikasi bila berada di System Tray hingga internet siap.
   if (isDesktopNativeCloudAuth()
-    && (typeof navigator === 'undefined' || navigator.onLine !== false)
     && (typeof isSyncConflictLocked === 'undefined' || !isSyncConflictLocked)
     && (typeof hasPendingCloudChanges !== 'function' || !hasPendingCloudChanges())) {
+    const inTray = !isAppVisiblyOpenForDailySync();
+    if (inTray) {
+      postWakeTraySyncPending = true;
+      clearTrayNetworkSyncRetry();
+    }
     try {
-      await autoPullFromCloud(false, 0, { silent: true });
-      if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
-      if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
-    } catch (_) {}
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (inTray) {
+          scheduleTrayNetworkSyncRetry();
+        }
+        return;
+      }
+      const pulled = await autoPullFromCloud(false, 0, { silent: true });
+      if (pulled) {
+        postWakeTraySyncPending = false;
+        clearTrayNetworkSyncRetry();
+        if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
+        if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
+      } else if (inTray && (lastAutoPullOutcome === 'offline' || lastAutoPullOutcome === 'network_error' || lastAutoPullOutcome === 'busy')) {
+        postWakeTraySyncPending = true;
+        scheduleTrayNetworkSyncRetry();
+      } else {
+        postWakeTraySyncPending = false;
+      }
+    } catch (_) {
+      if (inTray) {
+        postWakeTraySyncPending = true;
+        scheduleTrayNetworkSyncRetry();
+      }
+    }
   }
 }
 
@@ -3618,11 +3792,14 @@ installDailyWakeHeartbeat();
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     nextAutoGestureRefreshRetryAt = 0;
+    clearTrayNetworkSyncRetry();
     if (!isTrayPopupContext() && isCloudSyncConfiguredForDailyGate() && (isDailySyncPending() || !isTodayDailySyncDone())) {
       ensureDailySyncBeforeReady({
         reason: 'online_reconnect',
         silentIfFallbackAlreadyShown: dailySyncState.status === 'offline_fallback' || !isAppVisiblyOpenForDailySync()
       });
+    } else if (!isTrayPopupContext() && postWakeTraySyncPending) {
+      handleSystemWakeOrDayRollover('online_reconnect');
     } else {
       triggerInitialCloudAutoSync();
     }

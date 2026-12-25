@@ -260,7 +260,9 @@ test('System audit safeguards: SW precache, sync modal flush, single desktop ref
 
   assert.ok(cloudSync.includes('function isCloudAuthSessionActive()'), 'cloud-sync.js must define isCloudAuthSessionActive()');
   assert.ok(cloudSync.includes('return autoPullFromCloud(isInitial, 1, options);'), '401 retry inside autoPullFromCloud must preserve options');
+  assert.ok(cloudSync.includes('enterTrayWaitForNetworkDailySync') && cloudSync.includes('postWakeTraySyncPending'), 'cloud-sync.js must defer tray notifications until network & cloud pull succeed');
   assert.ok(appInit.includes('isWindowForegroundActive()'), 'app-init.js must use true desktop/DOM visibility for tray vs foreground sync intervals');
+  assert.ok(appInit.includes("lastAutoPullOutcome === 'offline' || lastAutoPullOutcome === 'network_error'"), '5m tray loop must skip notifications when cloud pull failed due to offline/network error');
   assert.ok(mainAct.includes('getStringExtra("fintrack_tab")'), 'MainActivity must read fintrack_tab extra from native notifications');
   assert.ok(!notifHelper.includes('WidgetDataStore.setLaunchTab(context, launchTab)'), 'Posting notifications must not overwrite launcher launchTab before user tap');
 });
