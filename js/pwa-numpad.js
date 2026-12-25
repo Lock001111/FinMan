@@ -441,7 +441,7 @@ document.addEventListener('visibilitychange', () => {
     if (navigator.onLine) {
       if (typeof handleAppReturnCloudSync === 'function') {
         handleAppReturnCloudSync('visibility');
-      } else if (isGdriveSessionActive()) {
+      } else if (typeof isCloudAuthSessionActive === 'function' ? isCloudAuthSessionActive() : isGdriveSessionActive()) {
         autoPullFromCloud();
       }
       if (!isRunningNativeAndroid()) {
@@ -481,7 +481,8 @@ document.addEventListener('freeze', () => {
 
 // Pengecekan rutin otomatis setiap 10 menit saat aplikasi sedang aktif menyala
 setInterval(() => {
-  if (navigator.onLine && isGdriveSessionActive()) {
+  const sessionOk = typeof isCloudAuthSessionActive === 'function' ? isCloudAuthSessionActive() : isGdriveSessionActive();
+  if (navigator.onLine && sessionOk) {
     autoPullFromCloud();
   }
 }, 10 * 60 * 1000);

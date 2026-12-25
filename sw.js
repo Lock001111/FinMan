@@ -29,6 +29,7 @@ const ASSETS_TO_CACHE = [
   './js/navigation-ui.js',
   './js/cloud-sync.js',
   './js/applock-fs.js',
+  './js/desktop-bridge.js',
   './js/pwa-numpad.js',
   './js/manual-diagrams.js',
   './js/manual-tour.js',

@@ -79,7 +79,6 @@ public final class NativeNotificationHelper {
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (launchTab != null && !launchTab.isEmpty()) {
             intent.putExtra("fintrack_tab", launchTab);
-            WidgetDataStore.setLaunchTab(context, launchTab);
         }
 
         PendingIntent pi = PendingIntent.getActivity(

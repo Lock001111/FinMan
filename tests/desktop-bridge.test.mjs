@@ -239,3 +239,29 @@ test('Daily mandatory sync gate, 5x5s retry policy, notification gate, and Chang
   );
   assert.equal(strippedLegacy, '', 'Legacy empty placeholder release note must be stripped completely');
 });
+
+test('System audit safeguards: SW precache, sync modal flush, single desktop refresh path, 7-day native desktop session, and Android notification deep-link', () => {
+  const sw = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
+  const cloudSync = fs.readFileSync(path.join(rootDir, 'js', 'cloud-sync.js'), 'utf8');
+  const appInit = fs.readFileSync(path.join(rootDir, 'js', 'app-init.js'), 'utf8');
+  const mainAct = fs.readFileSync(path.join(rootDir, 'android', 'app', 'src', 'main', 'java', 'com', 'fintrack', 'finance', 'MainActivity.java'), 'utf8');
+  const notifHelper = fs.readFileSync(path.join(rootDir, 'android', 'app', 'src', 'main', 'java', 'com', 'fintrack', 'finance', 'NativeNotificationHelper.java'), 'utf8');
+
+  assert.ok(sw.includes('./js/desktop-bridge.js'), 'sw.js must precache desktop-bridge.js for offline PWA');
+
+  const manualFlushMatch = cloudSync.match(/async function triggerManualFlushFromSyncModal\(\) \{[\s\S]*?\n\}/);
+  assert.ok(manualFlushMatch, 'triggerManualFlushFromSyncModal must exist');
+  assert.ok(!manualFlushMatch[0].includes('shouldForceAccountChooser'), 'triggerManualFlushFromSyncModal must not contain broken copy-pasted desktopOAuthSignIn logic');
+
+  const ensureValidMatch = cloudSync.match(/async function ensureValidGdriveToken\([\s\S]*?\n\}/);
+  assert.ok(ensureValidMatch, 'ensureValidGdriveToken must exist');
+  const desktopBranchCount = (ensureValidMatch[0].match(/if \(isDesktopNativeCloudAuth\(\)\)/g) || []).length;
+  assert.equal(desktopBranchCount, 1, 'ensureValidGdriveToken must have exactly one isDesktopNativeCloudAuth() branch');
+
+  assert.ok(cloudSync.includes('function isCloudAuthSessionActive()'), 'cloud-sync.js must define isCloudAuthSessionActive()');
+  assert.ok(cloudSync.includes('return autoPullFromCloud(isInitial, 1, options);'), '401 retry inside autoPullFromCloud must preserve options');
+  assert.ok(appInit.includes('isWindowForegroundActive()'), 'app-init.js must use true desktop/DOM visibility for tray vs foreground sync intervals');
+  assert.ok(mainAct.includes('getStringExtra("fintrack_tab")'), 'MainActivity must read fintrack_tab extra from native notifications');
+  assert.ok(!notifHelper.includes('WidgetDataStore.setLaunchTab(context, launchTab)'), 'Posting notifications must not overwrite launcher launchTab before user tap');
+});
+

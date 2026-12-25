@@ -113,6 +113,9 @@ window.addEventListener('DOMContentLoaded', async () => {
   // Tunggu sebentar inisialisasi visibilitas DesktopBridge (jika Tauri) agar mode idle System Tray tetap senyap tanpa overlay
   if (typeof isTauriDesktopRuntime === 'function' && isTauriDesktopRuntime()) {
     await desktopInitPromise;
+    if (typeof loadGdrivePrefs === 'function') {
+      loadGdrivePrefs();
+    }
   }
 
   if (typeof ensureDailySyncBeforeReady === 'function') {
@@ -143,11 +146,22 @@ window.addEventListener('DOMContentLoaded', async () => {
     }
   }, 30 * 60 * 1000);
 
+  const isWindowForegroundActive = () => {
+    const domVisible = typeof document === 'undefined' || !document.visibilityState || document.visibilityState === 'visible';
+    if (typeof isAppVisiblyOpenForDailySync === 'function') {
+      return isAppVisiblyOpenForDailySync() && domVisible;
+    }
+    return domVisible;
+  };
+
   // Sinkronisasi Cloud senyap setiap 20 detik saat aplikasi aktif (agar transaksi dari PC langsung masuk ke Android & widget)
   setInterval(() => {
-    if (document.visibilityState === 'visible'
+    const sessionOk = typeof isCloudAuthSessionActive === 'function'
+      ? isCloudAuthSessionActive()
+      : (typeof isGdriveSessionActive === 'function' && isGdriveSessionActive());
+    if (isWindowForegroundActive()
       && (typeof navigator === 'undefined' || navigator.onLine !== false)
-      && typeof isGdriveSessionActive === 'function' && isGdriveSessionActive()
+      && sessionOk
       && typeof getGdrivePin === 'function' && getGdrivePin()
       && (typeof isSyncConflictLocked === 'undefined' || !isSyncConflictLocked)
       && (typeof hasPendingCloudChanges !== 'function' || !hasPendingCloudChanges())
@@ -161,7 +175,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 
   // Pada Windows Desktop Native OAuth saat berada di System Tray, tetap tarik transaksi & periksa notifikasi tiap 5 menit secara senyap
   setInterval(async () => {
-    if (document.visibilityState === 'visible') return;
+    if (isWindowForegroundActive()) return;
     if (typeof isDesktopNativeCloudAuth !== 'function' || !isDesktopNativeCloudAuth()) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     if (typeof getGdrivePin !== 'function' || !getGdrivePin()) return;

@@ -72,10 +72,14 @@ public class MainActivity extends BridgeActivity {
     private void captureLaunchTab(Intent intent, boolean dispatchImmediately) {
         if (intent == null) return;
         String tab = intent.getStringExtra("tab");
+        if (tab == null || tab.trim().isEmpty()) {
+            tab = intent.getStringExtra("fintrack_tab");
+        }
         if (tab == null || tab.trim().isEmpty()) return;
         final String cleanTab = tab.trim();
         WidgetDataStore.setLaunchTab(this, cleanTab);
         intent.removeExtra("tab");
+        intent.removeExtra("fintrack_tab");
 
         if (dispatchImmediately && getBridge() != null && getBridge().getWebView() != null) {
             final String safeJsTab = cleanTab.replaceAll("[^a-zA-Z0-9_-]", "");
