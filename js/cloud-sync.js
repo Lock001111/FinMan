@@ -1480,6 +1480,14 @@ async function refreshGdriveSessionAndSync() {
     return;
   }
 
+  const isTauriWin = typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime();
+  const typedSecret = String(document.getElementById('gdrive-client-secret')?.value || '').trim();
+  const desktopSt = (isTauriWin && typeof DesktopBridge.getDesktopOAuthStatus === 'function') ? DesktopBridge.getDesktopOAuthStatus() : null;
+  if (isTauriWin && isCloudAuthSessionActive() && !isNativeSilentCloudAuth() && (typedSecret || desktopSt?.hasClientSecret)) {
+    await activateDesktopNativeOAuth();
+    return;
+  }
+
   if (isCloudAuthSessionActive() && isGdriveTokenValid(60000) && !gdriveNeedsGestureRefresh) {
     setSyncBadge('syncing', 'Menyinkronkan...');
     renderSyncQueueLiveBox();
@@ -1610,6 +1618,9 @@ function saveGdrivePrefs(options = {}) {
       }
       NativeBridge.syncCloudConfigNow({ explicitClear: explicitPinClear });
     }
+  }
+  if (isExplicitFieldEdit && typeof updateGdriveStatusUI === 'function') {
+    updateGdriveStatusUI(isCloudAuthSessionActive());
   }
 
   if (!changed) return;
@@ -2444,6 +2455,44 @@ function validateDesktopOAuthCredentials(clientId, clientSecret) {
   return { ok: true };
 }
 
+function onGdriveDesktopSecretInput() {
+  if (typeof updateGdriveStatusUI === 'function') {
+    updateGdriveStatusUI(isCloudAuthSessionActive());
+  }
+}
+
+async function activateDesktopNativeOAuth() {
+  saveGdrivePrefs({ fromUserBlur: true });
+  const clientIdVal = getGdriveClientId();
+  const secretEl = document.getElementById('gdrive-client-secret');
+  const typedSecret = secretEl ? String(secretEl.value || '').trim() : '';
+  const isTauriWin = typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime();
+  const desktopSt = (isTauriWin && typeof DesktopBridge.getDesktopOAuthStatus === 'function') ? DesktopBridge.getDesktopOAuthStatus() : null;
+
+  const credValidation = validateDesktopOAuthCredentials(clientIdVal, typedSecret);
+  if (!credValidation.ok) {
+    showAppAlert(credValidation.message, credValidation.title);
+    return;
+  }
+  if (!clientIdVal) {
+    document.getElementById('gdrive-client-id')?.focus();
+    showAppAlert('Harap masukkan Google OAuth Client ID (bertipe Desktop app) terlebih dahulu.');
+    return;
+  }
+  if (!typedSecret && !desktopSt?.hasClientSecret) {
+    document.getElementById('gdrive-client-secret')?.focus();
+    showAppAlert('Harap masukkan Google OAuth Client Secret (awalan GOCSPX-...) dari OAuth Client bertipe Desktop app Anda terlebih dahulu.');
+    return;
+  }
+
+  await loginGdrive(async () => {
+    updateGdriveStatusUI(isCloudAuthSessionActive());
+    if (isDesktopNativeCloudAuth() && typeof showAppToast === 'function') {
+      showAppToast('Auto-Sync Tray Aktif', 'Refresh token tersimpan aman lewat Windows DPAPI dan siap menyinkronkan otomatis di latar belakang.', { tone: 'emerald', duration: 5000 });
+    }
+  }, false);
+}
+
 async function loginGdrive(onAfterLogin = null, forceSelectAccount = false) {
   saveGdrivePrefs();
   const isManualLogout = localStorage.getItem('vf_gdrive_manual_logout') === 'true';
@@ -2572,6 +2621,7 @@ function updateGdriveStatusUI(isLoggedIn) {
   const badge = document.getElementById('gdrive-status-badge');
   const accountLbl = document.getElementById('gdrive-account-email-label');
   const btnLogin = document.getElementById('btn-gdrive-login');
+  const btnDesktopActivate = document.getElementById('btn-gdrive-desktop-activate');
   const btnRefresh = document.getElementById('btn-gdrive-refresh');
   const btnLogout = document.getElementById('btn-gdrive-logout');
   const btnUpload = document.getElementById('btn-gdrive-upload');
@@ -2590,6 +2640,10 @@ function updateGdriveStatusUI(isLoggedIn) {
   const isTauriWin = typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime();
   const isNativeDesktop = isDesktopNativeCloudAuth();
   const desktopSt = (isTauriWin && typeof DesktopBridge.getDesktopOAuthStatus === 'function') ? DesktopBridge.getDesktopOAuthStatus() : null;
+  const typedSecret = String(document.getElementById('gdrive-client-secret')?.value || '').trim();
+  const currentClientId = getGdriveClientId();
+  const credValidation = validateDesktopOAuthCredentials(currentClientId, typedSecret);
+  const hasDesktopCredsReady = Boolean(credValidation.ok && currentClientId && (typedSecret || desktopSt?.hasClientSecret));
 
   if (clientIdWrap) clientIdWrap.classList.toggle('hidden', isNativeAndroid);
   if (nativeAuthNote) nativeAuthNote.classList.toggle('hidden', !isNativeAndroid);
@@ -2607,23 +2661,43 @@ function updateGdriveStatusUI(isLoggedIn) {
         const dpapiEmail = desktopSt?.email || ownerEmail;
         desktopAuthDesc.textContent = `Client Secret & Refresh Token tersimpan terenkripsi lewat Windows DPAPI${dpapiEmail ? ` (${dpapiEmail})` : ''}. FinTrack otomatis memperbarui token & data saat PC menyala dari Sleep/Hibernate atau di System Tray.`;
       }
-    } else if (isLoggedIn) {
-      if (desktopAuthTitle) desktopAuthTitle.textContent = 'Login Mode Web View (Belum Memakai Auto-Refresh Tray)';
+    } else if (!credValidation.ok) {
+      if (desktopAuthTitle) desktopAuthTitle.textContent = credValidation.title || 'Format Kredensial Desktop Keliru';
       if (desktopAuthBadge) {
-        desktopAuthBadge.textContent = 'Mode Web · Perlu Client Secret';
-        desktopAuthBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap shrink-0';
+        desktopAuthBadge.textContent = 'Keliru · Cek Client ID/Secret';
+        desktopAuthBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300 whitespace-nowrap shrink-0';
       }
       if (desktopAuthDesc) {
-        desktopAuthDesc.textContent = 'Anda saat ini login tanpa Client Secret Desktop app. Agar System Tray bisa memperbarui token diam-diam saat PC menyala dari Sleep/Hibernate, isi Client ID + Client Secret (GOCSPX-...) bertipe Desktop app lalu login ulang.';
+        desktopAuthDesc.textContent = credValidation.message;
       }
-    } else if (desktopSt?.hasClientSecret) {
-      if (desktopAuthTitle) desktopAuthTitle.textContent = 'Kredensial Desktop Tersimpan (Siap Login)';
+    } else if (isLoggedIn) {
+      if (hasDesktopCredsReady) {
+        if (desktopAuthTitle) desktopAuthTitle.textContent = 'Siap Mengaktifkan Auto-Refresh System Tray';
+        if (desktopAuthBadge) {
+          desktopAuthBadge.textContent = 'Siap Dihubungkan · Klik Aktifkan';
+          desktopAuthBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-300 whitespace-nowrap shrink-0';
+        }
+        if (desktopAuthDesc) {
+          desktopAuthDesc.textContent = 'Client ID & Client Secret sudah terisi. Klik tombol "Aktifkan Auto-Sync Tray" di bawah untuk login lewat browser sekali dan menyimpan Refresh Token terenkripsi di Windows DPAPI.';
+        }
+      } else {
+        if (desktopAuthTitle) desktopAuthTitle.textContent = 'Login Mode Web View (Belum Memakai Auto-Refresh Tray)';
+        if (desktopAuthBadge) {
+          desktopAuthBadge.textContent = 'Mode Web · Perlu Client Secret';
+          desktopAuthBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap shrink-0';
+        }
+        if (desktopAuthDesc) {
+          desktopAuthDesc.textContent = 'Anda saat ini login tanpa Client Secret Desktop app. Isi Client ID + Client Secret (GOCSPX-...) bertipe Desktop app di atas lalu klik "Aktifkan Auto-Sync Tray" di bawah agar token bisa diperbarui diam-diam di System Tray.';
+        }
+      }
+    } else if (hasDesktopCredsReady) {
+      if (desktopAuthTitle) desktopAuthTitle.textContent = desktopSt?.hasClientSecret ? 'Kredensial Desktop Tersimpan (Siap Login)' : 'Kredensial Desktop Terisi (Siap Login)';
       if (desktopAuthBadge) {
-        desktopAuthBadge.textContent = 'DPAPI Siap · Silakan Login';
+        desktopAuthBadge.textContent = desktopSt?.hasClientSecret ? 'DPAPI Siap · Silakan Login' : 'Siap Login Desktop';
         desktopAuthBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-300 whitespace-nowrap shrink-0';
       }
       if (desktopAuthDesc) {
-        desktopAuthDesc.textContent = 'Client Secret sudah tersimpan di Windows DPAPI. Klik "Login Akun Google" untuk menghubungkan dan mengaktifkan pembaruan otomatis di System Tray.';
+        desktopAuthDesc.textContent = 'Klik "Login Akun Google" di bawah untuk membuka browser dan mengaktifkan penyimpanan Refresh Token otomatis di Windows DPAPI.';
       }
     } else {
       if (desktopAuthTitle) desktopAuthTitle.textContent = 'Mode Windows Desktop (Auto-Refresh Latar Belakang)';
@@ -2665,6 +2739,7 @@ function updateGdriveStatusUI(isLoggedIn) {
       }
     }
     if (btnLogin) btnLogin.classList.add('hidden');
+    if (btnDesktopActivate) btnDesktopActivate.classList.toggle('hidden', !(isTauriWin && !isNativeDesktop));
     if (btnRefresh) btnRefresh.classList.toggle('hidden', !needsRefresh);
     if (btnLogout) btnLogout.classList.remove('hidden');
     if (btnUpload) btnUpload.classList.remove('hidden');
@@ -2679,6 +2754,7 @@ function updateGdriveStatusUI(isLoggedIn) {
       badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-white text-slate-500 border border-slate-300 shrink-0';
     }
     if (btnLogin) btnLogin.classList.remove('hidden');
+    if (btnDesktopActivate) btnDesktopActivate.classList.add('hidden');
     if (btnRefresh) btnRefresh.classList.add('hidden');
     if (btnLogout) btnLogout.classList.add('hidden');
     if (btnUpload) btnUpload.classList.add('hidden');

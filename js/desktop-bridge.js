@@ -1463,11 +1463,22 @@
     if (!isTauriDesktopRuntime()) {
       throw new Error('Login OAuth native desktop hanya tersedia pada aplikasi Windows Desktop.');
     }
+    const cleanId = String(clientId || '').trim();
+    const cleanSecret = String(clientSecret || '').trim();
     const res = await invokeDesktop('desktop_oauth_sign_in', {
-      clientId: String(clientId || '').trim(),
-      clientSecret: String(clientSecret || '').trim() || null,
+      clientId: cleanId,
+      clientSecret: cleanSecret || null,
       forceSelectAccount: Boolean(forceSelectAccount)
     });
+    if (res && res.accessToken) {
+      cachedDesktopOAuthStatus = {
+        hasCredentials: true,
+        hasClientSecret: Boolean(cleanSecret) || Boolean(cachedDesktopOAuthStatus.hasClientSecret),
+        hasRefreshToken: !res.needsReauth,
+        clientId: cleanId || cachedDesktopOAuthStatus.clientId,
+        email: String(res.email || cachedDesktopOAuthStatus.email || '')
+      };
+    }
     await desktopOAuthStatus();
     return res;
   }

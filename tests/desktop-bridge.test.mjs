@@ -277,11 +277,12 @@ test('Desktop OAuth secret validation, DPAPI connection indicator, and automatic
   const pwaNumpad = fs.readFileSync(path.join(rootDir, 'js', 'pwa-numpad.js'), 'utf8');
 
   assert.ok(html.includes('id="gdrive-desktop-auth-badge"'), 'index.html must include gdrive-desktop-auth-badge indicator');
+  assert.ok(html.includes('id="btn-gdrive-desktop-activate"') && html.includes('oninput="onGdriveDesktopSecretInput()"'), 'index.html must include #btn-gdrive-desktop-activate and #gdrive-client-secret live input handler');
   assert.ok(html.includes('id="settings-active-device-indicator"'), 'index.html must include settings-active-device-indicator badge');
   assert.ok(html.includes('id="btn-android-sync-widget-header"') && html.includes('id="btn-android-sync-widget"') && html.includes('id="btn-android-check-update"'), 'Android settings buttons must have stable IDs');
   assert.ok(html.includes('id="btn-desktop-check-update"'), 'Desktop update check button must have stable ID');
 
-  assert.ok(cloudSync.includes('Terkoneksi · DPAPI Tray Aktif') && cloudSync.includes('Terhubung · Tray Auto-Sync'), 'cloud-sync.js must show unambiguous DPAPI tray connection indicators');
+  assert.ok(cloudSync.includes('Terkoneksi · DPAPI Tray Aktif') && cloudSync.includes('Terhubung · Tray Auto-Sync') && cloudSync.includes('async function activateDesktopNativeOAuth()'), 'cloud-sync.js must show DPAPI tray indicators and expose activateDesktopNativeOAuth()');
   assert.ok(settingsAccounts.includes('function renderSettingsDeviceIndicator()'), 'settings-accounts.js must render active device indicator');
   assert.ok(nativeBridge.includes('el.disabled = !native'), 'native-bridge.js must disable all Android settings controls when not on Android APK');
   assert.ok(desktopBridge.includes('el.disabled = !isDesktop'), 'desktop-bridge.js must disable all Windows Desktop settings controls when not on Windows Desktop');
