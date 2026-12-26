@@ -2739,6 +2739,7 @@ function onSplitRowAmountInput(idx, rawVal) {
 }
 
 function addTxSplitRow() {
+  commitAllActiveSplitCombos();
   const type = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
   const typeCats = categories.filter(c => c.type === type).sort((a, b) => compareLabelsAsc(a.name, b.name));
   const usedCatIds = new Set(activeTxModalSplits.map(s => s.categoryId));
@@ -2753,12 +2754,14 @@ function addTxSplitRow() {
 }
 
 function removeTxSplitRow(idx) {
+  commitAllActiveSplitCombos();
   if (activeTxModalSplits.length <= 2) return;
   activeTxModalSplits.splice(idx, 1);
   renderTxSplitRows();
 }
 
 function autoBalanceLastSplitRow() {
+  commitAllActiveSplitCombos();
   if (activeTxModalSplits.length === 0) return;
   const mainAmount = parseDotsNumber(document.getElementById('tx-amount')?.value);
   let sumBeforeLast = 0;
@@ -3481,9 +3484,55 @@ function setQuickAddCatMode(mode) {
   }
 }
 
+function markTxAccountManuallyChosen() {
+  if (typeof window !== 'undefined') window.__txAccountManuallyChosen = true;
+}
+
+function markTxToAccountManuallyChosen() {
+  if (typeof window !== 'undefined') window.__txToAccountManuallyChosen = true;
+}
+
 function openQuickAddCatModal() {
+  // Batalkan timer blur tertunda agar ketikan kategori/subkategori tidak tertimpa saat membuka modal
+  ['category', 'subcategory'].forEach(field => {
+    if (txComboBlurTimers[field]) {
+      clearTimeout(txComboBlurTimers[field]);
+      txComboBlurTimers[field] = null;
+    }
+  });
+
   const txType = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
   const activeType = (txType === 'income' || txType === 'expense') ? txType : 'expense';
+  const catSearchInp = document.getElementById('tx-category-search');
+  const subSearchInp = document.getElementById('tx-subcategory-search');
+  const rawCatTyped = String(catSearchInp?.value || '').trim();
+  const rawSubTyped = String(subSearchInp?.value || '').trim();
+
+  // Deteksi jika user mengetik nama kategori/subkategori baru sebelum menekan tombol +
+  let prefillCatName = '';
+  let prefillSubName = '';
+  if (txComboSearchActive.category && rawCatTyped) {
+    const exactCat = categories.find(c => c.type === activeType && c.name.trim().toLowerCase() === rawCatTyped.toLowerCase());
+    if (exactCat) {
+      setVal('tx-category', exactCat.id);
+      if (typeof populateSubcategoriesDropdown === 'function') populateSubcategoriesDropdown();
+      syncTxCatSubcatDisplays();
+    } else {
+      prefillCatName = rawCatTyped;
+    }
+  }
+  if (!prefillCatName && txComboSearchActive.subcategory && rawSubTyped) {
+    const curCatId = document.getElementById('tx-category')?.value || '';
+    const curCatObj = categories.find(c => c.id === curCatId);
+    const exactSub = (curCatObj?.subcategories || []).find(s => String(s).trim().toLowerCase() === rawSubTyped.toLowerCase());
+    if (!exactSub) {
+      prefillSubName = rawSubTyped;
+    }
+  }
+
+  closeTxCatSubcatDropdown('category', !prefillCatName);
+  closeTxCatSubcatDropdown('subcategory', !prefillSubName);
+
   const selectedCatId = document.getElementById('tx-category')?.value || '';
 
   const matchingCats = categories
@@ -3501,20 +3550,25 @@ function openQuickAddCatModal() {
     if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('qcat-target-cat');
   }
 
-  setVal('qcat-new-sub-name', '');
-  setVal('qcat-new-cat-name', '');
+  setVal('qcat-new-sub-name', prefillSubName);
+  setVal('qcat-new-cat-name', prefillCatName);
   setVal('qcat-new-cat-type', activeType);
   setVal('qcat-new-cat-class', 'dynamic');
   setVal('qcat-new-cat-subs', '');
 
-  const defaultMode = (matchingCats.length > 0 && selectedCatId) ? 'sub' : (matchingCats.length > 0 ? 'sub' : 'cat');
+  const defaultMode = prefillCatName
+    ? 'cat'
+    : (matchingCats.length > 0 ? 'sub' : 'cat');
   setQuickAddCatMode(defaultMode);
 
   openModal('quick-add-cat-modal');
   if (typeof lucide !== 'undefined') lucide.createIcons();
   setTimeout(() => {
     const focusEl = document.getElementById(defaultMode === 'sub' ? 'qcat-new-sub-name' : 'qcat-new-cat-name');
-    if (focusEl) focusEl.focus();
+    if (focusEl) {
+      focusEl.focus();
+      if (focusEl.value && typeof focusEl.select === 'function') focusEl.select();
+    }
   }, 50);
 }
 
@@ -3591,28 +3645,65 @@ function submitQuickAddCategoryOrSub(e) {
     }
   }
 
-  // Simpan snapshot form transaksi saat ini agar tidak hilang saat dropdown diperbarui
+  // Simpan snapshot lengkap seluruh isian form transaksi sebelum memperbarui dropdown & UI
+  const savedTxId = document.getElementById('tx-id')?.value || '';
   const savedAcc = document.getElementById('tx-account')?.value || '';
+  const savedToAcc = document.getElementById('tx-to-account')?.value || '';
+  const savedAdminFee = document.getElementById('tx-admin-fee')?.value || '0';
   const savedAmt = document.getElementById('tx-amount')?.value || '';
   const savedDate = document.getElementById('tx-date')?.value || '';
   const savedNote = document.getElementById('tx-note')?.value || '';
+  const savedTags = getActiveModalTxTags();
+  const savedTagInput = document.getElementById('tx-tags-input')?.value || '';
+  const savedSplitChecked = Boolean(document.getElementById('tx-is-split-chk')?.checked);
+  const savedSplits = Array.isArray(activeTxModalSplits) ? activeTxModalSplits.map(s => ({ ...s })) : [];
+  const savedManualAcc = Boolean(typeof window !== 'undefined' && window.__txAccountManuallyChosen);
+  const savedManualToAcc = Boolean(typeof window !== 'undefined' && window.__txToAccountManuallyChosen);
+  const savedParamValues = {};
+  document.querySelectorAll('.tx-param-field-val').forEach(inp => {
+    const key = String(inp.getAttribute('data-param-name') || '').trim().toLowerCase();
+    if (key) savedParamValues[key] = inp.value || '';
+  });
 
   persistState(true);
 
+  setVal('tx-id', savedTxId);
   const radio = document.querySelector(`input[name="tx-type"][value="${targetType}"]`);
   if (radio) radio.checked = true;
-  if (typeof onTxTypeChange === 'function') onTxTypeChange();
+  if (typeof onTxTypeChange === 'function') onTxTypeChange(false);
+
+  const txAccEl = document.getElementById('tx-account');
+  if (txAccEl && savedAcc && ![...txAccEl.options].some(o => o.value === savedAcc)) {
+    const accList = typeof getActiveAccounts === 'function' ? getActiveAccounts(savedAcc) : accounts.filter(a => !a.isArchived || a.id === savedAcc);
+    if (accList.some(a => a.id === savedAcc)) {
+      txAccEl.innerHTML = `<option value="">-- Pilih Rekening --</option>` + accList.map(a =>
+        `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})${a.isArchived ? ' [Diarsipkan]' : ''}</option>`
+      ).join('');
+    }
+  }
 
   setVal('tx-account', savedAcc);
+  setVal('tx-to-account', savedToAcc);
+  setVal('tx-admin-fee', savedAdminFee);
   setVal('tx-amount', savedAmt);
   setVal('tx-date', savedDate);
   setVal('tx-note', savedNote);
+  setActiveModalTxTags(savedTags);
+  setVal('tx-tags-input', savedTagInput);
+  if (typeof window !== 'undefined') {
+    window.__txAccountManuallyChosen = savedManualAcc || Boolean(savedAcc);
+    window.__txToAccountManuallyChosen = savedManualToAcc || Boolean(savedToAcc);
+  }
 
-  setVal('tx-category', chosenCatId);
-  if (typeof populateSubcategoriesDropdown === 'function') populateSubcategoriesDropdown();
-  setVal('tx-subcategory', chosenSub);
-  syncTxCatSubcatDisplays();
-  if (typeof updateTxCustomParameterFields === 'function') updateTxCustomParameterFields();
+  if (savedSplitChecked && savedSplits.length >= 2 && typeof setTxSplitModeFromData === 'function') {
+    setTxSplitModeFromData(savedSplits);
+  } else {
+    setVal('tx-category', chosenCatId);
+    if (typeof populateSubcategoriesDropdown === 'function') populateSubcategoriesDropdown(savedParamValues);
+    setVal('tx-subcategory', chosenSub);
+    syncTxCatSubcatDisplays();
+    if (typeof updateTxCustomParameterFields === 'function') updateTxCustomParameterFields(savedParamValues);
+  }
 
   if (typeof updateDynamicTransactionFilters === 'function') updateDynamicTransactionFilters();
   if (typeof renderSettings === 'function') renderSettings();
@@ -3636,6 +3727,10 @@ function openTransactionModal(editId = null, options = {}) {
   if (form) form.reset();
 	  
   // Reset ukuran pop-up ke standar, status pembayaran reminder & auto-advance (khusus transaksi baru)
+  if (typeof window !== 'undefined') {
+    window.__txAccountManuallyChosen = false;
+    window.__txToAccountManuallyChosen = false;
+  }
   isTxParamPanelOpen = false;
   applyTxParamPanelState();
   activePayingReminderId = (!editId && options && options.reminderId) ? String(options.reminderId) : '';
@@ -3723,6 +3818,10 @@ function openTransactionModal(editId = null, options = {}) {
   }
 
   syncTxCatSubcatDisplays();
+  if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('tx-account');
+    syncSearchableSelectDisplay('tx-to-account');
+  }
   openModal('transaction-modal');
   if (typeof lucide !== 'undefined') lucide.createIcons();
 

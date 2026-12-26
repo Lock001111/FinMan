@@ -1286,6 +1286,13 @@ async function deleteTxTemplate(id) {
 }
 
 async function saveCurrentTxAsTemplate() {
+  if (typeof txComboSearchActive === 'object' && txComboSearchActive && typeof commitBestTxComboMatch === 'function') {
+    if (txComboSearchActive.category) commitBestTxComboMatch('category', false);
+    if (txComboSearchActive.subcategory) commitBestTxComboMatch('subcategory', false);
+  }
+  if (typeof commitAllActiveSplitCombos === 'function') commitAllActiveSplitCombos();
+  if (typeof commitTxTagInput === 'function') commitTxTagInput();
+
   const type = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
   const amount = parseDotsNumber(document.getElementById('tx-amount')?.value);
   const accountId = document.getElementById('tx-account')?.value || accounts[0]?.id;

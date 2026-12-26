@@ -259,9 +259,14 @@
     }
   }
 
+  let lastSelfNotifyDataMs = 0;
+
   async function notifyDataChanged() {
     if (!isTauriDesktopRuntime()) return false;
     try {
+      if (!getTrayPopupMode()) {
+        lastSelfNotifyDataMs = Date.now();
+      }
       await invokeDesktop('notify_main_data_changed');
       return true;
     } catch (_) {
@@ -1606,6 +1611,9 @@
         } catch (_) {}
         try {
           await listen('fintrack-data-changed', () => {
+            if (!trayMode && lastSelfNotifyDataMs > 0 && (Date.now() - lastSelfNotifyDataMs) < 1200) {
+              return;
+            }
             reloadCoreStateFromLocalStorage();
             const curTray = getActiveTrayMode();
             if (curTray === 'balances') {

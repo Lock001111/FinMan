@@ -338,4 +338,22 @@ test('Desktop OAuth secret validation, DPAPI connection indicator, and automatic
   assert.equal(winProf.isWindows, true);
 });
 
+test('Quick-add category/subcategory, dropdown refreshes, tx-type switch, recurring auto-fill, and split/template preserve entered form parameters', () => {
+  const txJs = fs.readFileSync(path.join(rootDir, 'js', 'transactions.js'), 'utf8');
+  const navJs = fs.readFileSync(path.join(rootDir, 'js', 'navigation-ui.js'), 'utf8');
+  const bridgeJs = fs.readFileSync(path.join(rootDir, 'js', 'desktop-bridge.js'), 'utf8');
+  const remJs = fs.readFileSync(path.join(rootDir, 'js', 'reminders.js'), 'utf8');
+  const goalsJs = fs.readFileSync(path.join(rootDir, 'js', 'goals-assets.js'), 'utf8');
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
 
+  assert.ok(html.includes('markTxAccountManuallyChosen()') && html.includes('markTxToAccountManuallyChosen()'), 'index.html must track manual account edits on transaction modal');
+  assert.ok(txJs.includes('prefillCatName') && txJs.includes('prefillSubName'), 'openQuickAddCatModal must pre-fill unmatched typed category/subcategory names');
+  assert.ok(txJs.includes('savedParamValues') && txJs.includes('savedTagInput') && txJs.includes('savedSplits'), 'submitQuickAddCategoryOrSub must snapshot and restore all transaction parameters');
+  assert.ok(txJs.includes('onTxTypeChange(false)'), 'submitQuickAddCategoryOrSub must pass applyDefaults=false when syncing tx-type');
+
+  assert.ok(navJs.includes('preservedTxAcc') && navJs.includes('prevBudgetCat'), 'populateDropdowns must preserve open transaction and budget modal selections');
+  assert.ok(navJs.includes('__txAccountManuallyChosen'), 'applyDefaultTxPrefsForType must respect manually chosen account when switching tx type');
+  assert.ok(bridgeJs.includes('lastSelfNotifyDataMs'), 'DesktopBridge must ignore self-echo fintrack-data-changed events in main window');
+  assert.ok(remJs.includes('clearRecAutoFilledFieldIfUnedited') && remJs.includes('setRecAutoFilledField'), 'Recurring auto-fill must preserve manually typed reminder fields');
+  assert.ok(goalsJs.includes('commitAllActiveSplitCombos') && goalsJs.includes('commitTxTagInput'), 'saveCurrentTxAsTemplate must commit pending combos and tags');
+});

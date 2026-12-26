@@ -1234,6 +1234,7 @@ function populateSubcategoryOptionsForReminder(catId, selectedSub = '') {
 }
 	
 	function openRecurringModal(editId = null) {
+  lastRecAutoFilledValues = {};
   const catSelect = document.getElementById('rec-category');
   const subSelect = document.getElementById('rec-subcategory');
   const typeSelectorWrap = document.getElementById('rec-type-selector-wrap');
@@ -1346,6 +1347,30 @@ let matchedHistoricalRecurringTxs = [];
 	let detectedAutoValidityDays = null;
 	
 	let detectedAutoDueDay = '';
+let lastRecAutoFilledValues = {};
+
+function clearRecAutoFilledFieldIfUnedited(fieldId, key) {
+  const el = document.getElementById(fieldId);
+  if (!el) return;
+  const cur = String(el.value || '');
+  const prevAuto = lastRecAutoFilledValues[key];
+  if (prevAuto !== undefined && cur === String(prevAuto)) {
+    setVal(fieldId, '');
+  }
+  delete lastRecAutoFilledValues[key];
+}
+
+function setRecAutoFilledField(fieldId, key, nextVal, forceOverwrite = false) {
+  const el = document.getElementById(fieldId);
+  if (!el) return;
+  const cur = String(el.value || '');
+  const prevAuto = lastRecAutoFilledValues[key];
+  if (forceOverwrite || cur === '' || (prevAuto !== undefined && cur === String(prevAuto))) {
+    const valStr = String(nextVal ?? '');
+    setVal(fieldId, valStr);
+    lastRecAutoFilledValues[key] = valStr;
+  }
+}
 
 function detectHistoricalRecurringTxs() {
   const editId = document.getElementById('rec-id')?.value;
@@ -1356,15 +1381,15 @@ function detectHistoricalRecurringTxs() {
   const pickerWrap = document.getElementById('rec-history-picker-wrap');
   const optionsBox = document.getElementById('rec-history-options');
 
-  // Helper reset field menjadi kosong jika data tidak ditemukan (tidak menahan data sebelumnya)
+  // Hanya bersihkan field yang sebelumnya diisi oleh auto-fill agar isian manual user tetap utuh
   const resetFormToBlank = () => {
-    setVal('rec-name', '');
-    setVal('rec-amount', '');
-    setVal('rec-last-paid', '');
-    setVal('rec-validity-days', '');
-    setVal('rec-due-day', '');
-    setVal('rec-yearly-day', '');
-    setVal('rec-next-due', '');
+    clearRecAutoFilledFieldIfUnedited('rec-name', 'name');
+    clearRecAutoFilledFieldIfUnedited('rec-amount', 'amount');
+    clearRecAutoFilledFieldIfUnedited('rec-last-paid', 'lastPaid');
+    clearRecAutoFilledFieldIfUnedited('rec-validity-days', 'validityDays');
+    clearRecAutoFilledFieldIfUnedited('rec-due-day', 'dueDay');
+    clearRecAutoFilledFieldIfUnedited('rec-yearly-day', 'yearlyDay');
+    clearRecAutoFilledFieldIfUnedited('rec-next-due', 'nextDue');
     detectedAutoValidityDays = '';
     detectedAutoDueDay = '';
     if (pickerWrap) pickerWrap.classList.add('hidden');
@@ -1448,13 +1473,13 @@ function detectHistoricalRecurringTxs() {
   // JIKA HANYA DITEMUKAN 1 TRANSAKSI: Langsung isi, jangan munculkan daftar pemilih
   if (matched.length === 1) {
     if (pickerWrap) pickerWrap.classList.add('hidden');
-    applyHistoricalRecValues(matched[0], detectedAutoValidityDays, detectedAutoDueDay);
+    applyHistoricalRecValues(matched[0], detectedAutoValidityDays, detectedAutoDueDay, false);
     return;
   }
 
   // JIKA DITEMUKAN > 1 TRANSAKSI: Munculkan picker opsi
   if (matched.length > 1) {
-    applyHistoricalRecValues(matched[0], detectedAutoValidityDays, detectedAutoDueDay);
+    applyHistoricalRecValues(matched[0], detectedAutoValidityDays, detectedAutoDueDay, false);
 
     if (pickerWrap && optionsBox) {
       pickerWrap.classList.remove('hidden');
@@ -1476,30 +1501,30 @@ function applyHistoricalRecFromIndex(idx) {
   if (matchedHistoricalRecurringTxs && matchedHistoricalRecurringTxs[idx]) {
     const tx = matchedHistoricalRecurringTxs[idx];
     const txDay = parseInt(tx.date.split('-')[2]);
-    applyHistoricalRecValues(tx, detectedAutoValidityDays, txDay || detectedAutoDueDay);
+    applyHistoricalRecValues(tx, detectedAutoValidityDays, txDay || detectedAutoDueDay, true);
   }
 }
 
-function applyHistoricalRecValues(tx, validityDays = '', dueDay = '') {
+function applyHistoricalRecValues(tx, validityDays = '', dueDay = '', forceOverwrite = true) {
   const cat = categories.find(c => c.id === tx.categoryId);
-  setVal('rec-name', tx.note || tx.subcategory || cat?.name || 'Tagihan');
-  setVal('rec-amount', formatNumberWithDots(tx.amount));
-  setVal('rec-last-paid', tx.date);
+  setRecAutoFilledField('rec-name', 'name', tx.note || tx.subcategory || cat?.name || 'Tagihan', forceOverwrite);
+  setRecAutoFilledField('rec-amount', 'amount', formatNumberWithDots(tx.amount), forceOverwrite);
+  setRecAutoFilledField('rec-last-paid', 'lastPaid', tx.date, forceOverwrite);
 
   const txParts = String(tx.date || '').split('-').map(Number);
   const currentChoice = document.querySelector('input[name="rec-cycle-choice"]:checked')?.value || 'days';
 
   if (currentChoice === 'yearly') {
-    setVal('rec-yearly-day', dueDay || txParts[2] || '');
-    setVal('rec-yearly-month', String(txParts[1] || (new Date().getMonth() + 1)));
+    setRecAutoFilledField('rec-yearly-day', 'yearlyDay', dueDay || txParts[2] || '', forceOverwrite);
+    setRecAutoFilledField('rec-yearly-month', 'yearlyMonth', String(txParts[1] || (new Date().getMonth() + 1)), forceOverwrite);
     const yInt = document.getElementById('rec-yearly-interval');
     if (yInt && (!yInt.value || parseInt(yInt.value) < 1)) yInt.value = '1';
   } else if (currentChoice === 'monthly') {
-    setVal('rec-due-day', dueDay || txParts[2] || '');
+    setRecAutoFilledField('rec-due-day', 'dueDay', dueDay || txParts[2] || '', forceOverwrite);
     const mInt = document.getElementById('rec-monthly-interval');
     if (mInt && (!mInt.value || parseInt(mInt.value) < 1)) mInt.value = '1';
   } else {
-    setVal('rec-validity-days', validityDays || '');
+    setRecAutoFilledField('rec-validity-days', 'validityDays', validityDays || '', forceOverwrite);
   }
 
   updateRecDeadlineDisplay();
