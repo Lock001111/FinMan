@@ -757,25 +757,39 @@
 
     /* Dynamic viewport & keyboard/numpad awareness for modals on mobile */
     :root {
+      --ft-overlay-top: 0px;
       --ft-overlay-bottom: 0px;
       --ft-vvh: 100dvh;
     }
+    [id$="-modal"] .overflow-y-auto,
+    [id$="-modal"] .overflow-auto {
+      scroll-padding-top: 1.25rem;
+      scroll-padding-bottom: 2.25rem;
+    }
     @media (max-width: 767px) {
       html.ft-kb-open [id$="-modal"]:not(.hidden) {
+        top: var(--ft-overlay-top, 0px) !important;
         bottom: var(--ft-overlay-bottom, 0px) !important;
-        top: 0px !important;
+        height: auto !important;
         align-items: flex-start !important;
         padding-top: max(0.5rem, env(safe-area-inset-top, 0px)) !important;
         padding-bottom: 0.5rem !important;
       }
       html.ft-kb-open [id$="-modal"]:not(.hidden) > div {
         max-height: calc(100% - 0.25rem) !important;
+        transition-duration: 0ms !important;
       }
       html.ft-kb-open #tx-modal-card {
         max-height: calc(100% - 0.25rem) !important;
+        transition-duration: 0ms !important;
       }
       html.ft-kb-open #tx-modal-body {
-        padding-bottom: 0.75rem;
+        padding-bottom: 1.5rem !important;
+        scroll-padding-top: 1.5rem;
+        scroll-padding-bottom: 2.75rem;
+      }
+      html.ft-kb-open [id$="-modal"]:not(.hidden) .overflow-y-auto {
+        scroll-padding-bottom: 2.25rem;
       }
       html.ft-kb-open #mobile-bottom-nav,
       html.ft-kb-open #mobile-fab-add {
@@ -4207,7 +4221,7 @@
 
       <input type="hidden" id="export-target-format" value="excel" />
 
-      <div class="flex-1 overflow-y-auto space-y-4 pr-1">
+      <div class="flex-1 overflow-y-auto space-y-4 -mx-1.5 px-1.5 py-1">
         <div>
           <label class="text-xs font-bold text-slate-700 block mb-1.5">1. Pilih Cakupan Laporan:</label>
           <div class="space-y-2">
@@ -4300,7 +4314,7 @@
 
       <input type="hidden" id="ana-export-target-format" value="excel" />
 
-      <div class="flex-1 overflow-y-auto space-y-4 pr-1">
+      <div class="flex-1 overflow-y-auto space-y-4 -mx-1.5 px-1.5 py-1">
         <div>
           <label class="text-xs font-bold text-slate-700 block mb-1.5">1. Pilih Cakupan Laporan Analisa:</label>
           <div class="space-y-2">
@@ -4462,7 +4476,7 @@
       </div>
 
       <!-- Body Formulir (PC: 2-Kolom Utama + Panel Parameter di Kanan; HP: 1-Kolom) -->
-      <div id="tx-modal-body" class="flex-1 min-h-0 overflow-y-auto pr-0.5 md:pr-0">
+      <div id="tx-modal-body" class="flex-1 min-h-0 overflow-y-auto -mx-1.5 px-1.5 py-1">
         <form id="tx-form" onsubmit="saveTransaction(event)">
           <div class="flex flex-col md:flex-row gap-4 items-start">
             
@@ -4476,7 +4490,7 @@
                   <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 inline-flex items-center gap-1 shrink-0">
                     <i data-lucide="zap" class="w-3 h-3 text-amber-500"></i> Template Cepat:
                   </span>
-                  <div id="tx-modal-templates-strip" class="flex flex-wrap items-center gap-1.5 max-h-24 overflow-y-auto min-w-0"></div>
+                  <div id="tx-modal-templates-strip" class="flex flex-wrap items-center gap-1.5 max-h-24 overflow-y-auto min-w-0 p-0.5"></div>
                 </div>
               </div>
 
@@ -4674,7 +4688,7 @@
 
   <!-- ACCOUNT MODAL -->
   <div id="account-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <h3 class="text-base font-bold text-slate-900" id="acc-modal-title">Tambah Sumber Dana</h3>
         <button type="button" onclick="closeModal('account-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
@@ -4727,7 +4741,7 @@
 
   <!-- CATEGORY MODAL -->
   <div id="category-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <h3 class="text-base font-bold text-slate-900" id="cat-modal-title">Tambah Kategori</h3>
         <button type="button" onclick="closeModal('category-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
@@ -4771,7 +4785,7 @@
 
   <!-- QUICK ADD CATEGORY / SUBCATEGORY MODAL (FROM TRANSACTION FORM) -->
   <div id="quick-add-cat-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[138] hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-3.5 border border-slate-100">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-3.5 border border-slate-100 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
         <div class="flex items-center gap-2">
           <div class="p-1.5 bg-indigo-50 text-indigo-700 rounded-xl"><i data-lucide="folder-plus" class="w-4 h-4"></i></div>
@@ -4839,7 +4853,7 @@
 
   <!-- BUDGET MODAL -->
   <div id="budget-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <h3 class="text-base font-bold text-slate-900" id="budget-modal-title">Atur Limit Anggaran</h3>
         <button type="button" onclick="closeModal('budget-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
@@ -5094,7 +5108,7 @@
       </div>
 
       <!-- Konten utama scrollable agar footer selalu rapi & tidak terpotong di layar pendek -->
-      <div class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5 pb-1">
+      <div class="flex-1 min-h-0 overflow-y-auto space-y-3 -mx-1.5 px-1.5 py-1">
         <!-- Ringkasan Komparasi Berdampingan (Side-by-Side Summary) -->
         <div class="grid grid-cols-2 gap-2 sm:gap-3 text-xs">
           <!-- Kolom Data Lokal -->
@@ -5467,7 +5481,7 @@
 
   <!-- MODAL SETOR / TARIK TARGET TABUNGAN -->
   <div id="goal-action-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <div>
           <h3 class="text-base font-bold text-slate-900" id="goal-action-title">Setor Dana</h3>
@@ -5658,7 +5672,7 @@
         <button type="button" onclick="closeModal('reconcile-account-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="executeReconcileAccount(event)" class="flex-1 min-h-0 flex flex-col space-y-3 text-xs">
-        <div class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5">
+        <div class="flex-1 min-h-0 overflow-y-auto space-y-3 -mx-1.5 px-1.5 py-1">
           <input type="hidden" id="rec-acc-id" />
           <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
             <span class="text-slate-500 font-semibold">Saldo di Aplikasi:</span>
@@ -5737,7 +5751,7 @@
         </div>
       </div>
 
-      <div id="trash-bin-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-0.5"></div>
+      <div id="trash-bin-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 -mx-1.5 px-1.5 py-1"></div>
     </div>
   </div>
 
@@ -5762,7 +5776,7 @@
         </button>
       </div>
 
-      <div id="tx-edit-log-list" class="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5"></div>
+      <div id="tx-edit-log-list" class="flex-1 min-h-0 overflow-y-auto space-y-2 -mx-1.5 px-1.5 py-1"></div>
     </div>
   </div>
 
@@ -5787,7 +5801,7 @@
         </button>
       </div>
 
-      <div id="settings-log-list" class="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5"></div>
+      <div id="settings-log-list" class="flex-1 min-h-0 overflow-y-auto space-y-2 -mx-1.5 px-1.5 py-1"></div>
     </div>
   </div>
 
@@ -5815,7 +5829,7 @@
         </button>
       </div>
 
-      <div id="rec-history-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-0.5"></div>
+      <div id="rec-history-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 -mx-1.5 px-1.5 py-1"></div>
     </div>
   </div>
 
@@ -5840,7 +5854,7 @@
         </div>
       </div>
 
-      <div class="flex-1 min-h-0 overflow-y-auto space-y-4 pr-0.5">
+      <div class="flex-1 min-h-0 overflow-y-auto space-y-4 -mx-1.5 px-1.5 py-1">
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
             <span class="text-[11px] font-semibold text-slate-500 block">Total Modal</span>
@@ -5943,7 +5957,7 @@
               <span class="flex items-center gap-1.5"><i data-lucide="history" class="w-3.5 h-3.5 text-slate-500"></i> Ditemukan Riwayat Serupa</span>
               <span class="text-[10px] text-slate-500 font-medium">Ketuk untuk terapkan</span>
             </div>
-            <div id="rec-history-options" class="space-y-1.5 max-h-32 overflow-y-auto pr-1"></div>
+            <div id="rec-history-options" class="space-y-1.5 max-h-32 overflow-y-auto px-1 py-1"></div>
           </div>
 
           <!-- 3. NAMA & NOMINAL TAGIHAN (2 KOLOM DI PC) -->
@@ -6141,7 +6155,7 @@
         </button>
       </div>
 
-      <form onsubmit="saveCustomParameter(event)" class="flex-1 overflow-y-auto space-y-3.5 pr-1 text-xs">
+      <form onsubmit="saveCustomParameter(event)" class="flex-1 overflow-y-auto space-y-3.5 -mx-1.5 px-1.5 py-1 text-xs">
         <input type="hidden" id="param-id" />
         
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-50 p-3 rounded-2xl border border-slate-200/80">
@@ -6208,7 +6222,7 @@
 
   <!-- MODAL BUAT PIN BARU SETELAH VERIFIKASI GOOGLE -->
   <div id="applock-reset-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[220] hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center max-h-[92vh] overflow-y-auto">
       <div class="w-12 h-12 bg-blue-100 text-blue-700 rounded-xl flex items-center justify-center mx-auto">
         <i data-lucide="unlock" class="w-6 h-6"></i>
       </div>
@@ -6380,7 +6394,7 @@
         <button type="button" onclick="closeModal('dashboard-layout-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
 
-      <div id="dashboard-layout-list" class="flex-1 overflow-y-auto space-y-2 pr-1 text-xs"></div>
+      <div id="dashboard-layout-list" class="flex-1 overflow-y-auto space-y-2 -mx-1.5 px-1.5 py-1 text-xs"></div>
 
       <div class="flex items-center justify-between pt-3 border-t border-slate-100 shrink-0">
         <button type="button" onclick="resetDashboardLayout()" class="px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition">Reset Default</button>
@@ -6405,7 +6419,7 @@
         </button>
       </div>
 
-      <div id="settings-layout-list" class="flex-1 overflow-y-auto space-y-2 pr-1 text-xs"></div>
+      <div id="settings-layout-list" class="flex-1 overflow-y-auto space-y-2 -mx-1.5 px-1.5 py-1 text-xs"></div>
 
       <div class="flex items-center justify-between pt-3 border-t border-slate-100 shrink-0">
         <button type="button" onclick="resetSettingsLayout()" class="px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition">Reset Default</button>
@@ -6444,7 +6458,7 @@
         </div>
       </div>
 
-      <div class="flex-1 overflow-y-auto min-h-0 pr-1">
+      <div class="flex-1 overflow-y-auto min-h-0 -mx-1.5 px-1.5 py-1">
         <div id="ana-excl-selected-list" class="space-y-2"></div>
       </div>
 
@@ -6480,7 +6494,7 @@
         <span id="excl-picker-count-pill" class="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white border border-amber-200 text-amber-800 whitespace-nowrap shrink-0">0 Kat • 0 Sub • 0 Tx</span>
       </div>
 
-      <div class="flex-1 overflow-y-auto min-h-0 pr-1">
+      <div class="flex-1 overflow-y-auto min-h-0 -mx-1.5 px-1.5 py-1">
         <div id="excl-picker-panel-cat" class="space-y-3">
           <input type="text" id="excl-picker-cat-search" oninput="updateExclusionPickerCatSearch(this.value)" placeholder="Cari nama kategori atau subkategori..." class="w-full h-9 text-xs border border-slate-300 rounded-xl px-3 bg-white outline-none focus:ring-2 focus:ring-indigo-500" />
           <div id="excl-picker-cat-list" class="space-y-2"></div>
@@ -6526,7 +6540,7 @@
 
   <!-- ==================== MODAL AKSI MASSAL (BULK EDIT TRANSAKSI) ==================== -->
   <div id="bulk-edit-tx-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-[70] hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 border border-slate-100">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 border border-slate-100 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <h3 id="bulk-edit-modal-title" class="text-base font-bold text-slate-900">Ubah Massal Transaksi</h3>
         <button type="button" onclick="closeModal('bulk-edit-tx-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
@@ -6573,7 +6587,7 @@
         <button type="button" onclick="closeModal('external-import-mapper-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
 
-      <div class="flex-1 overflow-y-auto space-y-4 pr-1 text-xs">
+      <div class="flex-1 overflow-y-auto space-y-4 -mx-1.5 px-1.5 py-1 text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200/80">
           <label class="flex items-center gap-2 cursor-pointer font-semibold text-slate-700">
             <input type="checkbox" id="ext-has-header-chk" checked onchange="renderExternalMapperUi()" class="rounded text-indigo-600 h-4 w-4" />
@@ -6686,7 +6700,7 @@
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
-      <div id="rec-calendar-modal-body" class="flex-1 min-h-0 overflow-y-auto sm:pr-1 space-y-2 sm:space-y-3"></div>
+      <div id="rec-calendar-modal-body" class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 py-0.5 space-y-2 sm:space-y-3"></div>
     </div>
   </div>
 
@@ -6708,7 +6722,7 @@
         </button>
       </div>
       <form id="quick-tpl-param-form" onsubmit="submitQuickTemplateCustomParam(event, false)" class="flex-1 min-h-0 flex flex-col space-y-4">
-        <div id="quick-tpl-param-fields" class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1"></div>
+        <div id="quick-tpl-param-fields" class="flex-1 min-h-0 overflow-y-auto space-y-3 -mx-1.5 px-1.5 py-1"></div>
         <div class="shrink-0 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
           <button type="button" onclick="closeModal('quick-tpl-param-modal')" class="px-3.5 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition">Batal</button>
           <button type="button" onclick="submitQuickTemplateCustomParam(null, true)" class="px-3.5 py-2 text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl transition">Lewati</button>
@@ -6738,7 +6752,7 @@
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
-      <div id="dismissed-tpl-suggestions-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1"></div>
+      <div id="dismissed-tpl-suggestions-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 -mx-1.5 px-1.5 py-1"></div>
       <div class="shrink-0 flex items-center justify-between gap-2 pt-3 border-t border-slate-100 flex-wrap">
         <button type="button" id="btn-restore-all-dismissed-sug" onclick="restoreAllDismissedTemplateSuggestions()" class="hidden h-9 px-3.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl inline-flex items-center gap-1.5 transition">
           <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Pulihkan Semua

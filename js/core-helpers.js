@@ -885,10 +885,13 @@ function positionSearchableSelectDropdown(selectId) {
   const inp = document.getElementById(`${selectId}-search`);
   if (!dd || !inp) return;
 
-  const inpRect = inp.getBoundingClientRect();
   const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-  let clipTop = 8;
-  let clipBottom = (typeof window !== 'undefined' ? window.innerHeight : 800) - (isMobile ? 74 : 12);
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  const vvTop = vv ? Math.max(0, vv.offsetTop || 0) : 0;
+  const vvBottom = vv ? ((vv.offsetTop || 0) + vv.height) : (typeof window !== 'undefined' ? window.innerHeight : 800);
+  const kbOpen = typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('ft-kb-open');
+  let clipTop = vvTop + 8;
+  let clipBottom = vvBottom - (isMobile && !kbOpen ? 74 : 10);
 
   let parent = inp.parentElement;
   while (parent && parent !== document.body && parent !== document.documentElement) {
@@ -902,6 +905,14 @@ function positionSearchableSelectDropdown(selectId) {
     parent = parent.parentElement;
   }
 
+  let inpRect = inp.getBoundingClientRect();
+  if (isMobile && inp.closest && inp.closest('[id$="-modal"]:not(.hidden)') && typeof ensureElementVisibleInModal === 'function') {
+    if (inpRect.top < clipTop + 8 || inpRect.bottom > clipBottom - 8) {
+      ensureElementVisibleInModal(inp, 'center');
+      inpRect = inp.getBoundingClientRect();
+    }
+  }
+
   const spaceBelow = Math.max(0, clipBottom - inpRect.bottom - 4);
   const spaceAbove = Math.max(0, inpRect.top - clipTop - 4);
   const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
@@ -909,11 +920,21 @@ function positionSearchableSelectDropdown(selectId) {
   dd.classList.remove('top-full', 'mt-1', 'bottom-full', 'mb-1');
   if (openUpward) {
     dd.classList.add('bottom-full', 'mb-1');
-    dd.style.maxHeight = `${Math.max(100, Math.min(192, Math.floor(spaceAbove)))}px`;
+    dd.style.maxHeight = `${Math.max(88, Math.min(192, Math.floor(spaceAbove)))}px`;
   } else {
     dd.classList.add('top-full', 'mt-1');
-    dd.style.maxHeight = `${Math.max(100, Math.min(192, Math.floor(spaceBelow)))}px`;
+    dd.style.maxHeight = `${Math.max(88, Math.min(192, Math.floor(spaceBelow)))}px`;
   }
+}
+
+function repositionAllOpenSearchableSelectDropdowns() {
+  if (typeof SEARCHABLE_SELECT_IDS === 'undefined' || !Array.isArray(SEARCHABLE_SELECT_IDS)) return;
+  SEARCHABLE_SELECT_IDS.forEach(selectId => {
+    const dd = document.getElementById(`${selectId}-dropdown`);
+    if (dd && !dd.classList.contains('hidden')) {
+      positionSearchableSelectDropdown(selectId);
+    }
+  });
 }
 
 function closeSearchableSelectDropdown(selectId, restoreDisplay = true) {

@@ -357,3 +357,29 @@ test('Quick-add category/subcategory, dropdown refreshes, tx-type switch, recurr
   assert.ok(remJs.includes('clearRecAutoFilledFieldIfUnedited') && remJs.includes('setRecAutoFilledField'), 'Recurring auto-fill must preserve manually typed reminder fields');
   assert.ok(goalsJs.includes('commitAllActiveSplitCombos') && goalsJs.includes('commitTxTagInput'), 'saveCurrentTxAsTemplate must commit pending combos and tags');
 });
+
+test('Mobile modals prevent left focus-ring clipping and scroll focused fields (including tx-note) above the soft keyboard', () => {
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const numpadJs = fs.readFileSync(path.join(rootDir, 'js', 'pwa-numpad.js'), 'utf8');
+  const coreJs = fs.readFileSync(path.join(rootDir, 'js', 'core-helpers.js'), 'utf8');
+
+  assert.ok(html.includes('id="tx-modal-body" class="flex-1 min-h-0 overflow-y-auto -mx-1.5 px-1.5 py-1"'), '#tx-modal-body must reserve horizontal/vertical ring buffer via -mx-1.5 px-1.5 py-1');
+  assert.ok(html.includes('--ft-overlay-top: 0px;'), 'index.html must define --ft-overlay-top for visualViewport offsetTop tracking');
+  assert.ok(html.includes('transition-duration: 0ms !important;'), 'ft-kb-open must disable modal max-height transition lag when keyboard opens');
+  assert.ok(html.includes('padding-bottom: 1.5rem !important;'), '#tx-modal-body must keep extra bottom scroll room while mobile keyboard is open');
+  assert.ok(!/id="tx-modal-body"[^>]*pr-0\.5/.test(html), '#tx-modal-body must not revert to unpadded left edge');
+
+  // Verify compact form modal cards can scroll under mobile keyboard
+  for (const modalId of ['account-modal', 'category-modal', 'quick-add-cat-modal', 'budget-modal', 'goal-action-modal', 'bulk-edit-tx-modal', 'applock-reset-modal']) {
+    const idx = html.indexOf(`id="${modalId}"`);
+    assert.ok(idx !== -1, `Modal ${modalId} must exist`);
+    const cardSnippet = html.slice(idx, idx + 320);
+    assert.ok(cardSnippet.includes('overflow-y-auto') && cardSnippet.includes('max-h-[92vh]'), `Modal ${modalId} card must allow scrolling under mobile keyboard`);
+  }
+
+  assert.ok(numpadJs.includes('findModalScrollParent') && numpadJs.includes('--ft-overlay-top'), 'pwa-numpad.js must track visualViewport offsetTop and resolve actual scrollable modal parents');
+  assert.ok(numpadJs.includes('safeVvBottom') && numpadJs.includes('bottomPad = isTextarea ? 32 : 24'), 'ensureElementVisibleInModal must clamp strictly above visualViewport/numpad with extra clearance for textareas');
+  assert.ok(numpadJs.includes('repositionAllOpenSearchableSelectDropdowns'), 'syncViewportKeyboardInset must reposition universal searchable select dropdowns');
+  assert.ok(coreJs.includes('function repositionAllOpenSearchableSelectDropdowns()') && coreJs.includes('window.visualViewport'), 'core-helpers.js must clamp universal searchable selects to visualViewport');
+});
+
