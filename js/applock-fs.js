@@ -302,6 +302,40 @@ async function forgotPinViaGoogle() {
     return;
   }
 
+  const isTauriWin = typeof DesktopBridge !== 'undefined'
+    && typeof DesktopBridge.isTauriDesktopRuntime === 'function'
+    && DesktopBridge.isTauriDesktopRuntime();
+  if (isTauriWin) {
+    if (typeof DesktopBridge.ensureDesktopOAuthStatusReady === 'function') {
+      try { await DesktopBridge.ensureDesktopOAuthStatusReady(); } catch (_) {}
+    }
+    const oauthSt = typeof DesktopBridge.getDesktopOAuthStatus === 'function'
+      ? DesktopBridge.getDesktopOAuthStatus()
+      : null;
+    const desktopClientId = String(localStorage.getItem('vf_gdrive_client_id') || oauthSt?.clientId || '').trim();
+    if (!desktopClientId) {
+      showAppAlert("Aplikasi belum terhubung dengan Google Client ID di Pengaturan.");
+      return;
+    }
+    const canUseDesktopNative = typeof DesktopBridge.desktopOAuthSignIn === 'function'
+      && Boolean(oauthSt?.hasClientSecret || oauthSt?.hasCredentials || oauthSt?.hasRefreshToken);
+    if (canUseDesktopNative) {
+      try {
+        const res = await DesktopBridge.desktopOAuthSignIn({
+          clientId: desktopClientId,
+          forceSelectAccount: true
+        });
+        await verifyGoogleAccountForPinReset(res?.accessToken || '');
+      } catch (err) {
+        const msg = String(err?.message || err || '');
+        if (!msg.toLowerCase().includes('dibatalkan')) {
+          showAppAlert("Verifikasi akun Google Desktop gagal: " + msg);
+        }
+      }
+      return;
+    }
+  }
+
   const clientId = localStorage.getItem('vf_gdrive_client_id');
   if (!clientId) {
     showAppAlert("Aplikasi belum terhubung dengan Google Client ID di Pengaturan.");
@@ -318,10 +352,9 @@ async function forgotPinViaGoogle() {
     scope: 'https://www.googleapis.com/auth/drive.appdata',
     callback: async (res) => {
       if (res && res.error) {
-        const isTauriWin = typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime();
         showAppAlert(
           `Verifikasi Google gagal (${res.error}).` +
-          (isTauriWin ? '\n\nPastikan http://localhost:14200 terdaftar di Authorized JavaScript origins pada Google Cloud Console.' : '')
+          (isTauriWin ? '\n\nUntuk Windows Desktop: isi Client Secret Desktop app (GOCSPX-...) di Pengaturan, atau pastikan http://localhost:14200 terdaftar di Authorized JavaScript origins pada Google Cloud Console.' : '')
         );
         return;
       }
@@ -330,10 +363,9 @@ async function forgotPinViaGoogle() {
     error_callback: (err) => {
       const t = String(err?.type || 'auth_failed');
       if (t !== 'popup_closed') {
-        const isTauriWin = typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime();
         showAppAlert(
           `Pop-up verifikasi Google gagal (${t}).` +
-          (isTauriWin ? '\n\nPastikan http://localhost:14200 terdaftar di Authorized JavaScript origins pada Google Cloud Console.' : '')
+          (isTauriWin ? '\n\nUntuk Windows Desktop: isi Client Secret Desktop app (GOCSPX-...) di Pengaturan, atau pastikan http://localhost:14200 terdaftar di Authorized JavaScript origins pada Google Cloud Console.' : '')
         );
       }
     }

@@ -438,8 +438,21 @@ async function confirmExitApp() {
   }, 100);
 }
 
+function isDesktopTrayPopupWindow() {
+  try {
+    return Boolean(
+      typeof DesktopBridge !== 'undefined'
+      && typeof DesktopBridge.getTrayPopupMode === 'function'
+      && DesktopBridge.getTrayPopupMode()
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
 // Pemicu saat aplikasi diminimalkan / layar dimatikan / tab dibuka kembali (HP & PC)
 document.addEventListener('visibilitychange', async () => {
+  if (isDesktopTrayPopupWindow()) return;
   if (document.visibilityState === 'hidden') {
     // Saat aplikasi ditinggalkan/ditutup ke latar belakang: langsung unggah jika ada pending
     flushPendingCloudPush();
@@ -483,21 +496,25 @@ document.addEventListener('visibilitychange', async () => {
 
 // Pemicu saat jendela browser ditutup (PC/HP) atau tab dibekukan
 window.addEventListener('pagehide', () => {
+  if (isDesktopTrayPopupWindow()) return;
   if (typeof flushPendingSnapshotWrite === 'function') flushPendingSnapshotWrite();
   flushPendingCloudPush();
 });
 
 window.addEventListener('beforeunload', () => {
+  if (isDesktopTrayPopupWindow()) return;
   if (typeof flushPendingSnapshotWrite === 'function') flushPendingSnapshotWrite();
   flushPendingCloudPush();
 });
 
 document.addEventListener('freeze', () => {
+  if (isDesktopTrayPopupWindow()) return;
   flushPendingCloudPush();
 });
 
 // Pengecekan rutin otomatis setiap 10 menit saat aplikasi sedang aktif menyala
 setInterval(() => {
+  if (isDesktopTrayPopupWindow()) return;
   const sessionOk = typeof isCloudAuthSessionActive === 'function' ? isCloudAuthSessionActive() : isGdriveSessionActive();
   if (navigator.onLine && sessionOk) {
     autoPullFromCloud();

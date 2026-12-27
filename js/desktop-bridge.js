@@ -1438,22 +1438,51 @@
     clientId: '',
     email: ''
   };
+  let desktopOAuthStatusResolved = false;
+  let desktopOAuthStatusPromise = null;
 
   async function desktopOAuthStatus() {
-    if (!isTauriDesktopRuntime()) return cachedDesktopOAuthStatus;
+    if (!isTauriDesktopRuntime()) {
+      desktopOAuthStatusResolved = true;
+      return cachedDesktopOAuthStatus;
+    }
+    if (desktopOAuthStatusPromise) {
+      return desktopOAuthStatusPromise;
+    }
+    desktopOAuthStatusPromise = (async () => {
+      try {
+        const res = await invokeDesktop('desktop_oauth_status');
+        if (res && typeof res === 'object') {
+          cachedDesktopOAuthStatus = {
+            hasCredentials: Boolean(res.hasCredentials),
+            hasClientSecret: Boolean(res.hasClientSecret),
+            hasRefreshToken: Boolean(res.hasRefreshToken),
+            clientId: String(res.clientId || ''),
+            email: String(res.email || '')
+          };
+        }
+      } catch (_) {}
+      desktopOAuthStatusResolved = true;
+      return cachedDesktopOAuthStatus;
+    })();
     try {
-      const res = await invokeDesktop('desktop_oauth_status');
-      if (res && typeof res === 'object') {
-        cachedDesktopOAuthStatus = {
-          hasCredentials: Boolean(res.hasCredentials),
-          hasClientSecret: Boolean(res.hasClientSecret),
-          hasRefreshToken: Boolean(res.hasRefreshToken),
-          clientId: String(res.clientId || ''),
-          email: String(res.email || '')
-        };
-      }
-    } catch (_) {}
-    return cachedDesktopOAuthStatus;
+      return await desktopOAuthStatusPromise;
+    } finally {
+      desktopOAuthStatusPromise = null;
+    }
+  }
+
+  async function ensureDesktopOAuthStatusReady() {
+    if (!isTauriDesktopRuntime()) {
+      desktopOAuthStatusResolved = true;
+      return cachedDesktopOAuthStatus;
+    }
+    if (desktopOAuthStatusResolved) return cachedDesktopOAuthStatus;
+    return await desktopOAuthStatus();
+  }
+
+  function isDesktopOAuthStatusResolved() {
+    return !isTauriDesktopRuntime() || desktopOAuthStatusResolved;
   }
 
   function getDesktopOAuthStatus() {
@@ -1756,6 +1785,8 @@
       invokeDesktop('broadcast_daily_sync_state', { payload: payload || {} }).catch(() => {});
     },
     desktopOAuthStatus,
+    ensureDesktopOAuthStatusReady,
+    isDesktopOAuthStatusResolved,
     getDesktopOAuthStatus,
     hasDesktopNativeOAuth,
     desktopOAuthSignIn,

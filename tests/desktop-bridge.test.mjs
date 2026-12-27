@@ -383,3 +383,70 @@ test('Mobile modals prevent left focus-ring clipping and scroll focused fields (
   assert.ok(coreJs.includes('function repositionAllOpenSearchableSelectDropdowns()') && coreJs.includes('window.visualViewport'), 'core-helpers.js must clamp universal searchable selects to visualViewport');
 });
 
+test('Windows Desktop hibernate/wake guards block tray-popup GSI fallbacks and await DPAPI OAuth readiness', () => {
+  const bridgeJs = fs.readFileSync(path.join(rootDir, 'js', 'desktop-bridge.js'), 'utf8');
+  const cloudSync = fs.readFileSync(path.join(rootDir, 'js', 'cloud-sync.js'), 'utf8');
+  const numpadJs = fs.readFileSync(path.join(rootDir, 'js', 'pwa-numpad.js'), 'utf8');
+  const appLockJs = fs.readFileSync(path.join(rootDir, 'js', 'applock-fs.js'), 'utf8');
+
+  assert.ok(
+    bridgeJs.includes('async function ensureDesktopOAuthStatusReady()')
+      && bridgeJs.includes('function isDesktopOAuthStatusResolved()')
+      && bridgeJs.includes('ensureDesktopOAuthStatusReady,')
+      && bridgeJs.includes('isDesktopOAuthStatusResolved,'),
+    'desktop-bridge.js must expose OAuth status readiness helpers'
+  );
+
+  assert.ok(
+    cloudSync.includes('async function ensureDesktopOAuthReadyIfTauri()')
+      && cloudSync.includes('function isDesktopNativeCredentialsConfigured()'),
+    'cloud-sync.js must define ensureDesktopOAuthReadyIfTauri and isDesktopNativeCredentialsConfigured'
+  );
+
+  for (const fnSig of [
+    'async function ensureValidGdriveToken(',
+    'async function maybeTriggerGdriveRefreshOnUserGesture(',
+    'async function triggerInitialCloudAutoSync()',
+    'async function handleAppReturnCloudSync(',
+    'async function onTabSwitchCloudSync(',
+    'async function attemptSingleDailySync('
+  ]) {
+    const startIdx = cloudSync.indexOf(fnSig);
+    assert.ok(startIdx !== -1, `${fnSig} must exist in cloud-sync.js`);
+    const snippet = cloudSync.slice(startIdx, startIdx + 550);
+    assert.ok(snippet.includes('isTrayPopupContext()'), `${fnSig} must guard against tray-popup execution`);
+    assert.ok(snippet.includes('ensureDesktopOAuthReadyIfTauri()'), `${fnSig} must await desktop OAuth status readiness`);
+  }
+
+  assert.ok(
+    cloudSync.includes("window.addEventListener('online', async () => {\n    if (isTrayPopupContext()) return;")
+      && cloudSync.includes("window.addEventListener('focus', async () => {\n    if (isTrayPopupContext()) return;")
+      && cloudSync.includes("window.addEventListener('pageshow', async (e) => {\n    if (isTrayPopupContext()) return;")
+      && cloudSync.includes("document.addEventListener(evtName, (e) => {\n      if (isTrayPopupContext()) return;"),
+    'cloud-sync.js top-level window/document event listeners must exit early in tray-popup context'
+  );
+
+  const ensureValidMatch = cloudSync.match(/async function ensureValidGdriveToken\([\s\S]*?\n\}/);
+  assert.ok(ensureValidMatch, 'ensureValidGdriveToken must exist');
+  assert.ok(ensureValidMatch[0].includes('if (isDesktopNativeCredentialsConfigured())'), 'ensureValidGdriveToken must block WebView GSI fallback when desktop credentials exist');
+  const desktopBranchCount = (ensureValidMatch[0].match(/if \(isDesktopNativeCloudAuth\(\)\)/g) || []).length;
+  assert.equal(desktopBranchCount, 1, 'ensureValidGdriveToken must preserve single isDesktopNativeCloudAuth() branch');
+
+  assert.ok(numpadJs.includes('function isDesktopTrayPopupWindow()'), 'pwa-numpad.js must define isDesktopTrayPopupWindow');
+  for (const listenerAnchor of [
+    "document.addEventListener('visibilitychange', async () => {\n  if (isDesktopTrayPopupWindow()) return;",
+    "window.addEventListener('pagehide', () => {\n  if (isDesktopTrayPopupWindow()) return;",
+    "window.addEventListener('beforeunload', () => {\n  if (isDesktopTrayPopupWindow()) return;",
+    "document.addEventListener('freeze', () => {\n  if (isDesktopTrayPopupWindow()) return;",
+    "setInterval(() => {\n  if (isDesktopTrayPopupWindow()) return;"
+  ]) {
+    assert.ok(numpadJs.includes(listenerAnchor), `pwa-numpad.js must skip tray popups for ${listenerAnchor.split('(')[0]}`);
+  }
+
+  assert.ok(
+    appLockJs.includes('DesktopBridge.desktopOAuthSignIn') && appLockJs.includes('ensureDesktopOAuthStatusReady'),
+    'applock-fs.js must route Forgot PIN Google verification through Windows Desktop native OAuth when configured'
+  );
+});
+
+
