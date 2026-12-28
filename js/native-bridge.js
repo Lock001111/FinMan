@@ -895,6 +895,9 @@
       let addedCount = 0;
       let recurringUpdatedCount = 0;
 
+      const drainBaseMs = Date.now();
+      let drainSeq = 0;
+
       for (const raw of pending) {
         if (!raw || !raw.id) continue;
         const txId = String(raw.id);
@@ -905,6 +908,15 @@
         const cleanType = ['income', 'expense', 'transfer'].includes(raw.type) ? raw.type : 'expense';
         const amount = parseFloat(raw.amount) || 0;
         if (amount <= 0) continue;
+
+        const rawCreatedAtNum = Number(raw.createdAt);
+        const createdAt = (Number.isFinite(rawCreatedAtNum) && rawCreatedAtNum > 0)
+          ? rawCreatedAtNum
+          : (drainBaseMs + (drainSeq++));
+        const rawUpdatedAtStr = typeof raw.updatedAt === 'string' ? raw.updatedAt.trim() : '';
+        const updatedAt = (rawUpdatedAtStr && !Number.isNaN(Date.parse(rawUpdatedAtStr)))
+          ? rawUpdatedAtStr
+          : new Date(createdAt).toISOString();
 
         const txObj = {
           id: txId,
@@ -918,7 +930,9 @@
           categoryId: cleanType === 'transfer' ? '' : String(raw.categoryId || ''),
           subcategory: cleanType === 'transfer' ? '' : String(raw.subcategory || ''),
           tags: Array.isArray(raw.tags) ? raw.tags : [],
-          note: String(raw.note || '')
+          note: String(raw.note || ''),
+          createdAt,
+          updatedAt
         };
 
         transactions.unshift(txObj);

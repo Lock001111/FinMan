@@ -113,13 +113,20 @@ function calcDueDateStr(itemOrLastPaid, validityDays = 28, cycleType = 'days', d
 
 // ==================== B2: RINGKASAN KEWAJIBAN TAGIHAN BULAN BERJALAN ====================
 function getCurrentMonthBillObligationSummary(referenceMonthStr = null) {
+  const activeMonthStr = typeof getCurrentReportingMonthStr === 'function'
+    ? getCurrentReportingMonthStr()
+    : `${curYear}-${curMonth}`;
   const targetMonth = (typeof referenceMonthStr === 'string' && /^\d{4}-\d{2}$/.test(referenceMonthStr))
     ? referenceMonthStr
-    : `${curYear}-${curMonth}`;
+    : activeMonthStr;
+  const isCurrentPeriod = (targetMonth === activeMonthStr);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
   const items = [];
+  let overdueCount = 0;
+  let overdueTotal = 0;
+
   (recurringBills || []).forEach(bill => {
     const resolved = resolveRecurringCycleInfo(bill);
     const dueDateStr = bill.customDueDate || calcDueDateStr(
@@ -130,21 +137,28 @@ function getCurrentMonthBillObligationSummary(referenceMonthStr = null) {
       resolved.cycleInterval,
       resolved.dueMonth
     );
+    if (!dueDateStr) return;
+    const dueDate = parseLocalDate(dueDateStr);
+    const diffDays = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
     const inPeriod = typeof isDateInReportingPeriod === 'function'
       ? isDateInReportingPeriod(dueDateStr, targetMonth)
       : dueDateStr.startsWith(targetMonth);
-    if (!dueDateStr || !inPeriod) return;
+    const isOverdue = isCurrentPeriod && diffDays < 0;
+    if (!inPeriod && !isOverdue) return;
     const amt = parseFloat(bill.amount) || 0;
     if (amt <= 0) return;
-    const dueDate = parseLocalDate(dueDateStr);
-    const diffDays = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
+    if (isOverdue) {
+      overdueCount++;
+      overdueTotal += amt;
+    }
     items.push({
       id: bill.id,
       name: bill.name,
       amount: amt,
       dueDateStr,
       dueDate,
-      diffDays
+      diffDays,
+      isOverdue
     });
   });
 
@@ -154,6 +168,8 @@ function getCurrentMonthBillObligationSummary(referenceMonthStr = null) {
     monthPrefix: targetMonth,
     totalDue,
     count: items.length,
+    overdueCount,
+    overdueTotal,
     items
   };
 }

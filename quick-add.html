@@ -1844,7 +1844,15 @@
       }
 
       if (detailEl) {
-        const cycleLabel = bill.cycleType === 'once' ? '1x Bayar' : (bill.cycleType === 'monthly' ? 'Bulanan' : (bill.cycleType || 'Rutin'));
+        const cycleLabel = bill.cycleType === 'once'
+          ? '1x Bayar'
+          : (bill.cycleType === 'yearly'
+            ? 'Tahunan'
+            : (bill.cycleType === 'monthly'
+              ? 'Bulanan'
+              : (bill.cycleType === 'days'
+                ? `Setiap ${bill.validityDays || 28} Hari`
+                : (bill.cycleType || 'Rutin'))));
         detailEl.textContent = `Nominal pas: Rp ${formatDots(bill.amount)} • Siklus: ${cycleLabel}${dueFormatted ? ' • ' + dueFormatted : ''}`;
       }
 
@@ -2224,12 +2232,14 @@
       });
 
       const now = new Date();
+      const nowMs = now.getTime();
+      const nowIso = now.toISOString();
       const dateStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-      const uniqueId = Date.now();
+      const uniqueSuffix = nowMs + '-' + Math.random().toString(36).slice(2, 8);
 
       const txPayload = {
-        id: 'tx-wgt-' + uniqueId,
-        widgetTxId: 'wtx-' + uniqueId,
+        id: 'tx-wgt-' + uniqueSuffix,
+        widgetTxId: 'wtx-' + uniqueSuffix,
         type: currentType,
         amount: amt,
         adminFee: adminFee,
@@ -2243,6 +2253,8 @@
         subcategory: currentType === 'transfer' ? '' : selectedSubcategory,
         tags: mergedTags,
         note: finalNote,
+        createdAt: nowMs,
+        updatedAt: nowIso,
         payingRecurringBillId: payingBillId || null,
         payingRecurringBillName: payingBillName || null
       };

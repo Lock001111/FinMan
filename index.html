@@ -221,7 +221,10 @@
     }
     html.dark .hover\:bg-slate-50:hover,
     html.dark .hover\:bg-slate-100:hover,
-    html.dark .hover\:bg-slate-200:hover {
+    html.dark .hover\:bg-slate-200:hover,
+    html.dark .hover\:bg-slate-300:hover,
+    html.dark .active\:bg-slate-300:active,
+    html.dark .active\:bg-slate-400:active {
       background-color: #1e293b !important;
     }
     html.dark .hover\:text-slate-700:hover,
@@ -512,6 +515,8 @@
     html.dark .bg-emerald-50\/20,
     html.dark .bg-emerald-50\/90,
     html.dark .bg-emerald-200,
+    html.dark .hover\:bg-emerald-50\/30:hover,
+    html.dark .hover\:bg-emerald-50\/40:hover,
     html.dark .hover\:bg-emerald-50\/70:hover {
       background-color: rgba(16, 185, 129, 0.16) !important;
       border-color: rgba(52, 211, 153, 0.34) !important;
@@ -554,7 +559,8 @@
       color: #d8b4fe !important;
     }
     html.dark .hover\:bg-teal-50:hover,
-    html.dark .hover\:bg-teal-100:hover {
+    html.dark .hover\:bg-teal-100:hover,
+    html.dark .group:hover .group-hover\:bg-teal-100 {
       background-color: rgba(20, 184, 166, 0.16) !important;
       border-color: rgba(45, 212, 191, 0.34) !important;
     }
@@ -680,7 +686,7 @@
       padding: 0.375rem 0.625rem !important;
     }
     html.ft-tray-quick-add #tx-modal-templates-strip {
-      max-height: 2.35rem !important;
+      max-height: 4.5rem !important;
     }
     html.ft-tray-quick-add #tx-form-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
@@ -708,12 +714,28 @@
     html.ft-tray-balances #reconcile-account-modal {
       z-index: 150 !important;
     }
+    html.ft-tray-balances #sync-conflict-modal {
+      z-index: 172 !important;
+    }
     html.ft-tray-bills #tray-bills-panel {
       display: flex !important;
     }
     html.ft-tray-bills #transaction-modal,
     html.ft-tray-bills #recurring-bill-modal {
       z-index: 150 !important;
+    }
+    html.ft-tray-bills #budget-overrun-modal {
+      z-index: 165 !important;
+    }
+    html.ft-tray-bills #quick-tpl-param-modal {
+      z-index: 168 !important;
+    }
+    html.ft-tray-bills #quick-add-cat-modal {
+      z-index: 170 !important;
+    }
+    html.ft-tray-bills #recurring-conflict-modal,
+    html.ft-tray-bills #sync-conflict-modal {
+      z-index: 172 !important;
     }
     html.ft-tray-update #desktop-update-modal {
       display: flex !important;
@@ -798,10 +820,10 @@
     }
     /* Smart upward-flipped searchable dropdowns */
     .ft-dd-open-up {
-      top: auto !important;
-      bottom: 100% !important;
-      margin-top: 0 !important;
-      margin-bottom: 0.25rem !important;
+      top: auto;
+      bottom: 100%;
+      margin-top: 0;
+      margin-bottom: 0.25rem;
       box-shadow: 0 -10px 25px -5px rgba(15, 23, 42, 0.16), 0 -4px 10px -4px rgba(15, 23, 42, 0.1) !important;
     }
     html.dark .ft-dd-open-up {
@@ -4579,7 +4601,7 @@
                         <button type="button" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleTxCatSubcatDropdownBtn('category')" aria-label="Buka daftar kategori" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
                           <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
                         </button>
-                        <div id="tx-category-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-[140] p-1 space-y-0.5 text-xs"></div>
+                        <div id="tx-category-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-[180] p-1 space-y-0.5 text-xs"></div>
                       </div>
                     </div>
                     <div class="min-w-0">
@@ -4600,7 +4622,7 @@
                           <button type="button" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleTxCatSubcatDropdownBtn('subcategory')" aria-label="Buka daftar subkategori" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
                             <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
                           </button>
-                          <div id="tx-subcategory-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-[140] p-1 space-y-0.5 text-xs"></div>
+                          <div id="tx-subcategory-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-[180] p-1 space-y-0.5 text-xs"></div>
                         </div>
                         <button type="button" onclick="openQuickAddCatModal()" data-tooltip="Tambah kategori / subkategori baru" aria-label="Tambah kategori atau subkategori baru" class="w-9 h-9 shrink-0 inline-flex items-center justify-center rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition">
                           <i data-lucide="plus" class="w-4 h-4"></i>
@@ -6946,7 +6968,7 @@
   </div>
 
   <!-- LAYAR PEMUATAN SINKRONISASI WAJIB PERTAMA HARI INI (HANYA TAMPIL SAAT APLIKASI TERBUKA) -->
-  <div id="daily-sync-overlay" class="hidden fixed inset-0 z-[218] bg-slate-50/98 backdrop-blur-sm items-center justify-center p-4 select-none">
+  <div id="daily-sync-overlay" class="hidden fixed inset-0 z-[210] bg-slate-50/98 backdrop-blur-sm items-center justify-center p-4 select-none">
     <div class="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-6 space-y-5 shadow-sm text-center">
       <div class="flex flex-col items-center gap-3">
         <div data-app-logo-badge class="w-12 h-12 rounded-2xl bg-emerald-600 text-white shadow-sm flex items-center justify-center">

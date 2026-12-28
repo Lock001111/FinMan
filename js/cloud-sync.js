@@ -4639,7 +4639,7 @@ function computeSmartMergePlan(cloudPayload, policy = 'latest', cloudModifiedTim
 
   const localSettingSnap = typeof getCurrentSettingPrefsSnapshot === 'function' ? getCurrentSettingPrefsSnapshot() : undefined;
   const mergedPayload = {
-    version: cloudPayload?.version || '1.5.8',
+    version: (typeof APP_VERSION !== 'undefined' && APP_VERSION ? String(APP_VERSION).trim().replace(/^v/i, '') : (cloudPayload?.version || '1.5.13')),
     timestamp: new Date().toISOString(),
     data: {
       accounts: accRes.merged,
@@ -4923,13 +4923,19 @@ async function resolveConflictKeepCloud() {
       if (typeof txEditLogs !== 'undefined') txEditLogs = mergedEditLogs;
       if (typeof settingsLogs !== 'undefined') settingsLogs = mergedSetLogs;
       persistState(false);
-      localStorage.setItem('vf_last_synced_fingerprint', buildCloudDataFingerprint(buildBackupPayload()));
-      saveSyncQueueBaseline();
+      const cloudFp = buildCloudDataFingerprint(payload);
+      localStorage.setItem('vf_last_synced_fingerprint', cloudFp);
+      saveSyncQueueBaseline(payload);
+      const localFpAfterLogs = buildCloudDataFingerprint(buildBackupPayload());
 
       cachedCloudConflictPayload = null;
       cachedCloudConflictModifiedTime = 0;
       pendingConflictPayload = null;
-      setSyncBadge('synced');
+      if (localFpAfterLogs !== cloudFp && typeof scheduleCloudAutoPush === 'function') {
+        scheduleCloudAutoPush();
+      } else {
+        setSyncBadge('synced');
+      }
       showAppAlert('Berhasil! Data perangkat ini telah diperbarui mengikuti data Google Drive.');
     } else {
       isSyncConflictLocked = true;

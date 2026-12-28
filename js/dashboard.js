@@ -125,7 +125,9 @@ function renderDashboardFreeCashWidget(totalLiquidNetWorth) {
   setText('free-cash-liquid', fmtWealth(totalLiquidNetWorth));
   setText('free-cash-bills', fmtBills(summary.totalDue));
   setText('free-cash-bills-count', summary.count > 0
-    ? `${summary.count} tagihan belum dibayar bulan ini`
+    ? (summary.overdueCount > 0
+      ? `${summary.count} tagihan belum dibayar (${summary.overdueCount} lewat jatuh tempo)`
+      : `${summary.count} tagihan belum dibayar bulan ini`)
     : 'Tidak ada tagihan jatuh tempo bulan ini');
 
   const availEl = document.getElementById('free-cash-available');

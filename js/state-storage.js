@@ -1280,9 +1280,91 @@ document.addEventListener('click', (e) => {
   closeModal(target.id);
 });
 
+function getTopmostOpenModalId() {
+  const getModalZ = (el) => {
+    if (!el) return 0;
+    try {
+      const compZ = typeof window.getComputedStyle === 'function' ? parseInt(window.getComputedStyle(el).zIndex, 10) : NaN;
+      if (!isNaN(compZ)) return compZ;
+    } catch (_) {}
+    const cls = String(el.className || '');
+    const match = cls.match(/\bz-\[(\d+)\]|\bz-(\d+)\b/);
+    return match ? parseInt(match[1] || match[2], 10) : 50;
+  };
+
+  const openModalCandidates = allModalIds
+    .map((id, idx) => {
+      const el = document.getElementById(id);
+      if (!el || el.classList.contains('hidden')) return null;
+      return { id, idx, z: getModalZ(el) };
+    })
+    .filter(Boolean);
+
+  if (openModalCandidates.length === 0) return null;
+  openModalCandidates.sort((a, b) => (a.z - b.z) || (a.idx - b.idx));
+  return openModalCandidates[openModalCandidates.length - 1].id;
+}
+
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' || e.key === 'Esc') {
-    closeAllOpenModals();
+  if (e.defaultPrevented || (e.key !== 'Escape' && e.key !== 'Esc')) return;
+
+  const appDialogEl = document.getElementById('app-dialog-modal');
+  if (appDialogEl && !appDialogEl.classList.contains('hidden')) {
+    e.preventDefault();
+    const cancelBtn = document.getElementById('app-dialog-cancel');
+    const okBtn = document.getElementById('app-dialog-ok');
+    if (cancelBtn && !cancelBtn.classList.contains('hidden')) cancelBtn.click();
+    else if (okBtn) okBtn.click();
+    return;
+  }
+
+  const appLockOverlayEl = document.getElementById('app-lock-overlay');
+  if (appLockOverlayEl && !appLockOverlayEl.classList.contains('hidden')) {
+    e.preventDefault();
+    const resetModalEl = document.getElementById('applock-reset-modal');
+    if (resetModalEl && !resetModalEl.classList.contains('hidden')) {
+      closeModal('applock-reset-modal');
+    }
+    return;
+  }
+
+  const exitConfirmEl = document.getElementById('exit-confirm-modal');
+  if (exitConfirmEl && !exitConfirmEl.classList.contains('hidden')) {
+    e.preventDefault();
+    if (typeof closeExitConfirmModal === 'function') closeExitConfirmModal();
+    else exitConfirmEl.classList.add('hidden');
+    syncBackgroundScrollLock();
+    return;
+  }
+
+  const numpadEl = document.getElementById('global-inapp-numpad');
+  if (numpadEl && !numpadEl.classList.contains('hidden')) {
+    e.preventDefault();
+    if (typeof closeInAppNumpad === 'function') closeInAppNumpad(true);
+    return;
+  }
+
+  const tourOverlayEl = document.getElementById('ft-page-tour-overlay');
+  if (tourOverlayEl && !tourOverlayEl.classList.contains('hidden')) {
+    e.preventDefault();
+    if (typeof closePageTour === 'function') closePageTour();
+    else tourOverlayEl.classList.add('hidden');
+    syncBackgroundScrollLock();
+    return;
+  }
+
+  const topModalId = getTopmostOpenModalId();
+  if (topModalId) {
+    e.preventDefault();
+    closeModal(topModalId);
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return;
+  }
+
+  const mobMenu = document.getElementById('mobile-menu');
+  if (mobMenu && !mobMenu.classList.contains('hidden')) {
+    e.preventDefault();
+    closeMobileMenu();
   }
 });
 
@@ -1339,29 +1421,9 @@ window.addEventListener('popstate', (e) => {
     return;
   }
 
-  const getModalZ = (el) => {
-    if (!el) return 0;
-    try {
-      const compZ = typeof window.getComputedStyle === 'function' ? parseInt(window.getComputedStyle(el).zIndex, 10) : NaN;
-      if (!isNaN(compZ)) return compZ;
-    } catch (_) {}
-    const cls = String(el.className || '');
-    const match = cls.match(/\bz-\[(\d+)\]|\bz-(\d+)\b/);
-    return match ? parseInt(match[1] || match[2], 10) : 50;
-  };
-
-  const openModalCandidates = allModalIds
-    .map((id, idx) => {
-      const el = document.getElementById(id);
-      if (!el || el.classList.contains('hidden')) return null;
-      return { id, idx, z: getModalZ(el) };
-    })
-    .filter(Boolean);
-
-  if (openModalCandidates.length > 0) {
-    openModalCandidates.sort((a, b) => (a.z - b.z) || (a.idx - b.idx));
-    const topModal = openModalCandidates[openModalCandidates.length - 1];
-    closeModal(topModal.id, { skipHistoryBack: true });
+  const topModalId = getTopmostOpenModalId();
+  if (topModalId) {
+    closeModal(topModalId, { skipHistoryBack: true });
     if (typeof lucide !== 'undefined') lucide.createIcons();
     return;
   }

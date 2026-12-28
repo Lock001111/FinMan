@@ -1184,7 +1184,15 @@ function renderStandardTrendsChart() {
   if (trendEntity === 'category') {
     entityNoun = 'Kategori';
     const targetCats = categories.filter(c => c.type === 'expense' && (catFilter === 'ALL' || c.id === catFilter));
-    seriesItems = targetCats.map(c => ({ key: c.id, label: c.name }));
+    seriesItems = targetCats.map(c => ({ key: c.id, label: c.name, isAdminFee: false }));
+    if (catFilter === 'ALL') {
+      const hasAnyAdminFee = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).some(tx =>
+        tx && tx.type === 'transfer' && (parseFloat(tx.adminFee) || 0) > 0 && (accFilter === 'ALL' || tx.accountId === accFilter)
+      );
+      if (hasAnyAdminFee) {
+        seriesItems.push({ key: '__ADMIN_FEE__', label: 'Biaya Admin Transfer', isAdminFee: true });
+      }
+    }
   } else if (trendEntity === 'subcategory') {
     entityNoun = 'Subkategori';
     const targetCats = categories.filter(c => c.type === 'expense' && (catFilter === 'ALL' || c.id === catFilter));
@@ -1241,7 +1249,9 @@ function renderStandardTrendsChart() {
   // 3. HITUNG NILAI MENTAH PER SLOT & PEMBATASAN TOP 5 + LAINNYA
   // =========================================================================
   const relevantTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).filter(tx => {
-    if (!tx || tx.type !== 'expense' || !tx.date) return false;
+    if (!tx || !tx.date) return false;
+    const isAdminTransfer = tx.type === 'transfer' && (parseFloat(tx.adminFee) || 0) > 0;
+    if (tx.type !== 'expense' && !(trendEntity === 'category' && catFilter === 'ALL' && isAdminTransfer)) return false;
     if (accFilter !== 'ALL' && tx.accountId !== accFilter) return false;
     return true;
   });
@@ -1256,6 +1266,11 @@ function renderStandardTrendsChart() {
           ? String(tx.date).slice(0, 10) === slot.key
           : txMatchesPeriod(tx.date, slot.key, paydaySpec);
         if (!matchedTime) return sum;
+
+        if (item.isAdminFee) {
+          return tx.type === 'transfer' ? (sum + (parseFloat(tx.adminFee) || 0)) : sum;
+        }
+        if (tx.type !== 'expense') return sum;
 
         if (trendEntity === 'tag') {
           if (!Array.isArray(tx.tags)) return sum;
@@ -1286,14 +1301,15 @@ function renderStandardTrendsChart() {
       totalSpent > 0 ||
       (trendEntity === 'subcategory' && subFilter !== 'ALL') ||
       (trendEntity === 'tag' && tagFilter !== 'ALL') ||
-      seriesItems.length <= 3
+      (!item.isAdminFee && seriesItems.length <= 3)
     ) {
       computedSeries.push({
         key: item.key,
         label: item.label,
         rawData,
         totalSpent,
-        isLainnya: false
+        isLainnya: false,
+        isAdminFee: Boolean(item.isAdminFee)
       });
     }
   });
@@ -1369,6 +1385,7 @@ function renderStandardTrendsChart() {
       pointHitRadius: 20,
       _entityKey: s.key,
       _isLainnya: s.isLainnya,
+      _isAdminFee: Boolean(s.isAdminFee),
       _otherKeys: s.otherKeys || null,
       _otherEntity: s.otherEntity || '',
       _isReference: false
@@ -1624,12 +1641,18 @@ function renderStandardTrendsChart() {
           let tabLabelOverride = '';
           let otherKeys = null;
           let otherEntity = '';
+          let drillType = 'expense';
+          let adminFeeOnly = false;
 
           if (c.ds._isLainnya) {
             catName = catFilter !== 'ALL' ? (categories.find(cat => cat.id === catFilter)?.name || 'ALL') : 'ALL';
             tabLabelOverride = c.ds.label || 'Lainnya';
             otherKeys = Array.isArray(c.ds._otherKeys) ? c.ds._otherKeys : null;
             otherEntity = c.ds._otherEntity || trendEntity;
+          } else if (c.ds._isAdminFee || c.ds._entityKey === '__ADMIN_FEE__') {
+            tabLabelOverride = 'Biaya Admin Transfer';
+            drillType = 'transfer';
+            adminFeeOnly = true;
           } else if (trendEntity === 'tag') {
             tagName = c.ds._entityKey || c.ds.label.replace(/^#+/, '');
             if (catFilter !== 'ALL') {
@@ -1657,7 +1680,8 @@ function renderStandardTrendsChart() {
             parentCategory: parentCatName,
             otherKeys,
             otherEntity,
-            type: 'expense',
+            adminFeeOnly,
+            type: drillType,
             year: targetSlot.periodType === 'year' ? targetTimeKey : null,
             month: targetSlot.periodType === 'month' ? targetTimeKey : null,
             date: targetSlot.periodType === 'date' ? targetTimeKey : null,

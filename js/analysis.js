@@ -911,7 +911,7 @@ function renderAnalysisView() {
       billsNoteEl.innerHTML = `
         <div class="flex items-center gap-2 min-w-0">
           <i data-lucide="calendar-clock" class="w-4 h-4 text-amber-600 shrink-0"></i>
-          <span>Terdapat <strong>${billSummary.count} tagihan reminder</strong> jatuh tempo periode ini dengan total kewajiban <strong>${hideAnaBills ? 'Rp ••••••' : formatCurrency(billSummary.totalDue)}</strong>.</span>
+          <span>Terdapat <strong>${billSummary.count} tagihan reminder</strong> ${billSummary.overdueCount > 0 ? `(termasuk <strong>${billSummary.overdueCount} lewat jatuh tempo</strong>) ` : ''}jatuh tempo periode ini dengan total kewajiban <strong>${hideAnaBills ? 'Rp ••••••' : formatCurrency(billSummary.totalDue)}</strong>.</span>
         </div>
         <button type="button" onclick="openReminderCalendarShortcut()" class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] inline-flex items-center gap-1 transition shrink-0">
           <i data-lucide="calendar-days" class="w-3.5 h-3.5"></i> Lihat Kalender Tagihan
@@ -2108,7 +2108,7 @@ function renderAnalysisHabitTracker(periodTxs) {
     const isSelected = (activeHighlightedHabitItem && activeHighlightedHabitItem.toLowerCase() === item.name.toLowerCase());
 
     return `
-      <div onclick="toggleHabitHighlight('${escapeHtml(item.name)}')" class="p-3 rounded-xl border cursor-pointer select-none transition-all ${
+      <div data-habit-name="${escapeHtml(item.name)}" onclick="toggleHabitHighlight(this.getAttribute('data-habit-name'))" class="p-3 rounded-xl border cursor-pointer select-none transition-all ${
         isSelected 
           ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-500 shadow-sm' 
           : 'bg-slate-50 border-slate-200/80 hover:bg-slate-100 hover:border-slate-300'

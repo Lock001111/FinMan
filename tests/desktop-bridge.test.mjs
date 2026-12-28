@@ -536,7 +536,7 @@ test('High-priority audit fixes: split exclusions, persisted cache sync, tx meta
   // 4. Cascade integrity on account/category delete & cloud conflict / export / reminder fixes
   assert.ok(settingsJs.includes('if (b.lastPaidAccountId === id) delete b.lastPaidAccountId;') && settingsJs.includes('Konversi transfer agar tidak menjadi self-transfer'.replace('Konversi', 'konversi')), 'deleteAccount must prevent self-transfers and clear lastPaidAccountId');
   assert.ok(settingsJs.includes('cleanupExclusionsForDeletedCategory(id)') && settingsJs.includes('Array.isArray(tpl.splits)'), 'deleteCategory must clean exclusions and template splits');
-  assert.ok(cloudJs.includes('isSplitTransaction(tx)') && cloudJs.includes("localStorage.setItem('vf_last_synced_fingerprint', buildCloudDataFingerprint(buildBackupPayload()));\n      saveSyncQueueBaseline();"), 'cloud-sync.js must handle split exclusions accurately and resync fingerprint/baseline after keepCloud');
+  assert.ok(cloudJs.includes('isSplitTransaction(tx)') && cloudJs.includes("localStorage.setItem('vf_last_synced_fingerprint', cloudFp);\n      saveSyncQueueBaseline(payload);"), 'cloud-sync.js must handle split exclusions accurately and resync fingerprint/baseline after keepCloud');
   assert.ok(exportJs.includes('count: effList.length') && exportJs.includes("else if (t.type === 'transfer' && fee > 0) periodNetFlow -= fee;"), 'import-export.js must align counts, exclusions, and transfer fees across summaries and tables');
   assert.ok(remJs.includes('onTxTypeChange(false)') && remJs.includes("syncSearchableSelectDisplay('tx-account')"), 'payRecurringBillQuick must preserve explicit fields and sync searchable account display');
 });
@@ -655,5 +655,190 @@ test('Low-priority audit fixes: collision-safe entity IDs, redundant budget_hist
     appInitJs.includes('<button type="button" onclick="selectPickerMonth(${idx})"'),
     'app-init.js must clamp picker year bounds (1900-2100) and set type="button" on calendar month buttons'
   );
+});
+
+test('Post-update high-priority audit fixes: z-index stacking, Escape stack/AppLock guard, apostrophe-safe onclicks, and widget queue timestamps', () => {
+  const html = readText('index.html');
+  const stateJs = readText('js', 'state-storage.js');
+  const tourJs = readText('js', 'manual-tour.js');
+  const analysisJs = readText('js', 'analysis.js');
+  const txJs = readText('js', 'transactions.js');
+  const quickAddHtml = readText('quick-add.html');
+  const nativeJs = readText('js', 'native-bridge.js');
+
+  // 1. Daily sync overlay must stay strictly below AppLock overlay, and tray child modals above z-150 parents
+  const dailySyncZ = Number(html.match(/id="daily-sync-overlay"[^>]*z-\[(\d+)\]/)?.[1]);
+  const appLockZ = Number(html.match(/id="app-lock-overlay"[^>]*z-\[(\d+)\]/)?.[1]);
+  const appDialogZ = Number(html.match(/id="app-dialog-modal"[^>]*z-\[(\d+)\]/)?.[1]);
+  assert.ok(Number.isFinite(dailySyncZ) && Number.isFinite(appLockZ) && Number.isFinite(appDialogZ), 'Overlay z-index classes must be numeric');
+  assert.ok(dailySyncZ < appLockZ, `daily-sync-overlay (z-${dailySyncZ}) must be below app-lock-overlay (z-${appLockZ})`);
+  assert.ok(appLockZ < appDialogZ, `app-lock-overlay (z-${appLockZ}) must be below app-dialog-modal (z-${appDialogZ})`);
+  assert.ok(
+    html.includes('html.ft-tray-balances #sync-conflict-modal') &&
+    html.includes('html.ft-tray-bills #budget-overrun-modal') &&
+    html.includes('html.ft-tray-bills #quick-tpl-param-modal') &&
+    html.includes('html.ft-tray-bills #quick-add-cat-modal') &&
+    html.includes('html.ft-tray-bills #recurring-conflict-modal'),
+    'Tray balances/bills child modals must be lifted above parent z-150 modals'
+  );
+
+  // 2. Escape key handler must close only topmost modal via closeModal, guard AppLock/dialogs/numpad/tour
+  assert.ok(stateJs.includes('function getTopmostOpenModalId()'), 'state-storage.js must extract getTopmostOpenModalId()');
+  const escBlock = stateJs.match(/window\.addEventListener\('keydown',\s*\(e\)\s*=>\s*\{[\s\S]*?\n\}\);/)?.[0] || '';
+  assert.ok(escBlock && !escBlock.includes('closeAllOpenModals()'), 'Escape handler must not call closeAllOpenModals()');
+  assert.ok(escBlock.includes('app-dialog-modal') && escBlock.includes('app-lock-overlay') && escBlock.includes('global-inapp-numpad') && escBlock.includes('closeModal(topModalId)'), 'Escape handler must respect dialog, AppLock, numpad, and close only top modal');
+  assert.ok(tourJs.includes('e.stopPropagation();'), 'manual-tour.js Escape handler must stopPropagation to avoid double-closing underlying modals');
+
+  // 3. Inline onclick handlers must avoid single-quote interpolation via data-* attributes
+  assert.ok(analysisJs.includes('data-habit-name="${escapeHtml(item.name)}" onclick="toggleHabitHighlight(this.getAttribute(\'data-habit-name\'))"'), 'analysis.js habit card must pass name via data-habit-name');
+  assert.ok(txJs.includes('data-tag="${escapeHtml(tg)}" onclick="removeModalTagChip(this.getAttribute(\'data-tag\'))"'), 'transactions.js tag chip remove must pass tag via data-tag');
+  assert.ok(txJs.includes('data-tag="${escapeHtml(u)}" onclick="toggleModalTagChip(this.getAttribute(\'data-tag\'))"'), 'transactions.js tag suggestion must pass tag via data-tag');
+
+  // 4. Android quick-add widget yearly label, random-suffix ID, and drain timestamps
+  assert.ok(quickAddHtml.includes("bill.cycleType === 'yearly'") && quickAddHtml.includes("'Tahunan'"), 'quick-add.html must label yearly bills as Tahunan');
+  assert.ok(quickAddHtml.includes("Math.random().toString(36).slice(2, 8)") && quickAddHtml.includes('createdAt: nowMs') && quickAddHtml.includes('updatedAt: nowIso'), 'quick-add.html must include collision-safe ID suffix and sync timestamps');
+  assert.ok(nativeJs.includes('drainBaseMs + (drainSeq++)') && nativeJs.includes('createdAt,') && nativeJs.includes('updatedAt'), 'native-bridge.js drainPendingWidgetTransactions must populate createdAt and updatedAt');
+});
+
+test('Post-update medium-priority audit fixes: drill-down split/adminFee/effective source, unified search, trends admin fee series, overdue bills, cloud conflict log push, and version fallback', () => {
+  const txJs = readText('js', 'transactions.js');
+  const trendsJs = readText('js', 'trends.js');
+  const remindersJs = readText('js', 'reminders.js');
+  const dashboardJs = readText('js', 'dashboard.js');
+  const analysisJs = readText('js', 'analysis.js');
+  const cloudJs = readText('js', 'cloud-sync.js');
+  const desktopJs = readText('js', 'desktop-bridge.js');
+
+  // 1. Drill-down uses getEffectiveTransactions(fromAnalysis ? 'analysis' : 'global'), supports adminFeeOnly & __ADMIN_FEE__, split matchedRows & badges
+  assert.ok(
+    txJs.includes("getEffectiveTransactions(params.fromAnalysis ? 'analysis' : 'global')") &&
+    txJs.includes('params.adminFeeOnly') &&
+    txJs.includes("otherKeysSet.has('__ADMIN_FEE__')") &&
+    txJs.includes('const matchedRows = []') &&
+    txJs.includes('const buildSplitBadgesHtml = () =>'),
+    'transactions.js renderDrillDownContent must use effective tx source, handle transfer admin fees, and compute matched split amounts with badges'
+  );
+  // Unified keyword search covers account names, resolved effective categories, subcategories, and tags
+  assert.ok(
+    txJs.includes('const fromAccName =') &&
+    txJs.includes('toAccName') &&
+    txJs.includes('effCat?.name') &&
+    txJs.includes('en.subcategory'),
+    'transactions.js getFilteredTransactions must include account names, effective categories, and subcategories in keyword search'
+  );
+
+  // 2. Trends category chart includes __ADMIN_FEE__ series when catFilter === 'ALL' and forwards adminFeeOnly on drill-down click
+  assert.ok(
+    trendsJs.includes("seriesItems.push({ key: '__ADMIN_FEE__', label: 'Biaya Admin Transfer', isAdminFee: true })") &&
+    trendsJs.includes('_isAdminFee') &&
+    trendsJs.includes('adminFeeOnly = true') &&
+    trendsJs.includes('adminFeeOnly,'),
+    'trends.js must include transfer admin fees as a category trend series and drill down with adminFeeOnly'
+  );
+
+  // 3. Overdue bills included in active-period obligation summary (functional VM check) & surfaced in Dashboard/Analysis UI
+  const billFnMatch = remindersJs.match(/function getCurrentMonthBillObligationSummary\([\s\S]*?\n\}/);
+  assert.ok(billFnMatch, 'reminders.js must define getCurrentMonthBillObligationSummary');
+  const fixedToday = new Date();
+  fixedToday.setHours(0, 0, 0, 0);
+  const pad2 = n => String(n).padStart(2, '0');
+  const fmt = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const activeMonth = `${fixedToday.getFullYear()}-${pad2(fixedToday.getMonth() + 1)}`;
+  const overdueDate = new Date(fixedToday.getTime() - 40 * 86400000);
+  const dueTodayDate = new Date(fixedToday.getTime());
+  const ctx = vm.createContext({
+    Date,
+    Math,
+    parseFloat,
+    curYear: fixedToday.getFullYear(),
+    curMonth: pad2(fixedToday.getMonth() + 1),
+    getCurrentReportingMonthStr: () => activeMonth,
+    isDateInReportingPeriod: (ds, m) => String(ds).startsWith(m),
+    parseLocalDate: ds => {
+      const [y, m, d] = ds.split('-').map(Number);
+      return new Date(y, m - 1, d);
+    },
+    resolveRecurringCycleInfo: () => ({ validityDays: 30, cycleType: 'monthly', dueDay: 1, cycleInterval: 1, dueMonth: 1 }),
+    calcDueDateStr: () => '',
+    recurringBills: [
+      { id: 'b1', name: 'Telat', amount: 150000, customDueDate: fmt(overdueDate) },
+      { id: 'b2', name: 'Hari Ini', amount: 100000, customDueDate: fmt(dueTodayDate) }
+    ]
+  });
+  vm.runInContext(billFnMatch[0], ctx);
+  const activeSummary = ctx.getCurrentMonthBillObligationSummary(activeMonth);
+  assert.equal(activeSummary.overdueCount, 1, 'Active period must count overdue unpaid bills');
+  assert.equal(activeSummary.overdueTotal, 150000, 'Active period overdueTotal must sum overdue bill amounts');
+  assert.equal(activeSummary.count, 2, 'Active period must include both overdue and current-period bills');
+  assert.equal(activeSummary.totalDue, 250000, 'Active period totalDue must sum both overdue and current-period bills');
+  const pastSummary = ctx.getCurrentMonthBillObligationSummary('2020-01');
+  assert.equal(pastSummary.overdueCount, 0, 'Non-active historical period must not pull in current overdue bills');
+
+  assert.ok(dashboardJs.includes('summary.overdueCount > 0') && dashboardJs.includes('lewat jatuh tempo'), 'dashboard.js must display overdue bill count when > 0');
+  assert.ok(analysisJs.includes('billSummary.overdueCount > 0') && analysisJs.includes('lewat jatuh tempo'), 'analysis.js must display overdue bill count when > 0');
+
+  // 4. Cloud sync removes hardcoded '1.5.8' and pushes local conflict audit logs instead of falsely marking synced
+  assert.ok(!cloudJs.includes("version: '1.5.8'"), 'cloud-sync.js must not hardcode legacy version 1.5.8');
+  assert.ok(
+    cloudJs.includes('const cloudFp = buildCloudDataFingerprint(payload)') &&
+    cloudJs.includes('const localFpAfterLogs = buildCloudDataFingerprint(buildBackupPayload())') &&
+    cloudJs.includes('if (localFpAfterLogs !== cloudFp && typeof scheduleCloudAutoPush === \'function\')'),
+    'cloud-sync.js resolveConflictKeepCloud must compare localFpAfterLogs vs cloudFp and schedule push for conflict audit logs'
+  );
+
+  // 5. Desktop bridge removes hardcoded 'v1.5.10' fallback
+  assert.ok(!desktopJs.includes('v1.5.10'), 'desktop-bridge.js must not hardcode legacy v1.5.10 fallback');
+  assert.ok(desktopJs.includes('getInstalledVersionFallback') && desktopJs.includes('APP_VERSION'), 'desktop-bridge.js must derive fallback version from APP_VERSION');
+});
+
+test('Post-update low-priority audit fixes: floating tx dropdowns, tray template strip, dark-mode overrides, sw.js cache query alignment, and dead DOM ref cleanup', () => {
+  const html = readText('index.html');
+  const txJs = readText('js', 'transactions.js');
+  const swJs = readText('sw.js');
+  const desktopJs = readText('js', 'desktop-bridge.js');
+
+  // 1. Floating fixed tx/split dropdowns with auto-flip, z-index 180, scroll binding, and non-!important .ft-dd-open-up
+  assert.ok(
+    html.includes('id="tx-category-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-[180]') &&
+    html.includes('id="tx-subcategory-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-[180]') &&
+    txJs.includes('tx-split-${idx}-cat-dropdown" class="hidden absolute z-[180]') &&
+    txJs.includes('tx-split-${idx}-sub-dropdown" class="hidden absolute z-[180]') &&
+    txJs.includes("dd.style.position = 'fixed'") &&
+    txJs.includes("dd.style.zIndex = '180'") &&
+    txJs.includes('function ensureTxDropdownScrollBinding()'),
+    'transactions.js and index.html must use z-[180] floating fixed dropdowns with scroll sync'
+  );
+  const openUpRule = html.match(/\.ft-dd-open-up\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.ok(openUpRule && !openUpRule.includes('bottom: 100% !important'), '.ft-dd-open-up must not override fixed inline bottom coordinates with !important');
+
+  // 2. Tray quick-add template strip max-height relaxed
+  assert.ok(
+    html.includes('html.ft-tray-quick-add #tx-modal-templates-strip {\r\n      max-height: 4.5rem !important;') ||
+    html.includes('html.ft-tray-quick-add #tx-modal-templates-strip {\n      max-height: 4.5rem !important;'),
+    'Tray quick-add #tx-modal-templates-strip max-height must be relaxed to 4.5rem'
+  );
+
+  // 3. Dark-mode hover/active overrides present
+  assert.ok(
+    html.includes('html.dark .hover\\:bg-slate-300:hover') &&
+    html.includes('html.dark .active\\:bg-slate-300:active') &&
+    html.includes('html.dark .active\\:bg-slate-400:active') &&
+    html.includes('html.dark .hover\\:bg-emerald-50\\/30:hover') &&
+    html.includes('html.dark .hover\\:bg-emerald-50\\/40:hover') &&
+    html.includes('html.dark .group:hover .group-hover\\:bg-teal-100'),
+    'index.html dark-mode stylesheet must override slate-300/400, emerald-50/30 & /40, and group-hover teal-100'
+  );
+
+  // 4. Service Worker precache JS URLs aligned with ?v=${ASSET_VERSION}
+  assert.ok(
+    swJs.includes('const ASSET_VERSION = APP_VERSION.replace(/^v/i, \'\');') &&
+    swJs.includes('`./js/core-helpers.js?v=${ASSET_VERSION}`') &&
+    swJs.includes('`./js/app-init.js?v=${ASSET_VERSION}`'),
+    'sw.js must align precached JS URLs with ?v=${ASSET_VERSION}'
+  );
+
+  // 5. Dead DOM references removed
+  assert.ok(!desktopJs.includes('ft-tb-max-icon') && !desktopJs.includes('syncTitlebarMaxIcon'), 'desktop-bridge.js must not reference removed #ft-tb-max-icon');
+  assert.ok(!txJs.includes('badge-trash-count-mobile'), 'transactions.js must not reference removed #badge-trash-count-mobile');
 });
 
