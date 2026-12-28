@@ -1704,7 +1704,10 @@ async function showConflictComparisonModal(cloudFileMeta, cloudDecryptedPayload)
   const cloudEffTxs = (cloudGlobalExcl && cloudGlobalExcl.enabled && typeof filterSplitTransactionByRuleSets === 'function' && typeof matchesExclusionRuleSet === 'function')
     ? cloudTxs.reduce((acc, tx) => {
         if (!tx) return acc;
-        if (tx.isSplit && Array.isArray(tx.splits) && tx.splits.length > 0) {
+        const isSplitRec = typeof isSplitTransaction === 'function'
+          ? isSplitTransaction(tx)
+          : (tx.isSplit && Array.isArray(tx.splits) && tx.splits.length > 0);
+        if (isSplitRec) {
           const kept = filterSplitTransactionByRuleSets(tx, [cloudGlobalExcl]);
           if (kept) acc.push(kept);
         } else if (!matchesExclusionRuleSet(tx, cloudGlobalExcl)) {
@@ -4920,6 +4923,8 @@ async function resolveConflictKeepCloud() {
       if (typeof txEditLogs !== 'undefined') txEditLogs = mergedEditLogs;
       if (typeof settingsLogs !== 'undefined') settingsLogs = mergedSetLogs;
       persistState(false);
+      localStorage.setItem('vf_last_synced_fingerprint', buildCloudDataFingerprint(buildBackupPayload()));
+      saveSyncQueueBaseline();
 
       cachedCloudConflictPayload = null;
       cachedCloudConflictModifiedTime = 0;

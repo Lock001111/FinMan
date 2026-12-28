@@ -2094,11 +2094,11 @@ function payRecurringBillQuick(id) {
   // 1. Buka modal Catat Transaksi tanpa memunculkan numpad otomatis karena nominal sudah terisi
   openTransactionModal(null, { skipAutoNumpad: true, reminderId: String(item.id) });
 
-  // 2. Pastikan tipe transaksi adalah Pengeluaran (Expense)
+  // 2. Pastikan tipe transaksi adalah Pengeluaran (Expense) tanpa menimpa isian form dengan default acak
   const expenseRadio = document.querySelector('input[name="tx-type"][value="expense"]');
   if (expenseRadio) {
     expenseRadio.checked = true;
-    onTxTypeChange();
+    onTxTypeChange(false);
   }
 
   // 3. Set Kategori dan OTOMATIS PILIH SUBKATEGORI sesuai kartu reminder
@@ -2132,7 +2132,7 @@ function payRecurringBillQuick(id) {
     }
   }
 
-  // 4. Pilih otomatis Sumber Dana dari pembayaran terakhir tagihan ini (atau riwayat transaksi yang cocok)
+  // 4. Pilih otomatis Sumber Dana dari pembayaran terakhir tagihan ini (atau riwayat transaksi yang cocok / rekening default)
   const activeAccs = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
   let preferredAccountId = '';
   if (item.lastPaidAccountId && activeAccs.some(a => String(a.id) === String(item.lastPaidAccountId))) {
@@ -2158,8 +2158,19 @@ function payRecurringBillQuick(id) {
       preferredAccountId = String(matchingHist[0].accountId);
     }
   }
+  if (!preferredAccountId) {
+    const defAccId = typeof txPreferences !== 'undefined' ? String(txPreferences?.defaultAccountId || '') : '';
+    if (defAccId && activeAccs.some(a => String(a.id) === defAccId)) {
+      preferredAccountId = defAccId;
+    } else if (activeAccs.length > 0) {
+      preferredAccountId = String(activeAccs[0].id);
+    }
+  }
   if (preferredAccountId) {
     setVal('tx-account', preferredAccountId);
+  }
+  if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('tx-account');
   }
 
   // 5. Set Nominal & Keterangan Transaksi

@@ -89,7 +89,7 @@ function computeExportTxSummary(txList) {
     else if (t.type === 'transfer' && fee > 0) totalOut += fee;
   });
   return {
-    count: txList.length,
+    count: effList.length,
     totalIn,
     totalOut,
     net: totalIn - totalOut
@@ -708,7 +708,8 @@ function buildExcelExportPackage(type, layoutMode) {
   const suffixLayout = layoutMode === 'per_account' ? '_Format_Rekening' : '_Format_Standar';
 
   const buildSheetEntry = (sheetName, txList) => {
-    const sorted = sortTxsDescByDate(txList);
+    const effTxList = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global', txList) : txList;
+    const sorted = sortTxsDescByDate(effTxList);
     // Hanya tampilkan rekening yang bertransaksi di sheet/bulan ini (baik tersembunyi atau tidak)
     const sheetAccounts = layoutMode === 'per_account' ? getExportAccountsUsedInTxs(sorted) : [];
     const fullHeaders = layoutMode === 'per_account'
@@ -726,6 +727,7 @@ function buildExcelExportPackage(type, layoutMode) {
         const fee = parseFloat(t.adminFee) || 0;
         if (t.type === 'income') periodNetFlow += amt;
         else if (t.type === 'expense') periodNetFlow -= amt;
+        else if (t.type === 'transfer' && fee > 0) periodNetFlow -= fee;
         periodAdminTotal += fee;
 
         const rowArr = [
@@ -811,6 +813,7 @@ function buildExcelExportPackage(type, layoutMode) {
       const fee = parseFloat(t.adminFee) || 0;
       if (t.type === 'income') periodNetFlow += amt;
       else if (t.type === 'expense') periodNetFlow -= amt;
+      else if (t.type === 'transfer' && fee > 0) periodNetFlow -= fee;
       periodAdminTotal += fee;
 
       const accCells = sheetAccounts.map(a => {
@@ -918,7 +921,8 @@ function buildExcelExportPackage(type, layoutMode) {
     filename = `FinTrack_Laporan_Transaksi_Semua_Waktu_${getLocalDateStr()}${suffixLayout}.xlsx`;
   }
 
-  const activeAccounts = layoutMode === 'per_account' ? getExportAccountsUsedInTxs(scopeTxsAll) : [];
+  const scopeEffAll = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global', scopeTxsAll) : scopeTxsAll;
+  const activeAccounts = layoutMode === 'per_account' ? getExportAccountsUsedInTxs(scopeEffAll) : [];
 
   return {
     format: 'excel',
@@ -978,7 +982,7 @@ function buildPdfExportPackage(type, layoutMode) {
         else if (t.type === 'expense') outM += amt;
         else if (t.type === 'transfer' && fee > 0) outM += fee;
       });
-      monthlyRows.push([monthNamesID[m - 1], String(monthTxs.length), formatCurrency(inM), formatCurrency(outM), formatSignedCurrency(inM - outM)]);
+      monthlyRows.push([monthNamesID[m - 1], String(effMonthTxs.length), formatCurrency(inM), formatCurrency(outM), formatSignedCurrency(inM - outM)]);
     }
   } else if (type === 'monthly') {
     const monthVal = document.getElementById('export-month-input')?.value || dashboardSelectedMonth;
@@ -998,8 +1002,9 @@ function buildPdfExportPackage(type, layoutMode) {
     filename = `FinTrack_Laporan_Transaksi_Semua_Waktu_${getLocalDateStr()}${suffixLayout}.pdf`;
   }
 
+  const effScopeTxs = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global', scopeTxs) : scopeTxs;
   // Filter rekening HANYA yang melakukan transaksi pada periode ini (termasuk rekening tersembunyi)
-  const activeAccounts = isPerAccount ? getExportAccountsUsedInTxs(scopeTxs) : [];
+  const activeAccounts = isPerAccount ? getExportAccountsUsedInTxs(effScopeTxs) : [];
   const orientation = (isPerAccount && activeAccounts.length > 0) ? 'landscape' : 'portrait';
   const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
   const accentRgb = isPerAccount ? [79, 70, 229] : (type === 'yearly' ? [37, 99, 235] : [5, 150, 105]);
@@ -1146,7 +1151,7 @@ function buildPdfExportPackage(type, layoutMode) {
   }
 
   // 4. Rincian Mutasi Transaksi
-  const sortedTxs = sortTxsDescByDate(scopeTxs);
+  const sortedTxs = sortTxsDescByDate(effScopeTxs);
   const periodAccTotals = {};
   activeAccounts.forEach(a => { periodAccTotals[a.id] = 0; });
   let periodNetFlow = 0;
@@ -1155,8 +1160,10 @@ function buildPdfExportPackage(type, layoutMode) {
   const detailRows = sortedTxs.map(t => {
     const baseRow = formatPdfDetailRow(t, layoutMode);
     const amt = parseFloat(t.amount) || 0;
+    const fee = parseFloat(t.adminFee) || 0;
     if (t.type === 'income') periodNetFlow += amt;
     else if (t.type === 'expense') periodNetFlow -= amt;
+    else if (t.type === 'transfer' && fee > 0) periodNetFlow -= fee;
 
     if (!isPerAccount) {
       return { rawType: t.type, cells: baseRow };
@@ -6439,7 +6446,14 @@ function prepareTxImportPreview(candidateRows, totalSourceRows = candidateRows.l
       seenInImport.add(txFingerprint);
       let rowId = (r.id !== undefined && r.id !== null) ? String(r.id).trim() : '';
       if (!rowId || usedImportIds.has(rowId)) {
-        rowId = 'tx-' + Date.now() + '-' + idx + '-' + Math.random().toString(36).slice(2, 6);
+        rowId = typeof generateUniqueTxId === 'function'
+          ? generateUniqueTxId()
+          : ('tx-' + Date.now() + '-' + idx + '-' + Math.random().toString(36).slice(2, 6));
+        while (usedImportIds.has(rowId)) {
+          rowId = typeof generateUniqueTxId === 'function'
+            ? generateUniqueTxId()
+            : ('tx-' + Date.now() + '-' + idx + '-' + Math.random().toString(36).slice(2, 8));
+        }
       }
       usedImportIds.add(rowId);
       newRows.push({
@@ -6573,7 +6587,15 @@ function parseFinTrackRawRowsToCandidates(rawRows) {
           }
         }
         if (!acc) acc = fallbackAccounts[0];
-        if (!toAccountId && acc) toAccountId = fallbackAccounts.find(a => a.id !== acc.id)?.id || acc.id;
+        if (!toAccountId && acc) {
+          toAccountId = fallbackAccounts.find(a => a.id !== acc.id)?.id
+            || accounts.find(a => a.id !== acc.id)?.id
+            || null;
+        }
+        if (acc && (!toAccountId || toAccountId === acc.id)) {
+          type = 'expense';
+          toAccountId = null;
+        }
       } else if (rawType.includes('masuk') || rawType.includes('income')) {
         type = 'income';
         if (!acc) {
@@ -7095,11 +7117,14 @@ function proceedExternalImportMapping() {
 
 function resolveOrCreateImportCategoryId(type, categoryId, pendingName) {
   if (categoryId && categories.some(c => c.id === categoryId)) return categoryId;
-  const cleanName = String(pendingName || '').trim() || 'Lain-lain';
+  const rawName = String(pendingName || '').trim() || 'Lain-lain';
+  const cleanName = typeof toSmartTitleCase === 'function' ? toSmartTitleCase(rawName) : rawName;
   let existing = categories.find(c => c.type === type && c.name.toLowerCase() === cleanName.toLowerCase());
   if (!existing) {
     existing = {
-      id: 'cat-' + Date.now() + Math.random().toString().slice(2, 6),
+      id: typeof generateUniqueTxId === 'function'
+        ? generateUniqueTxId('cat')
+        : ('cat-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
       name: cleanName,
       type,
       expenseClass: type === 'income' ? 'fixed' : 'dynamic',
@@ -7116,46 +7141,65 @@ function executeConfirmedTxImport() {
     return;
   }
 
-  pendingTxImportList.forEach(t => {
+  const nowTs = Date.now();
+  const nowIso = new Date(nowTs).toISOString();
+  let importedCount = 0;
+
+  pendingTxImportList.forEach((t, idx) => {
+    let effType = t.type || 'expense';
+    let effToAccId = effType === 'transfer' ? (t.toAccountId || null) : null;
+    if (effType === 'transfer' && (!effToAccId || String(effToAccId) === String(t.accountId))) {
+      effType = 'expense';
+      effToAccId = null;
+    }
+
     let finalCatId = t.categoryId || '';
     let finalSplits = undefined;
-    if (t.type !== 'transfer') {
+    if (effType !== 'transfer') {
       if (Array.isArray(t.splits) && t.splits.length >= 2) {
         finalSplits = t.splits.map(s => ({
-          categoryId: resolveOrCreateImportCategoryId(t.type, s.categoryId, s.pendingNewCatName),
+          categoryId: resolveOrCreateImportCategoryId(effType, s.categoryId, s.pendingNewCatName),
           subcategory: s.subcategory || '',
           amount: s.amount || 0
         }));
         const primary = [...finalSplits].sort((a, b) => b.amount - a.amount)[0];
         finalCatId = primary.categoryId;
       } else {
-        finalCatId = resolveOrCreateImportCategoryId(t.type, t.categoryId, t.pendingNewCatName);
+        finalCatId = resolveOrCreateImportCategoryId(effType, t.categoryId, t.pendingNewCatName);
       }
     }
-    const txObj = {
+    const rawTxObj = {
       id: t.id,
       date: t.date,
-      type: t.type,
+      type: effType,
       accountId: t.accountId,
-      toAccountId: t.toAccountId,
-      categoryId: finalCatId,
-      subcategory: t.subcategory,
+      toAccountId: effToAccId,
+      categoryId: effType === 'transfer' ? '' : finalCatId,
+      subcategory: effType === 'transfer' ? '' : (t.subcategory || ''),
       tags: Array.isArray(t.tags) ? [...t.tags] : [],
       amount: t.amount,
-      adminFee: t.adminFee,
-      note: t.note
+      adminFee: effType === 'transfer' ? (parseFloat(t.adminFee) || 0) : 0,
+      note: t.note,
+      createdAt: nowTs + idx,
+      updatedAt: nowIso
     };
-    if (finalSplits) txObj.splits = finalSplits;
-    transactions.unshift(txObj);
+    if (finalSplits) rawTxObj.splits = finalSplits;
+    const txObj = typeof sanitizeTxRecord === 'function' ? sanitizeTxRecord(rawTxObj) : rawTxObj;
+    if (txObj && !transactions.some(existing => existing.id === txObj.id)) {
+      transactions.unshift(txObj);
+      importedCount++;
+    }
   });
 
-  const count = pendingTxImportList.length;
   pendingTxImportList = [];
 
   persistState(true);
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime?.()) {
+    DesktopBridge.notifyDataChanged();
+  }
   renderAll();
   closeModal('import-tx-preview-modal');
-  showAppAlert(`Berhasil mengimpor ${count} transaksi baru. Seluruh data duplikat berhasil dilewati!`, 'Impor Selesai');
+  showAppAlert(`Berhasil mengimpor ${importedCount} transaksi baru. Seluruh data duplikat berhasil dilewati!`, 'Impor Selesai');
 }
 
 function buildCategoryExcelPackage() {

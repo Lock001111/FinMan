@@ -1642,6 +1642,7 @@ function submitBulkEditTx(e) {
       if (tx.type === 'transfer' && tx.toAccountId === newAccId) return;
       const prevTx = JSON.parse(JSON.stringify(tx));
       tx.accountId = newAccId;
+      tx.updatedAt = new Date().toISOString();
       recordTxEditLog(prevTx, tx, 'bulk');
       updatedCount++;
     });
@@ -1657,6 +1658,8 @@ function submitBulkEditTx(e) {
       tx.categoryId = newCatId;
       tx.subcategory = newSubcat;
       if (Array.isArray(tx.splits)) delete tx.splits;
+      if ('isSplit' in tx) delete tx.isSplit;
+      tx.updatedAt = new Date().toISOString();
       recordTxEditLog(prevTx, tx, 'bulk');
       updatedCount++;
     });
@@ -1677,8 +1680,12 @@ function duplicateTransaction(txId) {
   if (!orig) return;
 
   const todayStr = getLocalDateStr();
+  const nowTs = Date.now();
+  const clonedId = typeof generateUniqueTxId === 'function'
+    ? generateUniqueTxId()
+    : ('tx-' + nowTs + '-' + Math.random().toString(36).slice(2, 6));
   const cloned = {
-    id: 'tx-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    id: clonedId,
     type: orig.type,
     amount: parseFloat(orig.amount) || 0,
     adminFee: parseFloat(orig.adminFee) || 0,
@@ -1689,7 +1696,8 @@ function duplicateTransaction(txId) {
     subcategory: orig.type === 'transfer' ? '' : (orig.subcategory || ''),
     tags: Array.isArray(orig.tags) ? [...orig.tags] : [],
     note: orig.note || '',
-    createdAt: Date.now()
+    createdAt: nowTs,
+    updatedAt: new Date(nowTs).toISOString()
   };
   if (Array.isArray(orig.splits) && orig.splits.length >= 2) {
     cloned.splits = orig.splits.map(s => ({ ...s }));
@@ -2891,13 +2899,18 @@ function evaluateTransactionBudgetImpact(txCandidate, existingId = null) {
   const result = { overruns: [], warnings: [] };
   if (!txCandidate || txCandidate.type !== 'expense' || !txCandidate.date) return result;
 
+  const effectiveCandidate = typeof getEffectiveTransactions === 'function'
+    ? getEffectiveTransactions('global', [txCandidate])[0]
+    : txCandidate;
+  if (!effectiveCandidate) return result;
+
   const txMonth = typeof getReportingPeriodForDate === 'function'
-    ? getReportingPeriodForDate(txCandidate.date)
-    : txCandidate.date.substring(0, 7);
+    ? getReportingPeriodForDate(effectiveCandidate.date)
+    : effectiveCandidate.date.substring(0, 7);
   const monthBudgets = budgets[txMonth] || {};
   const entries = typeof getTxCategoryEntries === 'function'
-    ? getTxCategoryEntries(txCandidate)
-    : [{ categoryId: txCandidate.categoryId, amount: txCandidate.amount }];
+    ? getTxCategoryEntries(effectiveCandidate)
+    : [{ categoryId: effectiveCandidate.categoryId, amount: effectiveCandidate.amount }];
 
   const addedByCat = {};
   entries.forEach(en => {
@@ -2906,12 +2919,16 @@ function evaluateTransactionBudgetImpact(txCandidate, existingId = null) {
     }
   });
 
+  const effectiveHistory = typeof getEffectiveTransactions === 'function'
+    ? getEffectiveTransactions('global')
+    : transactions;
+
   Object.keys(addedByCat).forEach(catId => {
     const limitAmount = parseFloat(monthBudgets[catId]) || 0;
     if (limitAmount <= 0) return;
 
     let prevSpent = 0;
-    transactions.forEach(t => {
+    effectiveHistory.forEach(t => {
       const inTargetPeriod = typeof isDateInReportingPeriod === 'function'
         ? isDateInReportingPeriod(t.date, txMonth)
         : Boolean(t.date && t.date.startsWith(txMonth));
@@ -3632,7 +3649,9 @@ function submitQuickAddCategoryOrSub(e) {
       targetType = existingCat.type;
     } else {
       const newCat = {
-        id: 'cat-' + Date.now(),
+        id: typeof generateUniqueTxId === 'function'
+          ? generateUniqueTxId('cat')
+          : ('cat-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
         name: formattedName,
         type: catType,
         expenseClass,
@@ -3787,7 +3806,7 @@ function openTransactionModal(editId = null, options = {}) {
       setVal('tx-subcategory', tx.subcategory || '');
 
       // PISAHKAN CATATAN UTAMA & NILAI PARAMETER SECARA TUNTAS
-      const parsed = parseNoteAndParameters(tx.note || '');
+      const parsed = parseNoteAndParameters(tx.note || '', tx.categoryId || '', tx.subcategory || '');
       setVal('tx-note', parsed.mainNote); 
       updateTxCustomParameterFields(parsed.paramValues); 
     }
@@ -3930,8 +3949,16 @@ function saveTransaction(e) {
       return;
     }
   }
+  const existingIdx = existingId ? transactions.findIndex(t => t.id === existingId) : -1;
+  const existingTxSnapshot = existingIdx !== -1 ? JSON.parse(JSON.stringify(transactions[existingIdx])) : null;
+  const nowTs = Date.now();
+  const nowIso = new Date(nowTs).toISOString();
+  const genTxId = typeof generateUniqueTxId === 'function'
+    ? generateUniqueTxId()
+    : ('tx-' + nowTs + '-' + Math.random().toString(36).slice(2, 6));
+
   const txCandidate = {
-    id: existingId || ('tx-' + Date.now()),
+    id: existingId || genTxId,
     type,
     amount,
     adminFee,
@@ -3941,8 +3968,13 @@ function saveTransaction(e) {
     categoryId: type === 'transfer' ? '' : categoryId,
     subcategory: type === 'transfer' ? '' : subcategory,
     tags,
-    note: finalNote
+    note: finalNote,
+    createdAt: existingTxSnapshot?.createdAt || nowTs,
+    updatedAt: nowIso
   };
+  if (existingTxSnapshot?.widgetTxId) {
+    txCandidate.widgetTxId = existingTxSnapshot.widgetTxId;
+  }
   if (splits) {
     txCandidate.splits = splits;
   }
@@ -3951,11 +3983,9 @@ function saveTransaction(e) {
   const budgetImpact = evaluateTransactionBudgetImpact(txCandidate, existingId);
 
   if (existingId) {
-    const idx = transactions.findIndex(t => t.id === existingId);
-    if (idx !== -1) {
-      const prevTx = JSON.parse(JSON.stringify(transactions[idx]));
-      transactions[idx] = txCandidate;
-      recordTxEditLog(prevTx, txCandidate, 'edit');
+    if (existingIdx !== -1 && existingTxSnapshot) {
+      transactions[existingIdx] = txCandidate;
+      recordTxEditLog(existingTxSnapshot, txCandidate, 'edit');
     }
   } else {
     transactions.unshift(txCandidate);
@@ -4332,23 +4362,42 @@ function renderTrashBinModal() {
   if (typeof lucide !== 'undefined') lucide.createIcons();
 }
 
+function normalizeRestoredTrashTx(rawTx) {
+  if (!rawTx || typeof rawTx !== 'object') return null;
+  const { deletedAt, ...restoredTx } = rawTx;
+  const normalized = (typeof sanitizeTxRecord === 'function')
+    ? sanitizeTxRecord(restoredTx)
+    : restoredTx;
+  return normalized || null;
+}
+
 function restoreDeletedTransaction(trashId) {
   if (!Array.isArray(deletedTransactions)) return;
   const idx = deletedTransactions.findIndex(d => d.id === trashId);
   if (idx === -1) return;
 
   const item = deletedTransactions[idx];
-  const { deletedAt, ...restoredTx } = item;
+  const restoredTx = normalizeRestoredTrashTx(item);
   deletedTransactions.splice(idx, 1);
 
-  if (!transactions.some(t => t.id === restoredTx.id)) {
+  let budgetImpact = null;
+  if (restoredTx && !transactions.some(t => t.id === restoredTx.id)) {
+    if (typeof evaluateTransactionBudgetImpact === 'function') {
+      budgetImpact = evaluateTransactionBudgetImpact(restoredTx, null);
+    }
     transactions.unshift(restoredTx);
   }
   persistState(true);
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime?.()) {
+    DesktopBridge.notifyDataChanged();
+  }
   renderAll();
   renderTrashBinModal();
   if (typeof showAppToast === 'function') {
     showAppToast('Transaksi Dipulihkan', 'Transaksi dikembalikan ke daftar aktif.', { tone: 'emerald', duration: 4000 });
+  }
+  if (budgetImpact && typeof dispatchBudgetNotifications === 'function') {
+    dispatchBudgetNotifications(budgetImpact);
   }
 }
 
@@ -4360,8 +4409,8 @@ function restoreDeletedTransactionsBatch(ids) {
   const remaining = [];
   deletedTransactions.forEach(item => {
     if (idSet.has(item.id)) {
-      const { deletedAt, ...restoredTx } = item;
-      if (!transactions.some(t => t.id === restoredTx.id)) {
+      const restoredTx = normalizeRestoredTrashTx(item);
+      if (restoredTx && !transactions.some(t => t.id === restoredTx.id)) {
         transactions.unshift(restoredTx);
       }
       restoredCount++;
@@ -4373,6 +4422,9 @@ function restoreDeletedTransactionsBatch(ids) {
   if (restoredCount === 0) return;
   deletedTransactions = remaining;
   persistState(true);
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime?.()) {
+    DesktopBridge.notifyDataChanged();
+  }
   renderAll();
   renderTrashBinModal();
   if (typeof showAppToast === 'function') {
@@ -4387,13 +4439,16 @@ async function restoreAllDeletedTransactions() {
     return;
   }
   deletedTransactions.forEach(item => {
-    const { deletedAt, ...restoredTx } = item;
-    if (!transactions.some(t => t.id === restoredTx.id)) {
+    const restoredTx = normalizeRestoredTrashTx(item);
+    if (restoredTx && !transactions.some(t => t.id === restoredTx.id)) {
       transactions.unshift(restoredTx);
     }
   });
   deletedTransactions = [];
   persistState(true);
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime?.()) {
+    DesktopBridge.notifyDataChanged();
+  }
   renderAll();
   renderTrashBinModal();
   if (typeof showAppToast === 'function') {
@@ -4407,7 +4462,13 @@ async function permanentlyDeleteFromTrash(trashId) {
     return;
   }
   deletedTransactions = deletedTransactions.filter(d => d.id !== trashId);
+  if (typeof cleanupExclusionsForDeletedTxIds === 'function') {
+    cleanupExclusionsForDeletedTxIds([trashId]);
+  }
   persistState(true);
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime?.()) {
+    DesktopBridge.notifyDataChanged();
+  }
   renderAll();
   renderTrashBinModal();
 }
@@ -4418,8 +4479,15 @@ async function emptyTrashBin() {
   if (!(await showAppConfirm(`Kosongkan Tempat Sampah? Semua ${total} transaksi akan dihapus permanen dan tidak dapat dipulihkan.`, 'Kosongkan Tempat Sampah'))) {
     return;
   }
+  const purgedIds = deletedTransactions.map(d => d && d.id).filter(Boolean);
   deletedTransactions = [];
+  if (purgedIds.length > 0 && typeof cleanupExclusionsForDeletedTxIds === 'function') {
+    cleanupExclusionsForDeletedTxIds(purgedIds);
+  }
   persistState(true);
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime?.()) {
+    DesktopBridge.notifyDataChanged();
+  }
   renderAll();
   renderTrashBinModal();
   if (typeof showAppToast === 'function') {

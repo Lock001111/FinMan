@@ -9,6 +9,13 @@ function getLocalDateStr(dateInput = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
+let __ftUniqueIdSeq = 0;
+
+function generateUniqueTxId(prefix = 'tx') {
+  __ftUniqueIdSeq = (__ftUniqueIdSeq + 1) % 1000000;
+  return `${prefix}-${Date.now()}-${__ftUniqueIdSeq.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 function parseLocalDate(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') {
     const d = new Date();

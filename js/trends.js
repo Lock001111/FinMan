@@ -176,6 +176,7 @@ function renderSourceTrendChart() {
     ? accounts
     : accounts.filter(a => a.id === sourceId);
 
+  const effTxs = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions;
   const datasets = [];
 
   targetAccounts.forEach((acc, idx) => {
@@ -186,7 +187,7 @@ function renderSourceTrendChart() {
       const cutoffDate = p.range.endDate;
       let bal = parseFloat(acc.initialBalance) || 0;
 
-      (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
+      effTxs.forEach(tx => {
         if (!tx.date) return;
         const txDate = String(tx.date).slice(0, 10);
         if (txDate <= cutoffDate) {
@@ -385,6 +386,8 @@ function renderCashflowTrendChart() {
   const rawRateData = [];
   const plottedRateData = [];
 
+  const cashflowEffTxs = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions;
+
   periods.forEach(p => {
     if (!p.isElapsed) {
       incomeData.push(null);
@@ -397,7 +400,7 @@ function renderCashflowTrendChart() {
 
     let inc = 0;
     let exp = 0;
-    (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
+    cashflowEffTxs.forEach(tx => {
       if (!tx || !tx.date) return;
       if (accFilter !== 'ALL' && tx.accountId !== accFilter) return;
       if (!txMatchesPeriod(tx.date, p.key, paydaySpec)) return;
@@ -530,7 +533,7 @@ function renderCashflowTrendChart() {
         const range = getMonthPeriodMeta(mKey, paydaySpec);
         if (range.startDate > todayStr) continue;
         let mInc = 0, mExp = 0;
-        (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
+        cashflowEffTxs.forEach(tx => {
           if (!tx || !tx.date) return;
           if (accFilter !== 'ALL' && tx.accountId !== accFilter) return;
           if (!txMatchesPeriod(tx.date, mKey, paydaySpec)) return;
@@ -2519,7 +2522,7 @@ function extractCustomParamSeriesData() {
         const subLower = (en.subcategory || '').trim().toLowerCase();
         return cpConfigs.some(cp =>
           cp.categoryId === en.categoryId &&
-          cp.subcategory.toLowerCase() === subLower &&
+          String(cp.subcategory || '').trim().toLowerCase() === subLower &&
           (cp.parameters || []).some(p => (typeof p === 'string' ? p : p.name || '').trim().toLowerCase() === pNameLower)
         );
       });
@@ -2536,7 +2539,7 @@ function extractCustomParamSeriesData() {
       let canonicalParamName = pp.rawName;
       const matchedCfg = cpConfigs.find(cp =>
         cp.categoryId === refEntry.categoryId &&
-        cp.subcategory.toLowerCase() === subName.toLowerCase()
+        String(cp.subcategory || '').trim().toLowerCase() === subName.toLowerCase()
       ) || cpConfigs.find(cp =>
         (cp.parameters || []).some(p => (typeof p === 'string' ? p : p.name || '').trim().toLowerCase() === pNameLower)
       );

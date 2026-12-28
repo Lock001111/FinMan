@@ -70,7 +70,10 @@ function saveAccount(e) {
   } else {
     // Mode Baru: Terapkan Smart Title Case
     const formattedName = toSmartTitleCase(name);
-    accounts.push({ id: 'acc-' + Date.now(), name: formattedName, type, initialBalance, isHidden, showOnDashboard, isArchived });
+    const accId = typeof generateUniqueTxId === 'function'
+      ? generateUniqueTxId('acc')
+      : ('acc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6));
+    accounts.push({ id: accId, name: formattedName, type, initialBalance, isHidden, showOnDashboard, isArchived });
     if (typeof recordSettingsLog === 'function') {
       recordSettingsLog('Rekening', 'add', formattedName, [
         `Tipe: ${type}`,
@@ -164,30 +167,105 @@ async function deleteAccount(id) {
     : `Hapus rekening "${targetAcc.name}" secara permanen?`;
 
   if (await showAppConfirm(confirmMsg, 'Hapus Rekening')) {
+    const findFallbackCatForType = (tType) => (
+      categories.find(c => c.type === tType) || categories[0] || { id: '', name: 'Lainnya' }
+    );
+    const pickDistinctRemaining = (excludeAccId) => (
+      remaining.find(a => !a.isArchived && a.id !== excludeAccId)
+      || remaining.find(a => a.id !== excludeAccId)
+      || null
+    );
     const remapTxList = (list) => {
-      if (!Array.isArray(list)) return;
-      list.forEach(t => {
-        if (t.accountId === id) {
-          t.accountId = (remaining.find(a => !a.isArchived && a.id !== t.toAccountId)
-            || remaining.find(a => a.id !== t.toAccountId)
-            || fallbackAcc).id;
+      if (!Array.isArray(list)) return [];
+      const result = [];
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        if (!t) continue;
+        if (t.type !== 'transfer') {
+          if (t.accountId === id) t.accountId = fallbackAcc.id;
+          result.push(t);
+          continue;
         }
-        if (t.toAccountId === id) {
-          t.toAccountId = (remaining.find(a => !a.isArchived && a.id !== t.accountId)
-            || remaining.find(a => a.id !== t.accountId)
-            || fallbackAcc).id;
+        const origFrom = t.accountId;
+        const origTo = t.toAccountId;
+        let nextFrom = origFrom === id ? (pickDistinctRemaining(origTo)?.id || fallbackAcc.id) : origFrom;
+        let nextTo = origTo === id ? (pickDistinctRemaining(nextFrom)?.id || fallbackAcc.id) : origTo;
+        if (nextFrom !== nextTo) {
+          t.accountId = nextFrom;
+          t.toAccountId = nextTo;
+          result.push(t);
+          continue;
         }
-      });
+        // Hanya tersisa 1 rekening: konversi transfer agar tidak menjadi self-transfer & saldo rekening tersisa tetap akurat
+        const amt = parseFloat(t.amount) || 0;
+        const fee = parseFloat(t.adminFee) || 0;
+        const deletedWasSender = (origFrom === id && origTo !== id);
+        const deletedWasReceiver = (origTo === id && origFrom !== id);
+        const nowIso = new Date().toISOString();
+        if (deletedWasSender && amt > 0) {
+          const cat = findFallbackCatForType('income');
+          t.type = 'income';
+          t.accountId = fallbackAcc.id;
+          t.toAccountId = null;
+          t.amount = amt;
+          t.adminFee = 0;
+          t.categoryId = cat.id;
+          t.subcategory = '';
+          t.updatedAt = nowIso;
+          if (!t.note) t.note = `Transfer masuk dari ${targetAcc.name}`;
+          result.push(t);
+        } else if (deletedWasReceiver && (amt + fee) > 0) {
+          const cat = findFallbackCatForType('expense');
+          t.type = 'expense';
+          t.accountId = fallbackAcc.id;
+          t.toAccountId = null;
+          t.amount = amt + fee;
+          t.adminFee = 0;
+          t.categoryId = cat.id;
+          t.subcategory = '';
+          t.updatedAt = nowIso;
+          if (!t.note) t.note = `Transfer keluar ke ${targetAcc.name}`;
+          result.push(t);
+        } else if (fee > 0) {
+          const cat = findFallbackCatForType('expense');
+          t.type = 'expense';
+          t.accountId = fallbackAcc.id;
+          t.toAccountId = null;
+          t.amount = fee;
+          t.adminFee = 0;
+          t.categoryId = cat.id;
+          t.subcategory = '';
+          t.updatedAt = nowIso;
+          result.push(t);
+        }
+      }
+      return result;
     };
-    remapTxList(transactions);
-    if (typeof deletedTransactions !== 'undefined') remapTxList(deletedTransactions);
+    transactions = remapTxList(transactions);
+    if (typeof deletedTransactions !== 'undefined' && Array.isArray(deletedTransactions)) {
+      deletedTransactions = remapTxList(deletedTransactions);
+    }
     if (typeof recurringBills !== 'undefined' && Array.isArray(recurringBills)) {
-      recurringBills.forEach(b => { if (b.accountId === id) b.accountId = fallbackAcc.id; });
+      recurringBills.forEach(b => {
+        if (b.accountId === id) b.accountId = fallbackAcc.id;
+        if (b.lastPaidAccountId === id) delete b.lastPaidAccountId;
+      });
     }
     if (typeof txTemplates !== 'undefined' && Array.isArray(txTemplates)) {
-      txTemplates.forEach(tpl => {
-        if (tpl.accountId === id) tpl.accountId = fallbackAcc.id;
-        if (tpl.toAccountId === id) tpl.toAccountId = fallbackAcc.id;
+      txTemplates = txTemplates.filter(tpl => {
+        if (!tpl) return false;
+        if (tpl.type !== 'transfer') {
+          if (tpl.accountId === id) tpl.accountId = fallbackAcc.id;
+          return true;
+        }
+        const origFrom = tpl.accountId;
+        const origTo = tpl.toAccountId;
+        const nextFrom = origFrom === id ? (pickDistinctRemaining(origTo)?.id || fallbackAcc.id) : origFrom;
+        const nextTo = origTo === id ? (pickDistinctRemaining(nextFrom)?.id || fallbackAcc.id) : origTo;
+        if (nextFrom === nextTo) return false;
+        tpl.accountId = nextFrom;
+        tpl.toAccountId = nextTo;
+        return true;
       });
     }
     if (typeof savingsGoals !== 'undefined' && Array.isArray(savingsGoals)) {
@@ -273,9 +351,81 @@ function saveCategory(e) {
         });
       }
     }
-    // Mode Edit: Biarkan subkategori dan nama persis seperti editan user
-    const subcategories = subsRaw ? subsRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
-    if (idx !== -1) categories[idx] = { id, name, type, expenseClass, subcategories };
+    // Mode Edit: Biarkan subkategori dan nama persis seperti editan user (deduplikasi case-insensitive)
+    const rawSubs = subsRaw ? subsRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
+    const seenSubLower = new Set();
+    const subcategories = [];
+    const subCaseMap = new Map();
+    rawSubs.forEach(s => {
+      const lower = s.toLowerCase();
+      if (!seenSubLower.has(lower)) {
+        seenSubLower.add(lower);
+        subcategories.push(s);
+        subCaseMap.set(lower, s);
+      }
+    });
+
+    const syncCasingForSubList = () => {
+      if (subCaseMap.size === 0) return;
+      const syncTxSub = (list) => {
+        if (!Array.isArray(list)) return;
+        list.forEach(t => {
+          if (!t || t.type === 'transfer') return;
+          if (t.categoryId === id && t.subcategory) {
+            const mapped = subCaseMap.get(String(t.subcategory).trim().toLowerCase());
+            if (mapped && mapped !== t.subcategory) t.subcategory = mapped;
+          }
+          if (Array.isArray(t.splits)) {
+            t.splits.forEach(s => {
+              if (s && s.categoryId === id && s.subcategory) {
+                const mapped = subCaseMap.get(String(s.subcategory).trim().toLowerCase());
+                if (mapped && mapped !== s.subcategory) s.subcategory = mapped;
+              }
+            });
+          }
+        });
+      };
+      syncTxSub(transactions);
+      if (typeof deletedTransactions !== 'undefined') syncTxSub(deletedTransactions);
+      if (typeof recurringBills !== 'undefined' && Array.isArray(recurringBills)) {
+        recurringBills.forEach(b => {
+          if (b && b.categoryId === id && b.subcategory) {
+            const mapped = subCaseMap.get(String(b.subcategory).trim().toLowerCase());
+            if (mapped && mapped !== b.subcategory) b.subcategory = mapped;
+          }
+        });
+      }
+      if (typeof txTemplates !== 'undefined' && Array.isArray(txTemplates)) {
+        txTemplates.forEach(tpl => {
+          if (!tpl || tpl.type === 'transfer') return;
+          if (tpl.categoryId === id && tpl.subcategory) {
+            const mapped = subCaseMap.get(String(tpl.subcategory).trim().toLowerCase());
+            if (mapped && mapped !== tpl.subcategory) tpl.subcategory = mapped;
+          }
+          if (Array.isArray(tpl.splits)) {
+            tpl.splits.forEach(s => {
+              if (s && s.categoryId === id && s.subcategory) {
+                const mapped = subCaseMap.get(String(s.subcategory).trim().toLowerCase());
+                if (mapped && mapped !== s.subcategory) s.subcategory = mapped;
+              }
+            });
+          }
+        });
+      }
+      if (typeof customParameters !== 'undefined' && Array.isArray(customParameters)) {
+        customParameters.forEach(cp => {
+          if (cp && cp.categoryId === id && cp.subcategory) {
+            const mapped = subCaseMap.get(String(cp.subcategory).trim().toLowerCase());
+            if (mapped && mapped !== cp.subcategory) cp.subcategory = mapped;
+          }
+        });
+      }
+    };
+
+    if (idx !== -1) {
+      categories[idx] = { id, name, type, expenseClass, subcategories };
+      syncCasingForSubList();
+    }
     if (typeof recordSettingsLog === 'function' && prevCat) {
       const diffs = [];
       if (prevCat.name !== name) diffs.push(`Nama: "${prevCat.name}" → "${name}"`);
@@ -287,12 +437,24 @@ function saveCategory(e) {
       if (diffs.length > 0) recordSettingsLog('Kategori', 'edit', name, diffs);
     }
   } else {
-    // Mode Baru: Terapkan Smart Title Case pada nama dan subkategori
+    // Mode Baru: Terapkan Smart Title Case pada nama dan subkategori (deduplikasi case-insensitive)
     const formattedName = toSmartTitleCase(name);
     const formattedSubs = formatSubcategoriesSmartTitleCase(subsRaw);
-    const subcategories = formattedSubs ? formattedSubs.split(',').map(s => s.trim()).filter(Boolean) : [];
+    const rawNewSubs = formattedSubs ? formattedSubs.split(',').map(s => s.trim()).filter(Boolean) : [];
+    const seenNewSubLower = new Set();
+    const subcategories = [];
+    rawNewSubs.forEach(s => {
+      const lower = s.toLowerCase();
+      if (!seenNewSubLower.has(lower)) {
+        seenNewSubLower.add(lower);
+        subcategories.push(s);
+      }
+    });
 
-    categories.push({ id: 'cat-' + Date.now(), name: formattedName, type, expenseClass, subcategories });
+    const catId = typeof generateUniqueTxId === 'function'
+      ? generateUniqueTxId('cat')
+      : ('cat-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6));
+    categories.push({ id: catId, name: formattedName, type, expenseClass, subcategories });
     if (typeof recordSettingsLog === 'function') {
       recordSettingsLog('Kategori', 'add', formattedName, [
         `Tipe: ${type === 'income' ? 'Pemasukan' : 'Pengeluaran'}`,
@@ -355,7 +517,16 @@ async function deleteCategory(id) {
     }
     if (typeof txTemplates !== 'undefined' && Array.isArray(txTemplates)) {
       txTemplates.forEach(tpl => {
+        if (tpl.type === 'transfer') return;
         if (tpl.categoryId === id) { tpl.categoryId = fallbackCat.id; tpl.subcategory = ''; }
+        if (Array.isArray(tpl.splits)) {
+          tpl.splits.forEach(s => {
+            if (s && s.categoryId === id) {
+              s.categoryId = fallbackCat.id;
+              s.subcategory = '';
+            }
+          });
+        }
       });
     }
     if (typeof customParameters !== 'undefined' && Array.isArray(customParameters)) {
@@ -366,6 +537,16 @@ async function deleteCategory(id) {
         if (budgets[monthKey] && Object.prototype.hasOwnProperty.call(budgets[monthKey], id)) {
           delete budgets[monthKey][id];
         }
+      });
+    }
+    if (typeof cleanupExclusionsForDeletedCategory === 'function') {
+      cleanupExclusionsForDeletedCategory(id);
+    }
+    if (typeof uiPrefs !== 'undefined' && uiPrefs && Array.isArray(uiPrefs.dismissedTemplateSuggestions)) {
+      const catPrefix = `${String(id)}|`;
+      uiPrefs.dismissedTemplateSuggestions = uiPrefs.dismissedTemplateSuggestions.filter(k => {
+        const str = String(k || '');
+        return !str.includes(`|${catPrefix}`) && !str.startsWith(catPrefix);
       });
     }
     if (txPreferences) {

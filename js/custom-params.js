@@ -309,16 +309,54 @@ function onParamModalCategoryChange(selectedSub = '') {
 	
 // Sanitasi data lama (jika sebelumnya parameter berupa string biasa, ubah ke objek { name, unit })
 function normalizeCustomParametersData() {
+  if (!Array.isArray(customParameters)) {
+    customParameters = [];
+    return;
+  }
+  const hasCatRegistry = typeof categories !== 'undefined' && Array.isArray(categories) && categories.length > 0;
+  const validCatIds = hasCatRegistry ? new Set(categories.map(c => String(c.id))) : null;
+  const dedupedByKey = new Map();
+
   customParameters.forEach((cp, idx) => {
-    if (!cp.id) cp.id = 'param-' + Date.now() + '-' + idx;
-    if (!Array.isArray(cp.parameters)) cp.parameters = [];
-    cp.parameters = cp.parameters.map(p => {
-      if (typeof p === 'string') {
-        return { name: p, unit: '' };
-      }
-      return { name: p.name || '', unit: p.unit || '' };
-    }).filter(p => p.name.trim() !== '');
+    if (!cp || typeof cp !== 'object') return;
+    const catId = String(cp.categoryId || '').trim();
+    const subcat = String(cp.subcategory || '').trim();
+    if (!catId || !subcat) return;
+    if (validCatIds && !validCatIds.has(catId)) return;
+
+    const normParams = [];
+    const seenParamNames = new Set();
+    (Array.isArray(cp.parameters) ? cp.parameters : []).forEach(p => {
+      const pName = String(typeof p === 'string' ? p : (p && p.name ? p.name : '')).trim();
+      const pUnit = String(typeof p === 'string' ? '' : (p && p.unit ? p.unit : '')).trim();
+      const pLower = pName.toLowerCase();
+      if (!pName || seenParamNames.has(pLower)) return;
+      seenParamNames.add(pLower);
+      normParams.push({ name: pName, unit: pUnit });
+    });
+    if (normParams.length === 0) return;
+
+    const key = `${catId}::${subcat.toLowerCase()}`;
+    if (!dedupedByKey.has(key)) {
+      dedupedByKey.set(key, {
+        id: cp.id || ('param-' + Date.now() + '-' + idx),
+        categoryId: catId,
+        subcategory: subcat,
+        parameters: normParams
+      });
+    } else {
+      const existing = dedupedByKey.get(key);
+      const existingNames = new Set(existing.parameters.map(p => p.name.toLowerCase()));
+      normParams.forEach(p => {
+        if (!existingNames.has(p.name.toLowerCase())) {
+          existingNames.add(p.name.toLowerCase());
+          existing.parameters.push(p);
+        }
+      });
+    }
   });
+
+  customParameters = Array.from(dedupedByKey.values());
 }
 
 // ==================== PENGATUR URUTAN POSISI PARAMETER KUSTOM ====================
@@ -632,10 +670,11 @@ function updateTxCustomParameterFields(existingParamValues = {}) {
   }
 }
 
-function parseNoteAndParameters(fullNote) {
+function parseNoteAndParameters(fullNote, catId = '', subcat = '') {
   if (!fullNote) return { mainNote: '', paramValues: {} };
 
   const knownNames = getConfiguredCustomParamNamesSet();
+  const activeCfg = (catId && subcat) ? getCustomParamConfigForTx(catId, subcat) : null;
   const lines = fullNote.split(/\r?\n/);
   const mainLines = [];
   const paramValues = {};
@@ -647,15 +686,35 @@ function parseNoteAndParameters(fullNote) {
       const pName = match[2].trim().toLowerCase();
       let pVal = match[3].trim();
 
-      // Bersihkan satuan jika menempel
-      customParameters.forEach(cp => {
-        (cp.parameters || []).forEach(p => {
-          const unit = typeof p === 'string' ? '' : (p.unit || '').trim();
+      // Bersihkan satuan: prioritaskan konfigurasi parameter aktif agar tidak salah potong satuan milik kategori lain
+      let stripped = false;
+      if (activeCfg && Array.isArray(activeCfg.parameters)) {
+        const activeParam = activeCfg.parameters.find(p => {
+          const n = (typeof p === 'string' ? p : (p && p.name ? p.name : '')).trim().toLowerCase();
+          return n === pName;
+        });
+        if (activeParam) {
+          const unit = typeof activeParam === 'string' ? '' : (activeParam.unit || '').trim();
           if (unit && pVal.toLowerCase().endsWith(' ' + unit.toLowerCase())) {
             pVal = pVal.slice(0, -(unit.length + 1)).trim();
           }
+          stripped = true;
+        }
+      }
+
+      if (!stripped && !activeCfg) {
+        (Array.isArray(customParameters) ? customParameters : []).some(cp => {
+          return (cp.parameters || []).some(p => {
+            const n = (typeof p === 'string' ? p : (p && p.name ? p.name : '')).trim().toLowerCase();
+            const unit = typeof p === 'string' ? '' : (p.unit || '').trim();
+            if (n === pName && unit && pVal.toLowerCase().endsWith(' ' + unit.toLowerCase())) {
+              pVal = pVal.slice(0, -(unit.length + 1)).trim();
+              return true;
+            }
+            return false;
+          });
         });
-      });
+      }
 
       paramValues[pName] = pVal;
     } else {

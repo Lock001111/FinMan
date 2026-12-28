@@ -120,6 +120,55 @@ function getExclusionRuleCounts(scope) {
   };
 }
 
+function isSplitTransaction(tx) {
+  if (!tx || !Array.isArray(tx.splits) || tx.splits.length === 0) return false;
+  return Boolean(tx.isSplit || tx.splits.length >= 2);
+}
+
+function cleanupExclusionsForDeletedCategory(categoryId) {
+  const cleanCatId = String(categoryId || '').trim();
+  if (!cleanCatId) return false;
+  const cfg = ensureExclusionConfigInitialized();
+  const subPrefix = `${cleanCatId}::`;
+  let changed = false;
+  ['global', 'analysisLocal'].forEach((scope) => {
+    const rs = cfg[scope];
+    if (!rs) return;
+    const nextCats = (Array.isArray(rs.categoryIds) ? rs.categoryIds : []).filter(id => String(id) !== cleanCatId);
+    const nextSubs = (Array.isArray(rs.subcategoryKeys) ? rs.subcategoryKeys : []).filter(k => !String(k || '').startsWith(subPrefix));
+    if (nextCats.length !== (rs.categoryIds || []).length || nextSubs.length !== (rs.subcategoryKeys || []).length) {
+      rs.categoryIds = nextCats;
+      rs.subcategoryKeys = nextSubs;
+      changed = true;
+    }
+  });
+  if (changed) {
+    exclusionConfig = normalizeExclusionConfig(cfg);
+  }
+  return changed;
+}
+
+function cleanupExclusionsForDeletedTxIds(txIds) {
+  const idList = Array.isArray(txIds) ? txIds : [txIds];
+  const deadIdSet = new Set(idList.map(id => String(id || '').trim()).filter(Boolean));
+  if (deadIdSet.size === 0) return false;
+  const cfg = ensureExclusionConfigInitialized();
+  let changed = false;
+  ['global', 'analysisLocal'].forEach((scope) => {
+    const rs = cfg[scope];
+    if (!rs || !Array.isArray(rs.txIds) || rs.txIds.length === 0) return;
+    const nextIds = rs.txIds.filter(id => !deadIdSet.has(String(id || '').trim()));
+    if (nextIds.length !== rs.txIds.length) {
+      rs.txIds = nextIds;
+      changed = true;
+    }
+  });
+  if (changed) {
+    exclusionConfig = normalizeExclusionConfig(cfg);
+  }
+  return changed;
+}
+
 function matchesExclusionRuleSet(tx, ruleSet) {
   if (!tx || !ruleSet || !ruleSet.enabled) return false;
   const hasRules = ruleSet.txIds.length > 0 || ruleSet.categoryIds.length > 0 || ruleSet.subcategoryKeys.length > 0;
@@ -128,8 +177,7 @@ function matchesExclusionRuleSet(tx, ruleSet) {
   const txId = tx.id !== undefined && tx.id !== null ? String(tx.id) : '';
   if (txId && ruleSet.txIds.includes(txId)) return true;
 
-  const hasSplitLegs = Array.isArray(tx.splits) && tx.splits.length >= 2;
-  if ((tx.isSplit || hasSplitLegs) && Array.isArray(tx.splits) && tx.splits.length > 0) {
+  if (isSplitTransaction(tx)) {
     return tx.splits.every(leg => {
       const lCat = String(leg?.categoryId || '').trim();
       const lSubKey = buildSubcatExclusionKey(lCat, leg?.subcategory || '');
@@ -145,8 +193,7 @@ function matchesExclusionRuleSet(tx, ruleSet) {
 }
 
 function filterSplitTransactionByRuleSets(tx, ruleSets) {
-  const hasSplitLegs = tx && Array.isArray(tx.splits) && tx.splits.length >= 2;
-  if (!tx || (!tx.isSplit && !hasSplitLegs) || !Array.isArray(tx.splits) || tx.splits.length === 0) return tx;
+  if (!isSplitTransaction(tx)) return tx;
   const activeSets = ruleSets.filter(rs => rs && rs.enabled && (rs.txIds.length || rs.categoryIds.length || rs.subcategoryKeys.length));
   if (activeSets.length === 0) return tx;
 
@@ -181,8 +228,7 @@ function getTxGlobalExclusionState(tx) {
   const txId = tx.id !== undefined && tx.id !== null ? String(tx.id) : '';
   if (txId && rs.txIds.includes(txId)) return 'full';
 
-  const hasSplitLegs = Array.isArray(tx.splits) && tx.splits.length >= 2;
-  if ((tx.isSplit || hasSplitLegs) && Array.isArray(tx.splits) && tx.splits.length > 0) {
+  if (isSplitTransaction(tx)) {
     let excludedLegs = 0;
     tx.splits.forEach(leg => {
       const lCat = String(leg?.categoryId || '').trim();
@@ -226,7 +272,7 @@ function getEffectiveTransactions(mode = 'global', sourceList = null) {
   for (let i = 0; i < base.length; i++) {
     const tx = base[i];
     if (!tx) continue;
-    if (tx.isSplit && Array.isArray(tx.splits) && tx.splits.length > 0) {
+    if (isSplitTransaction(tx)) {
       const filteredSplit = filterSplitTransactionByRuleSets(tx, ruleSets);
       if (filteredSplit) out.push(filteredSplit);
       continue;
@@ -435,7 +481,7 @@ function ruleMatchesAnyTx(kind, keyVal, txList) {
     const cid = String(keyVal);
     return txList.some(tx => {
       if (!tx) return false;
-      if (tx.isSplit && Array.isArray(tx.splits) && tx.splits.length > 0) {
+      if (isSplitTransaction(tx)) {
         return tx.splits.some(l => String(l?.categoryId || '').trim() === cid);
       }
       return String(tx.categoryId || '').trim() === cid;
@@ -445,7 +491,7 @@ function ruleMatchesAnyTx(kind, keyVal, txList) {
     const target = String(keyVal).toLowerCase();
     return txList.some(tx => {
       if (!tx) return false;
-      if (tx.isSplit && Array.isArray(tx.splits) && tx.splits.length > 0) {
+      if (isSplitTransaction(tx)) {
         return tx.splits.some(l => buildSubcatExclusionKey(l?.categoryId, l?.subcategory) === target);
       }
       return buildSubcatExclusionKey(tx.categoryId, tx.subcategory) === target;
@@ -589,7 +635,7 @@ function renderSelectedExclusionRulesList(scope, periodTxs = null) {
       return;
     }
 
-    const catName = tx.type === 'transfer' ? 'Transfer' : (tx.isSplit ? 'Split Transaksi' : (catMap.get(String(tx.categoryId || ''))?.name || 'Kategori'));
+    const catName = tx.type === 'transfer' ? 'Transfer' : (isSplitTransaction(tx) ? 'Split Transaksi' : (catMap.get(String(tx.categoryId || ''))?.name || 'Kategori'));
     const accName = accMap.get(String(tx.accountId || '')) || 'Rekening';
     const amtColor = tx.type === 'income' ? 'text-emerald-600' : (tx.type === 'transfer' ? 'text-blue-600' : 'text-rose-600');
     const sign = tx.type === 'income' ? '+' : (tx.type === 'expense' ? '-' : '');
@@ -1093,13 +1139,13 @@ function getFilteredTransactionsForExclusion(scope) {
       if (st.txAccount !== 'all' && String(tx.accountId || '') !== st.txAccount && String(tx.toAccountId || '') !== st.txAccount) return false;
       if (st.txCategory !== 'all') {
         const directMatch = String(tx.categoryId || '') === st.txCategory;
-        const splitMatch = tx.isSplit && Array.isArray(tx.splits) && tx.splits.some(l => String(l.categoryId || '') === st.txCategory);
+        const splitMatch = isSplitTransaction(tx) && tx.splits.some(l => String(l.categoryId || '') === st.txCategory);
         if (!directMatch && !splitMatch) return false;
       }
       if (st.txSubcategory !== 'all') {
         const want = st.txSubcategory.toLowerCase();
         const directMatch = String(tx.subcategory || '').toLowerCase() === want;
-        const splitMatch = tx.isSplit && Array.isArray(tx.splits) && tx.splits.some(l => String(l.subcategory || '').toLowerCase() === want);
+        const splitMatch = isSplitTransaction(tx) && tx.splits.some(l => String(l.subcategory || '').toLowerCase() === want);
         if (!directMatch && !splitMatch) return false;
       }
       if (st.txOnlyExcluded) {
@@ -1160,7 +1206,7 @@ function renderExclusionTxList(scope) {
     const isChecked = rs.txIds.includes(id);
     const byOwnCatRule = !isChecked && matchesExclusionRuleSet(tx, { enabled: true, txIds: [], categoryIds: rs.categoryIds, subcategoryKeys: rs.subcategoryKeys });
     const byGlobal = scope === 'local' && globalRs.enabled && matchesExclusionRuleSet(tx, globalRs);
-    const catName = tx.type === 'transfer' ? 'Transfer' : (tx.isSplit ? 'Split Transaksi' : (catMap.get(String(tx.categoryId || '')) || 'Kategori'));
+    const catName = tx.type === 'transfer' ? 'Transfer' : (isSplitTransaction(tx) ? 'Split Transaksi' : (catMap.get(String(tx.categoryId || '')) || 'Kategori'));
     const accName = accMap.get(String(tx.accountId || '')) || 'Rekening';
     const amtColor = tx.type === 'income' ? 'text-emerald-600' : (tx.type === 'transfer' ? 'text-blue-600' : 'text-rose-600');
     const sign = tx.type === 'income' ? '+' : (tx.type === 'expense' ? '-' : '');

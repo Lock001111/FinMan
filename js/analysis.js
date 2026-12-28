@@ -493,7 +493,10 @@ function computePeriodCashflowSummary(prefix) {
         expCatSums[cid] = (expCatSums[cid] || 0) + en.amount;
       });
     } else if (t.type === 'transfer' && fee > 0) {
-      totalOutflow += fee;
+      const filterAccId = analysisFilterState.accountId;
+      if (!filterAccId || String(t.accountId || '') === String(filterAccId)) {
+        totalOutflow += fee;
+      }
     }
   });
 
@@ -631,7 +634,8 @@ function renderAnalysisView() {
       }
     } else if (t.type === 'transfer') {
       const fee = parseFloat(t.adminFee) || 0;
-      if (fee > 0) {
+      const filterAccId = analysisFilterState.accountId;
+      if (fee > 0 && (!filterAccId || String(t.accountId || '') === String(filterAccId))) {
         totalOutflow += fee;
         dynamicExpense += fee;
       }
@@ -2037,8 +2041,15 @@ function syncHabitTrackerHeight() {
   }
 }
 
-// Pasang listener resize agar saat ukuran jendela browser diubah, tinggi langsung menyesuaikan
-window.addEventListener('resize', syncHabitTrackerHeight);
+// Pasang listener resize agar saat ukuran jendela browser diubah, tinggi langsung menyesuaikan (dibatasi per frame)
+let habitResizeRafId = null;
+window.addEventListener('resize', () => {
+  if (habitResizeRafId) return;
+  habitResizeRafId = requestAnimationFrame(() => {
+    habitResizeRafId = null;
+    syncHabitTrackerHeight();
+  });
+});
 	
 function renderAnalysisHabitTracker(periodTxs) {
   const container = document.getElementById('ana-top-frequency-list');

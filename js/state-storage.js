@@ -595,10 +595,11 @@ function sanitizeState() {
     t.type = (t.type === 'income' || t.type === 'expense' || t.type === 'transfer') ? t.type : 'expense';
     if (!t.accountId || !accounts.some(a => a.id === t.accountId)) t.accountId = accounts[0].id;
     if (t.type === 'transfer') {
-      if (!t.toAccountId || !accounts.some(a => a.id === t.toAccountId)) {
+      if (!t.toAccountId || !accounts.some(a => a.id === t.toAccountId) || (accounts.length >= 2 && t.toAccountId === t.accountId)) {
         t.toAccountId = accounts.find(a => a.id !== t.accountId)?.id || accounts[0].id;
       }
       delete t.splits;
+      delete t.isSplit;
     } else {
       if (Array.isArray(t.splits) && t.splits.length > 0) {
         const fallbackTypeCatId = (categories.find(c => c.type === t.type) || categories[0]).id;
@@ -625,11 +626,14 @@ function sanitizeState() {
           t.categoryId = cleanSplits[0].categoryId;
           t.subcategory = cleanSplits[0].subcategory;
           delete t.splits;
+          delete t.isSplit;
         } else {
           delete t.splits;
+          delete t.isSplit;
         }
       } else {
         delete t.splits;
+        delete t.isSplit;
       }
       const matchedCat = t.categoryId ? categories.find(c => c.id === t.categoryId) : null;
       const sameTypeCat = categories.find(c => c.type === t.type);
@@ -1034,12 +1038,21 @@ function purgeExpiredDeletedTransactions() {
   const nowMs = Date.now();
   const maxAgeMs = TRASH_RETENTION_DAYS * 86400000;
   const prevLen = deletedTransactions.length;
+  const removedIds = [];
   deletedTransactions = deletedTransactions.filter(item => {
-    if (!item || !item.deletedAt) return false;
+    if (!item || !item.deletedAt) {
+      if (item && item.id) removedIds.push(item.id);
+      return false;
+    }
     const ms = Date.parse(item.deletedAt);
     if (isNaN(ms)) return true;
-    return (nowMs - ms) <= maxAgeMs;
+    const keep = (nowMs - ms) <= maxAgeMs;
+    if (!keep && item.id) removedIds.push(item.id);
+    return keep;
   });
+  if (removedIds.length > 0 && typeof cleanupExclusionsForDeletedTxIds === 'function') {
+    cleanupExclusionsForDeletedTxIds(removedIds);
+  }
   return prevLen - deletedTransactions.length;
 }
 
@@ -1480,6 +1493,47 @@ function updateDefaultTxPreferences(changedField = '') {
 const lastPersistedJsonMap = new Map();
 let pendingSnapshotWriteTimer = null;
 
+const PERSISTED_STORAGE_KEYS = [
+  'vf_idr_accounts',
+  'vf_idr_categories',
+  'vf_idr_transactions',
+  'vf_idr_budgets',
+  'vf_budget_history',
+  'vf_backup_config',
+  'vf_nw_hidden',
+  'vf_bills_hidden',
+  'vf_dash_privacy',
+  'vf_tx_prefs',
+  'vf_fs_backup_config',
+  'vf_recurring_bills',
+  'vf_custom_parameters',
+  'vf_savings_goals',
+  'vf_tx_templates',
+  'vf_investment_assets',
+  'vf_deleted_transactions',
+  'vf_reconcile_logs',
+  'vf_tx_edit_logs',
+  'vf_settings_logs',
+  'vf_exclusion_config',
+  'vf_ui_prefs',
+  'vf_backup_snapshots'
+];
+
+function syncPersistedJsonCacheFromStorage(keys = null) {
+  const list = Array.isArray(keys) && keys.length > 0 ? keys : PERSISTED_STORAGE_KEYS;
+  for (let i = 0; i < list.length; i++) {
+    const key = list[i];
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === null) {
+        lastPersistedJsonMap.delete(key);
+      } else {
+        lastPersistedJsonMap.set(key, raw);
+      }
+    } catch (_) {}
+  }
+}
+
 function setLocalStorageIfChanged(key, value) {
   const nextJson = JSON.stringify(value);
   if (lastPersistedJsonMap.get(key) === nextJson) return false;
@@ -1660,7 +1714,13 @@ function recordSettingsLog(section, action, label, changes = []) {
     if (settingsLogs.length > SETTINGS_LOG_LIMIT) {
       settingsLogs = settingsLogs.slice(0, SETTINGS_LOG_LIMIT);
     }
-    try { localStorage.setItem('vf_settings_logs', JSON.stringify(settingsLogs)); } catch (_) {}
+    try {
+      if (typeof setLocalStorageIfChanged === 'function') {
+        setLocalStorageIfChanged('vf_settings_logs', settingsLogs);
+      } else {
+        localStorage.setItem('vf_settings_logs', JSON.stringify(settingsLogs));
+      }
+    } catch (_) {}
     if (typeof updateSettingsLogBadge === 'function') updateSettingsLogBadge();
     return entry;
   } catch (_) {

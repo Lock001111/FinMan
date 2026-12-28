@@ -1010,37 +1010,105 @@
   }
 
   function reloadCoreStateFromLocalStorage() {
+    const parseStored = (raw) => {
+      if (raw === null) return { ok: false, val: null };
+      try {
+        return { ok: true, val: JSON.parse(raw) };
+      } catch (_) {
+        return { ok: false, val: null };
+      }
+    };
+
     try {
-      const accRaw = localStorage.getItem('vf_idr_accounts');
-      if (accRaw && typeof accounts !== 'undefined') accounts = JSON.parse(accRaw) || accounts;
-      const catRaw = localStorage.getItem('vf_idr_categories');
-      if (catRaw && typeof categories !== 'undefined') categories = JSON.parse(catRaw) || categories;
-      const txRaw = localStorage.getItem('vf_idr_transactions');
-      if (txRaw && typeof transactions !== 'undefined') transactions = JSON.parse(txRaw) || transactions;
-      const recRaw = localStorage.getItem('vf_recurring_bills');
-      if (recRaw && typeof recurringBills !== 'undefined') recurringBills = JSON.parse(recRaw) || recurringBills;
-      const logRaw = localStorage.getItem('vf_reconcile_logs');
-      if (logRaw && typeof reconcileLogs !== 'undefined') reconcileLogs = JSON.parse(logRaw) || reconcileLogs;
-      const budRaw = localStorage.getItem('vf_idr_budgets');
-      if (budRaw && typeof budgets !== 'undefined') budgets = JSON.parse(budRaw) || budgets;
-      const tplRaw = localStorage.getItem('vf_tx_templates');
-      if (tplRaw && typeof txTemplates !== 'undefined') txTemplates = JSON.parse(tplRaw) || txTemplates;
-      const exclRaw = localStorage.getItem('vf_exclusion_config');
-      if (exclRaw && typeof exclusionConfig !== 'undefined') exclusionConfig = JSON.parse(exclRaw) || exclusionConfig;
-      const nwRaw = localStorage.getItem('vf_nw_hidden');
-      if (nwRaw !== null && typeof isNetWorthHidden !== 'undefined') {
-        isNetWorthHidden = Boolean(JSON.parse(nwRaw));
+      const accRes = parseStored(localStorage.getItem('vf_idr_accounts'));
+      if (accRes.ok && Array.isArray(accRes.val) && typeof accounts !== 'undefined') accounts = accRes.val;
+
+      const catRes = parseStored(localStorage.getItem('vf_idr_categories'));
+      if (catRes.ok && Array.isArray(catRes.val) && typeof categories !== 'undefined') categories = catRes.val;
+
+      const txRes = parseStored(localStorage.getItem('vf_idr_transactions'));
+      if (txRes.ok && Array.isArray(txRes.val) && typeof transactions !== 'undefined') transactions = txRes.val;
+
+      const recRes = parseStored(localStorage.getItem('vf_recurring_bills'));
+      if (recRes.ok && Array.isArray(recRes.val) && typeof recurringBills !== 'undefined') recurringBills = recRes.val;
+
+      const logRes = parseStored(localStorage.getItem('vf_reconcile_logs'));
+      if (logRes.ok && Array.isArray(logRes.val) && typeof reconcileLogs !== 'undefined') reconcileLogs = logRes.val;
+
+      const budRes = parseStored(localStorage.getItem('vf_idr_budgets'));
+      if (budRes.ok && budRes.val && typeof budRes.val === 'object' && typeof budgets !== 'undefined') budgets = budRes.val;
+
+      const bhRes = parseStored(localStorage.getItem('vf_budget_history'));
+      if (bhRes.ok && Array.isArray(bhRes.val) && typeof budgetHistory !== 'undefined') budgetHistory = bhRes.val;
+
+      const cpRes = parseStored(localStorage.getItem('vf_custom_parameters'));
+      if (cpRes.ok && Array.isArray(cpRes.val) && typeof customParameters !== 'undefined') customParameters = cpRes.val;
+
+      const goalRes = parseStored(localStorage.getItem('vf_savings_goals'));
+      if (goalRes.ok && Array.isArray(goalRes.val) && typeof savingsGoals !== 'undefined') savingsGoals = goalRes.val;
+
+      const tplRes = parseStored(localStorage.getItem('vf_tx_templates'));
+      if (tplRes.ok && Array.isArray(tplRes.val) && typeof txTemplates !== 'undefined') txTemplates = tplRes.val;
+
+      const invRes = parseStored(localStorage.getItem('vf_investment_assets'));
+      if (invRes.ok && Array.isArray(invRes.val) && typeof investmentAssets !== 'undefined') investmentAssets = invRes.val;
+
+      const delRes = parseStored(localStorage.getItem('vf_deleted_transactions'));
+      if (delRes.ok && Array.isArray(delRes.val) && typeof deletedTransactions !== 'undefined') deletedTransactions = delRes.val;
+
+      const editLogRes = parseStored(localStorage.getItem('vf_tx_edit_logs'));
+      if (editLogRes.ok && Array.isArray(editLogRes.val) && typeof txEditLogs !== 'undefined') txEditLogs = editLogRes.val;
+
+      const setLogRes = parseStored(localStorage.getItem('vf_settings_logs'));
+      if (setLogRes.ok && Array.isArray(setLogRes.val) && typeof settingsLogs !== 'undefined') settingsLogs = setLogRes.val;
+
+      const exclRes = parseStored(localStorage.getItem('vf_exclusion_config'));
+      if (exclRes.ok && exclRes.val && typeof exclusionConfig !== 'undefined') {
+        exclusionConfig = typeof normalizeExclusionConfig === 'function'
+          ? normalizeExclusionConfig(exclRes.val)
+          : exclRes.val;
       }
-      const billsRaw = localStorage.getItem('vf_bills_hidden');
-      if (billsRaw !== null && typeof isBillsHidden !== 'undefined') {
-        isBillsHidden = Boolean(JSON.parse(billsRaw));
+
+      const nwRes = parseStored(localStorage.getItem('vf_nw_hidden'));
+      if (nwRes.ok && typeof isNetWorthHidden !== 'undefined') {
+        isNetWorthHidden = Boolean(nwRes.val);
       }
-      const prefsRaw = localStorage.getItem('vf_ui_prefs');
-      if (prefsRaw && typeof uiPrefs !== 'undefined') {
-        const parsedPrefs = JSON.parse(prefsRaw);
-        if (parsedPrefs && typeof parsedPrefs === 'object') {
-          uiPrefs = typeof normalizeUiPrefs === 'function' ? normalizeUiPrefs(parsedPrefs) : { ...uiPrefs, ...parsedPrefs };
-        }
+
+      const billsRes = parseStored(localStorage.getItem('vf_bills_hidden'));
+      if (billsRes.ok && typeof isBillsHidden !== 'undefined') {
+        isBillsHidden = Boolean(billsRes.val);
+      }
+
+      const dashPrivRes = parseStored(localStorage.getItem('vf_dash_privacy'));
+      if (dashPrivRes.ok && dashPrivRes.val && typeof dashPrivRes.val === 'object' && typeof dashPrivacy !== 'undefined') {
+        dashPrivacy = Object.assign({ income: true, expense: false, savings: true }, dashPrivRes.val);
+      }
+
+      const txPrefsRes = parseStored(localStorage.getItem('vf_tx_prefs'));
+      if (txPrefsRes.ok && txPrefsRes.val && typeof txPrefsRes.val === 'object' && typeof txPreferences !== 'undefined') {
+        const baseTxPrefs = typeof defaultTxPreferences !== 'undefined' ? defaultTxPreferences : {};
+        txPreferences = Object.assign({}, baseTxPrefs, txPrefsRes.val);
+      }
+
+      const bkpCfgRes = parseStored(localStorage.getItem('vf_backup_config'));
+      if (bkpCfgRes.ok && bkpCfgRes.val && typeof bkpCfgRes.val === 'object' && typeof backupConfig !== 'undefined') {
+        const baseBkpCfg = typeof defaultBackupConfig !== 'undefined' ? defaultBackupConfig : {};
+        backupConfig = Object.assign({}, baseBkpCfg, bkpCfgRes.val);
+      }
+
+      const fsCfgRes = parseStored(localStorage.getItem('vf_fs_backup_config'));
+      if (fsCfgRes.ok && fsCfgRes.val && typeof fsCfgRes.val === 'object' && typeof fsBackupConfig !== 'undefined') {
+        const baseFsCfg = typeof defaultFsBackupConfig !== 'undefined' ? defaultFsBackupConfig : {};
+        fsBackupConfig = Object.assign({}, baseFsCfg, fsCfgRes.val);
+      }
+
+      const prefsRes = parseStored(localStorage.getItem('vf_ui_prefs'));
+      if (prefsRes.ok && prefsRes.val && typeof prefsRes.val === 'object' && typeof uiPrefs !== 'undefined') {
+        uiPrefs = typeof normalizeUiPrefs === 'function' ? normalizeUiPrefs(prefsRes.val) : { ...uiPrefs, ...prefsRes.val };
+      }
+
+      if (typeof syncPersistedJsonCacheFromStorage === 'function') {
+        syncPersistedJsonCacheFromStorage();
       }
       if (typeof window !== 'undefined') {
         window.__ftDataEpoch = (window.__ftDataEpoch || 0) + 1;

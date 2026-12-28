@@ -448,7 +448,8 @@ function stepAnalysisYear(delta) {
 	  activeHighlightedHabitItem = null;
   const input = document.getElementById('analysis-year-picker');
   if (input) {
-    input.value = parseInt(input.value || curYear) + delta;
+    const curVal = parseInt(input.value || curYear, 10) || curYear;
+    input.value = Math.min(2100, Math.max(1900, curVal + delta));
     renderAnalysisView();
   }
 }
@@ -478,7 +479,7 @@ function openCalendarPicker(targetInputId, callback = null) {
 
   const inputVal = document.getElementById(targetInputId)?.value || `${curYear}-${curMonth}`;
   const parts = inputVal.split('-').map(Number);
-  const y = (!isNaN(parts[0]) && parts[0] > 1900) ? parts[0] : curYear;
+  const y = (!isNaN(parts[0]) && parts[0] >= 1900 && parts[0] <= 2100) ? parts[0] : curYear;
   const m = (!isNaN(parts[1]) && parts[1] >= 1 && parts[1] <= 12) ? parts[1] : parseInt(curMonth);
 
   const yearEl = document.getElementById('cal-picker-year');
@@ -491,7 +492,8 @@ function openCalendarPicker(targetInputId, callback = null) {
 function stepPickerYear(delta) {
   const yearEl = document.getElementById('cal-picker-year');
   if (yearEl) {
-    yearEl.value = parseInt(yearEl.value || curYear) + delta;
+    const baseYear = parseInt(yearEl.value || curYear, 10) || curYear;
+    yearEl.value = Math.min(2100, Math.max(1900, baseYear + delta));
     renderCalendarPickerGrid();
   }
 }
@@ -503,12 +505,13 @@ function renderCalendarPickerGrid(activeMonthIdx = -1) {
   const parts = curSelectedVal.split('-').map(Number);
   const curY = parts[0] || curYear;
   const curM = parts[1] || parseInt(curMonth);
-  const activeYear = parseInt(document.getElementById('cal-picker-year')?.value || curYear);
+  const parsedActiveYear = parseInt(document.getElementById('cal-picker-year')?.value || curYear, 10);
+  const activeYear = (!isNaN(parsedActiveYear) && parsedActiveYear >= 1900 && parsedActiveYear <= 2100) ? parsedActiveYear : curYear;
 
   grid.innerHTML = monthNamesID.map((name, idx) => {
     const isSelected = (activeYear === curY && (idx + 1) === curM);
     return `
-      <button onclick="selectPickerMonth(${idx})" class="p-2 text-xs font-semibold rounded-xl border text-center transition ${isSelected ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-emerald-50 hover:border-emerald-300'}">
+      <button type="button" onclick="selectPickerMonth(${idx})" class="p-2 text-xs font-semibold rounded-xl border text-center transition ${isSelected ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-emerald-50 hover:border-emerald-300'}">
         ${monthShortID[idx]}
       </button>
     `;
@@ -516,8 +519,9 @@ function renderCalendarPickerGrid(activeMonthIdx = -1) {
 }
 
 function selectPickerMonth(monthIndex) {
-  const year = document.getElementById('cal-picker-year')?.value || curYear;
-  const formatted = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  const rawYear = parseInt(document.getElementById('cal-picker-year')?.value || curYear, 10);
+  const safeYear = (!isNaN(rawYear) && rawYear >= 1900 && rawYear <= 2100) ? rawYear : curYear;
+  const formatted = `${String(safeYear).padStart(4, '0')}-${String(monthIndex + 1).padStart(2, '0')}`;
   
   const input = document.getElementById(activeCalendarTargetInputId);
   if (input) {

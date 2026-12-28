@@ -453,4 +453,207 @@ test('Windows Desktop hibernate/wake guards block tray-popup GSI fallbacks and a
   );
 });
 
+test('High-priority audit fixes: split exclusions, persisted cache sync, tx metadata, cascade cleanup, conflict sync, and export consistency', () => {
+  const exclusionsJs = readText('js', 'exclusions.js');
+  const stateJs = readText('js', 'state-storage.js');
+  const bridgeJs = readText('js', 'desktop-bridge.js');
+  const txJs = readText('js', 'transactions.js');
+  const goalsJs = readText('js', 'goals-assets.js');
+  const settingsJs = readText('js', 'settings-accounts.js');
+  const cloudJs = readText('js', 'cloud-sync.js');
+  const backupJs = readText('js', 'backup-restore.js');
+  const exportJs = readText('js', 'import-export.js');
+  const remJs = readText('js', 'reminders.js');
+
+  // 1. Verify runtime split-exclusion behavior in VM even without explicit tx.isSplit flag
+  const store = {
+    vf_exclusion_config: JSON.stringify({
+      global: { enabled: true, txIds: [], categoryIds: ['cat-excluded'], subcategoryKeys: [] },
+      analysisLocal: { enabled: false, txIds: [], categoryIds: [], subcategoryKeys: [] }
+    })
+  };
+  const exclCfgParsed = JSON.parse(store.vf_exclusion_config);
+  const exclCtx = vm.createContext({
+    window: {},
+    exclusionConfig: exclCfgParsed,
+    localStorage: {
+      getItem: (k) => (k in store ? store[k] : null),
+      setItem: (k, v) => { store[k] = String(v); },
+      removeItem: (k) => { delete store[k]; }
+    },
+    transactions: [
+      {
+        id: 'tx-split-1',
+        type: 'expense',
+        amount: 100000,
+        splits: [
+          { categoryId: 'cat-excluded', subcategory: '', amount: 40000 },
+          { categoryId: 'cat-kept', subcategory: '', amount: 60000 }
+        ]
+      },
+      {
+        id: 'tx-split-all-excl',
+        type: 'expense',
+        amount: 50000,
+        splits: [
+          { categoryId: 'cat-excluded', subcategory: '', amount: 25000 },
+          { categoryId: 'cat-excluded', subcategory: 'Sub', amount: 25000 }
+        ]
+      }
+    ],
+    console
+  });
+  vm.runInContext(exclusionsJs, exclCtx);
+  assert.equal(exclCtx.isSplitTransaction(exclCtx.transactions[0]), true);
+  const effTxs = exclCtx.getEffectiveTransactions('global');
+  assert.equal(effTxs.length, 1, 'Fully excluded split tx must be dropped even without isSplit flag');
+  assert.equal(effTxs[0].amount, 60000, 'Partially excluded split tx must subtract excluded leg amount');
+  assert.equal(exclCtx.ruleMatchesAnyTx('cat', 'cat-excluded', exclCtx.transactions), true);
+  assert.equal(exclCtx.cleanupExclusionsForDeletedCategory('cat-excluded'), true);
+  assert.deepEqual(Array.from(exclCtx.exclusionConfig.global.categoryIds), []);
+
+  // 2. Persisted JSON cache helper & cross-window state reload
+  assert.ok(stateJs.includes('function syncPersistedJsonCacheFromStorage('), 'state-storage.js must define syncPersistedJsonCacheFromStorage');
+  assert.ok(stateJs.includes("setLocalStorageIfChanged('vf_settings_logs', settingsLogs)"), 'recordSettingsLog must update lastPersistedJsonMap via setLocalStorageIfChanged');
+  assert.ok(stateJs.includes('accounts.length >= 2 && t.toAccountId === t.accountId'), 'sanitizeTxRecord must guard against self-transfer when >=2 accounts exist');
+  assert.ok(
+    bridgeJs.includes("localStorage.getItem('vf_savings_goals')")
+      && bridgeJs.includes("localStorage.getItem('vf_investment_assets')")
+      && bridgeJs.includes("localStorage.getItem('vf_tx_prefs')")
+      && bridgeJs.includes('syncPersistedJsonCacheFromStorage()'),
+    'DesktopBridge.reloadCoreStateFromLocalStorage must reload all core stores and sync persisted JSON cache'
+  );
+  assert.ok(backupJs.includes("setLocalStorageIfChanged('vf_backup_snapshots', backupSnapshots)"), 'createSnapshot must update lastPersistedJsonMap');
+  assert.ok(backupJs.includes("localStorage.setItem('vf_last_synced_fingerprint', buildCloudDataFingerprint(buildBackupPayload()))"), 'Cloud restore must refresh last synced fingerprint');
+
+  // 3. Transaction metadata preservation, timestamps, unique IDs & budget exclusion parity
+  assert.ok(txJs.includes('existingTxSnapshot?.widgetTxId') && txJs.includes('createdAt: existingTxSnapshot?.createdAt || nowTs'), 'saveTransaction must preserve widgetTxId and createdAt on edits');
+  assert.ok(txJs.includes('updatedAt: nowIso') && txJs.includes('tx.updatedAt = new Date().toISOString()'), 'Single and bulk tx edits must stamp updatedAt');
+  assert.ok(txJs.includes("getEffectiveTransactions('global', [txCandidate])") && txJs.includes("getEffectiveTransactions('global')"), 'evaluateTransactionBudgetImpact must respect global exclusions');
+  assert.ok(goalsJs.includes('evaluateTransactionBudgetImpact') && goalsJs.includes('dispatchBudgetNotifications'), 'Goal/reconcile transactions must evaluate budget impact notifications');
+  assert.ok(!txJs.includes("id: existingId || ('tx-' + Date.now())") && !goalsJs.includes("id: 'tx-' + Date.now()"), 'Transaction IDs must include random uniqueness suffix');
+
+  // 4. Cascade integrity on account/category delete & cloud conflict / export / reminder fixes
+  assert.ok(settingsJs.includes('if (b.lastPaidAccountId === id) delete b.lastPaidAccountId;') && settingsJs.includes('Konversi transfer agar tidak menjadi self-transfer'.replace('Konversi', 'konversi')), 'deleteAccount must prevent self-transfers and clear lastPaidAccountId');
+  assert.ok(settingsJs.includes('cleanupExclusionsForDeletedCategory(id)') && settingsJs.includes('Array.isArray(tpl.splits)'), 'deleteCategory must clean exclusions and template splits');
+  assert.ok(cloudJs.includes('isSplitTransaction(tx)') && cloudJs.includes("localStorage.setItem('vf_last_synced_fingerprint', buildCloudDataFingerprint(buildBackupPayload()));\n      saveSyncQueueBaseline();"), 'cloud-sync.js must handle split exclusions accurately and resync fingerprint/baseline after keepCloud');
+  assert.ok(exportJs.includes('count: effList.length') && exportJs.includes("else if (t.type === 'transfer' && fee > 0) periodNetFlow -= fee;"), 'import-export.js must align counts, exclusions, and transfer fees across summaries and tables');
+  assert.ok(remJs.includes('onTxTypeChange(false)') && remJs.includes("syncSearchableSelectDisplay('tx-account')"), 'payRecurringBillQuick must preserve explicit fields and sync searchable account display');
+});
+
+test('Medium-priority audit fixes: orphan exclusion tx cleanup, Trash normalization, custom-param scoping, category casing sync, import validation, and analysis fee filter', () => {
+  const exclusionsJs = readText('js', 'exclusions.js');
+  const stateJs = readText('js', 'state-storage.js');
+  const txJs = readText('js', 'transactions.js');
+  const customParamsJs = readText('js', 'custom-params.js');
+  const settingsJs = readText('js', 'settings-accounts.js');
+  const exportJs = readText('js', 'import-export.js');
+  const analysisJs = readText('js', 'analysis.js');
+  const trendsJs = readText('js', 'trends.js');
+  const budgetsJs = readText('js', 'budgets.js');
+
+  // 1. Orphan txIds cleanup in exclusions (runtime VM + calls in trash purge / permanent delete)
+  const exclCtx = vm.createContext({
+    window: {},
+    exclusionConfig: {
+      global: { enabled: true, txIds: ['tx-dead-1', 'tx-alive'], categoryIds: [], subcategoryKeys: [] },
+      analysisLocal: { enabled: false, txIds: ['tx-dead-1'], categoryIds: [], subcategoryKeys: [] }
+    },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    console
+  });
+  vm.runInContext(exclusionsJs, exclCtx);
+  assert.equal(exclCtx.cleanupExclusionsForDeletedTxIds(['tx-dead-1']), true);
+  assert.deepEqual(Array.from(exclCtx.exclusionConfig.global.txIds), ['tx-alive']);
+  assert.deepEqual(Array.from(exclCtx.exclusionConfig.analysisLocal.txIds), []);
+  assert.ok(stateJs.includes('cleanupExclusionsForDeletedTxIds(removedIds)'), 'purgeExpiredDeletedTransactions must clean up orphaned exclusion txIds');
+  assert.ok(txJs.includes('cleanupExclusionsForDeletedTxIds([trashId])') && txJs.includes('cleanupExclusionsForDeletedTxIds(purgedIds)'), 'Permanent trash deletion must clean up orphaned exclusion txIds');
+
+  // 2. Trash restore normalization, budget check, duplicate tx ID & desktop notify
+  assert.ok(txJs.includes('function normalizeRestoredTrashTx(') && txJs.includes('evaluateTransactionBudgetImpact(restoredTx, null)'), 'Trash restore must sanitize records and evaluate budget impact');
+  assert.ok(txJs.includes('clonedId = typeof generateUniqueTxId'), 'duplicateTransaction must use generateUniqueTxId');
+  assert.ok(txJs.includes("parseNoteAndParameters(tx.note || '', tx.categoryId || '', tx.subcategory || '')"), 'openTransactionModal must pass category context to parseNoteAndParameters');
+
+  // 3. Custom params deduplication, orphan pruning & scoped unit parsing (VM test)
+  const cpCtx = vm.createContext({
+    window: {},
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    categories: [{ id: 'cat-fuel', name: 'BBM', type: 'expense', subcategories: ['Pertamax'] }],
+    customParameters: [
+      { id: 'cp-orphan', categoryId: 'cat-missing', subcategory: 'Old', parameters: [{ name: 'Volume', unit: 'km' }] },
+      { id: 'cp-1', categoryId: 'cat-fuel', subcategory: 'Pertamax', parameters: [{ name: 'Volume', unit: 'Liter' }] },
+      { id: 'cp-dup', categoryId: 'cat-fuel', subcategory: 'pertamax', parameters: [{ name: 'volume', unit: 'Liter' }, { name: 'Odometer', unit: 'km' }] }
+    ],
+    console
+  });
+  vm.runInContext(customParamsJs, cpCtx);
+  cpCtx.normalizeCustomParametersData();
+  assert.equal(cpCtx.customParameters.length, 1, 'normalizeCustomParametersData must prune orphaned categories and merge case-insensitive duplicates');
+  assert.equal(cpCtx.customParameters[0].parameters.length, 2, 'Merged customParameters entry must deduplicate parameter names');
+  const parsedNote = cpCtx.parseNoteAndParameters('Isi penuh\n• Volume: 10 Liter\n• Odometer: 1200 km', 'cat-fuel', 'Pertamax');
+  assert.equal(parsedNote.mainNote, 'Isi penuh');
+  assert.equal(parsedNote.paramValues.volume, '10');
+  assert.equal(parsedNote.paramValues.odometer, '1200');
+
+  // 4. Category edit subcategory deduplication & casing cascade
+  assert.ok(settingsJs.includes('syncCasingForSubList') && settingsJs.includes('seenSubLower'), 'saveCategory must deduplicate subcategories case-insensitively and cascade casing changes');
+
+  // 5. Import validation & timestamps
+  assert.ok(exportJs.includes('createdAt: nowTs + idx') && exportJs.includes("effType = 'expense'") && exportJs.includes('sanitizeTxRecord(rawTxObj)'), 'executeConfirmedTxImport must guard self-transfers, stamp timestamps, and sanitize records');
+
+  // 6. Analysis transfer adminFee account filter guard + Trends/Budgets effective-tx caching
+  assert.ok(analysisJs.includes('String(t.accountId || \'\') === String(filterAccId)'), 'Analysis transfer adminFee outflow must respect sender account filter');
+  assert.ok(trendsJs.includes('const effTxs = typeof getEffectiveTransactions') && trendsJs.includes('const cashflowEffTxs = typeof getEffectiveTransactions'), 'Trends charts must cache getEffectiveTransactions outside period loops');
+  assert.ok(budgetsJs.includes('calculateCategoryAnalytics(cat.id, month, budgetEffTxs)'), 'Budgets must reuse cached effective transactions during analytics loop');
+});
+
+test('Low-priority audit fixes: collision-safe entity IDs, redundant budget_history write removal, throttled resize handler, and calendar picker bounds', () => {
+  const coreJs = readText('js', 'core-helpers.js');
+  const settingsJs = readText('js', 'settings-accounts.js');
+  const txJs = readText('js', 'transactions.js');
+  const goalsJs = readText('js', 'goals-assets.js');
+  const budgetsJs = readText('js', 'budgets.js');
+  const backupJs = readText('js', 'backup-restore.js');
+  const analysisJs = readText('js', 'analysis.js');
+  const appInitJs = readText('js', 'app-init.js');
+
+  // 1. Verify generateUniqueTxId produces strictly unique IDs in tight synchronous loops
+  const idGenMatch = coreJs.match(/let __ftUniqueIdSeq[\s\S]*?function generateUniqueTxId\([\s\S]*?\n\}/);
+  assert.ok(idGenMatch, 'core-helpers.js must define __ftUniqueIdSeq and generateUniqueTxId');
+  const idCtx = vm.createContext({ Math, Date });
+  vm.runInContext(idGenMatch[0], idCtx);
+  const generated = new Set();
+  for (let i = 0; i < 50; i++) {
+    generated.add(idCtx.generateUniqueTxId('acc'));
+  }
+  assert.equal(generated.size, 50, 'generateUniqueTxId must never collide within the same millisecond');
+
+  // 2. Verify all entity creators use generateUniqueTxId instead of bare timestamp IDs
+  assert.ok(settingsJs.includes("generateUniqueTxId('acc')") && settingsJs.includes("generateUniqueTxId('cat')"), 'settings-accounts.js must use generateUniqueTxId for accounts and categories');
+  assert.ok(txJs.includes("generateUniqueTxId('cat')"), 'transactions.js quick-add category must use generateUniqueTxId');
+  assert.ok(
+    goalsJs.includes("generateUniqueTxId('goal')") &&
+    goalsJs.includes("generateUniqueTxId('invh')") &&
+    goalsJs.includes("generateUniqueTxId('inv')") &&
+    goalsJs.includes("generateUniqueTxId('tpl')"),
+    'goals-assets.js must use generateUniqueTxId for goals, investments, investment history, and templates'
+  );
+  assert.ok(budgetsJs.includes("generateUniqueTxId('bh')"), 'budgets.js must use generateUniqueTxId for budget history entries');
+  assert.ok(backupJs.includes("generateUniqueTxId('snap')"), 'backup-restore.js must use generateUniqueTxId for snapshot IDs');
+
+  // 3. Redundant vf_budget_history localStorage write removed (handled by persistState)
+  assert.ok(!budgetsJs.includes("localStorage.setItem('vf_budget_history'"), 'budgets.js must not duplicate vf_budget_history writes already handled by persistState');
+
+  // 4. Resize listener in analysis.js is throttled via requestAnimationFrame
+  assert.ok(analysisJs.includes('habitResizeRafId') && analysisJs.includes('requestAnimationFrame('), 'analysis.js resize handler must throttle syncHabitTrackerHeight via requestAnimationFrame');
+
+  // 5. Calendar picker year bounds (1900-2100) and button type="button" semantics in app-init.js
+  assert.ok(
+    appInitJs.includes('Math.min(2100, Math.max(1900, curVal + delta))') &&
+    appInitJs.includes('Math.min(2100, Math.max(1900, baseYear + delta))') &&
+    appInitJs.includes('String(safeYear).padStart(4, \'0\')') &&
+    appInitJs.includes('<button type="button" onclick="selectPickerMonth(${idx})"'),
+    'app-init.js must clamp picker year bounds (1900-2100) and set type="button" on calendar month buttons'
+  );
+});
 
