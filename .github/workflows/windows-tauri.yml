@@ -15,6 +15,7 @@ on:
       - master
     paths:
       - 'src-tauri/**'
+      - 'tests/**'
       - '.github/workflows/windows-tauri.yml'
   workflow_dispatch:
 

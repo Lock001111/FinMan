@@ -9,8 +9,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
+function readText(...segments) {
+  return fs.readFileSync(path.join(rootDir, ...segments), 'utf8').replace(/\r\n/g, '\n');
+}
+
 function loadDesktopBridgeInContext(windowMock) {
-  const code = fs.readFileSync(path.join(rootDir, 'js', 'desktop-bridge.js'), 'utf8');
+  const code = readText('js', 'desktop-bridge.js');
   const ctx = vm.createContext({
     window: windowMock,
     globalThis: windowMock,
@@ -384,10 +388,10 @@ test('Mobile modals prevent left focus-ring clipping and scroll focused fields (
 });
 
 test('Windows Desktop hibernate/wake guards block tray-popup GSI fallbacks and await DPAPI OAuth readiness', () => {
-  const bridgeJs = fs.readFileSync(path.join(rootDir, 'js', 'desktop-bridge.js'), 'utf8');
-  const cloudSync = fs.readFileSync(path.join(rootDir, 'js', 'cloud-sync.js'), 'utf8');
-  const numpadJs = fs.readFileSync(path.join(rootDir, 'js', 'pwa-numpad.js'), 'utf8');
-  const appLockJs = fs.readFileSync(path.join(rootDir, 'js', 'applock-fs.js'), 'utf8');
+  const bridgeJs = readText('js', 'desktop-bridge.js');
+  const cloudSync = readText('js', 'cloud-sync.js');
+  const numpadJs = readText('js', 'pwa-numpad.js');
+  const appLockJs = readText('js', 'applock-fs.js');
 
   assert.ok(
     bridgeJs.includes('async function ensureDesktopOAuthStatusReady()')
