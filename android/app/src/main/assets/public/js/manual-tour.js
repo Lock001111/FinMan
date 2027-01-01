@@ -325,7 +325,9 @@ if (typeof window !== 'undefined') {
 if (typeof document !== 'undefined') {
   document.addEventListener('keydown', (e) => {
     if (!activePageTourState) return;
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' || e.key === 'Esc') {
+      e.preventDefault();
+      e.stopPropagation();
       closePageTour();
     } else if (e.key === 'ArrowRight') {
       stepPageTour(1);

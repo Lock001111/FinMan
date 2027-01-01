@@ -1,8 +1,29 @@
 // ==================== Dropdown Selectors, Mobile Menu & Tab Navigation ====================
 
 // ==================== DROPDOWN & FORM SELECTORS ====================
+function captureActiveTxCustomParamValues() {
+  const map = {};
+  if (typeof document === 'undefined') return map;
+  document.querySelectorAll('.tx-param-field-val').forEach(inp => {
+    const key = String(inp.getAttribute('data-param-name') || '').trim().toLowerCase();
+    if (key) map[key] = inp.value || '';
+  });
+  return map;
+}
+
 function populateDropdowns() {
+  const txModal = document.getElementById('transaction-modal');
+  const isTxModalOpen = Boolean(txModal && !txModal.classList.contains('hidden'));
   const txAccSelect = document.getElementById('tx-account');
+  const toAccSelect = document.getElementById('tx-to-account');
+  const txCatSelect = document.getElementById('tx-category');
+  const txSubSelect = document.getElementById('tx-subcategory');
+
+  const preservedTxAcc = isTxModalOpen ? (txAccSelect?.value || '') : '';
+  const preservedToAcc = isTxModalOpen ? (toAccSelect?.value || '') : '';
+  const preservedTxCat = isTxModalOpen ? (txCatSelect?.value || '') : '';
+  const preservedTxSub = isTxModalOpen ? (txSubSelect?.value || '') : '';
+  const preservedTxParams = isTxModalOpen ? captureActiveTxCustomParamValues() : {};
 
   const allSortedAccounts = [...accounts].sort((a, b) => a.name.localeCompare(b.name, 'id'));
   const activeAccounts = typeof getActiveAccounts === 'function'
@@ -13,13 +34,18 @@ function populateDropdowns() {
     `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})${a.isArchived ? ' [Diarsipkan]' : ''}</option>`
   ).join('');
 
-  // Dropdown rekening pada form transaksi baru (hanya rekening aktif, diawali opsi kosong)
+  // Dropdown rekening pada form transaksi baru (pertahankan pilihan aktif jika modal transaksi sedang terbuka)
   if (txAccSelect) {
-    const activeOnly = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
-    const listForNewTx = activeOnly.length > 0 ? activeOnly : accounts;
-    txAccSelect.innerHTML = `<option value="">-- Pilih Rekening --</option>` + listForNewTx.map(a =>
-      `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`
+    const listForTx = typeof getActiveAccounts === 'function'
+      ? getActiveAccounts(preservedTxAcc || null)
+      : accounts.filter(a => !a.isArchived || (preservedTxAcc && a.id === preservedTxAcc));
+    const finalAccList = listForTx.length > 0 ? listForTx : accounts;
+    txAccSelect.innerHTML = `<option value="">-- Pilih Rekening --</option>` + finalAccList.map(a =>
+      `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})${a.isArchived ? ' [Diarsipkan]' : ''}</option>`
     ).join('');
+    if (preservedTxAcc && finalAccList.some(a => a.id === preservedTxAcc)) {
+      txAccSelect.value = preservedTxAcc;
+    }
     if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tx-account');
   }
 
@@ -117,10 +143,14 @@ function populateDropdowns() {
     }
   }
 
-  // Dropdown kategori di modal Limit Anggaran
+  // Dropdown kategori di modal Limit Anggaran (pertahankan pilihan aktif jika valid)
   const budgetCatSelect = document.getElementById('budget-cat-select');
   if (budgetCatSelect) {
+    const prevBudgetCat = budgetCatSelect.value || '';
     budgetCatSelect.innerHTML = expenseCatsSorted.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+    if (prevBudgetCat && expenseCatsSorted.some(c => c.id === prevBudgetCat)) {
+      budgetCatSelect.value = prevBudgetCat;
+    }
     if (typeof syncSearchableSelectDisplay === 'function') {
       syncSearchableSelectDisplay('budget-cat-select');
     }
@@ -157,7 +187,27 @@ function populateDropdowns() {
     }
   });
 
-  onTxTypeChange();
+  onTxTypeChange(false);
+
+  if (isTxModalOpen) {
+    if (txCatSelect && preservedTxCat && [...txCatSelect.options].some(o => o.value === preservedTxCat)) {
+      txCatSelect.value = preservedTxCat;
+      populateSubcategoriesDropdown(preservedTxParams);
+      if (txSubSelect && preservedTxSub && [...txSubSelect.options].some(o => o.value === preservedTxSub)) {
+        txSubSelect.value = preservedTxSub;
+        if (typeof updateTxCustomParameterFields === 'function') {
+          updateTxCustomParameterFields(preservedTxParams);
+        }
+      }
+      if (typeof syncTxCatSubcatDisplays === 'function') {
+        syncTxCatSubcatDisplays();
+      }
+    }
+    if (toAccSelect && preservedToAcc && [...toAccSelect.options].some(o => o.value === preservedToAcc)) {
+      toAccSelect.value = preservedToAcc;
+      if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tx-to-account');
+    }
+  }
 }
 
 function applyDefaultTxPrefsForType(type) {
@@ -165,19 +215,29 @@ function applyDefaultTxPrefsForType(type) {
   const accPool = activeAccs.length > 0 ? activeAccs : accounts;
   const txAccSelect = document.getElementById('tx-account');
   const toAccSelect = document.getElementById('tx-to-account');
+  const manualAccChosen = Boolean(typeof window !== 'undefined' && window.__txAccountManuallyChosen);
+  const manualToAccChosen = Boolean(typeof window !== 'undefined' && window.__txToAccountManuallyChosen);
+  const curAccValid = Boolean(txAccSelect && txAccSelect.value && accPool.some(a => a.id === txAccSelect.value));
+  const curToAccValid = Boolean(toAccSelect && toAccSelect.value && accPool.some(a => a.id === toAccSelect.value));
 
   if (type === 'transfer') {
     const prefFrom = txPreferences?.defaultTransferFromAccountId || '';
     const validFrom = (prefFrom && accPool.some(a => a.id === prefFrom)) ? prefFrom : '';
+    const chosenFrom = (manualAccChosen && curAccValid)
+      ? txAccSelect.value
+      : (validFrom || (curAccValid ? txAccSelect.value : ''));
     if (txAccSelect) {
-      txAccSelect.value = validFrom;
+      txAccSelect.value = chosenFrom;
       if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tx-account');
     }
 
     const prefTo = txPreferences?.defaultTransferToAccountId || '';
-    const validTo = (prefTo && prefTo !== validFrom && accPool.some(a => a.id === prefTo)) ? prefTo : '';
+    const validTo = (prefTo && prefTo !== chosenFrom && accPool.some(a => a.id === prefTo)) ? prefTo : '';
+    const chosenTo = (manualToAccChosen && curToAccValid && toAccSelect.value !== chosenFrom)
+      ? toAccSelect.value
+      : (validTo || ((curToAccValid && toAccSelect.value !== chosenFrom) ? toAccSelect.value : ''));
     if (toAccSelect) {
-      toAccSelect.value = validTo;
+      toAccSelect.value = chosenTo;
       if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tx-to-account');
     }
     return;
@@ -188,7 +248,9 @@ function applyDefaultTxPrefsForType(type) {
     : (txPreferences?.defaultAccountId || '');
   const validAcc = (prefAccId && accPool.some(a => a.id === prefAccId)) ? prefAccId : '';
   if (txAccSelect) {
-    txAccSelect.value = validAcc;
+    txAccSelect.value = (manualAccChosen && curAccValid)
+      ? txAccSelect.value
+      : (validAcc || (curAccValid ? txAccSelect.value : ''));
     if (typeof syncSearchableSelectDisplay === 'function') syncSearchableSelectDisplay('tx-account');
   }
 
@@ -230,9 +292,13 @@ function onTxTypeChange(applyDefaults = false) {
     if (accLabel) accLabel.textContent = 'Rekening Asal (Dari)';
 
     if (toAccSelect && txAccSelect) {
-      const activeAccs = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
+      const prevToAcc = toAccSelect.value || '';
+      const activeAccs = typeof getActiveAccounts === 'function' ? getActiveAccounts(prevToAcc || null) : accounts.filter(a => !a.isArchived || a.id === prevToAcc);
       const listForTransfer = activeAccs.length > 0 ? activeAccs : accounts;
-      toAccSelect.innerHTML = `<option value="">-- Pilih Rekening Tujuan --</option>` + listForTransfer.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})</option>`).join('');
+      toAccSelect.innerHTML = `<option value="">-- Pilih Rekening Tujuan --</option>` + listForTransfer.map(a => `<option value="${a.id}">${escapeHtml(a.name)} (${escapeHtml(a.type)})${a.isArchived ? ' [Diarsipkan]' : ''}</option>`).join('');
+      if (prevToAcc && listForTransfer.some(a => a.id === prevToAcc)) {
+        toAccSelect.value = prevToAcc;
+      }
       if (isNewManualTx) {
         applyDefaultTxPrefsForType('transfer');
       } else {
@@ -255,15 +321,28 @@ function onTxTypeChange(applyDefaults = false) {
 
     const txCatSelect = document.getElementById('tx-category');
     if (txCatSelect) {
+      const prevCatVal = txCatSelect.value || '';
       const filtered = categories
         .filter(c => c.type === type)
         .sort((a, b) => compareLabelsAsc(a.name, b.name));
       txCatSelect.innerHTML = `<option value="">-- Pilih Kategori --</option>` + filtered.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+      if (!isNewManualTx && prevCatVal && filtered.some(c => c.id === prevCatVal)) {
+        txCatSelect.value = prevCatVal;
+      }
     }
     if (isNewManualTx) {
       applyDefaultTxPrefsForType(type);
     } else {
-      populateSubcategoriesDropdown();
+      const prevSubVal = document.getElementById('tx-subcategory')?.value || '';
+      const preservedParams = captureActiveTxCustomParamValues();
+      populateSubcategoriesDropdown(preservedParams);
+      const subSel = document.getElementById('tx-subcategory');
+      if (subSel && prevSubVal && [...subSel.options].some(o => o.value === prevSubVal)) {
+        subSel.value = prevSubVal;
+        if (typeof updateTxCustomParameterFields === 'function') {
+          updateTxCustomParameterFields(preservedParams);
+        }
+      }
       if (typeof syncTxCatSubcatDisplays === 'function') {
         syncTxCatSubcatDisplays();
       }
@@ -277,7 +356,7 @@ function onTxTypeChange(applyDefaults = false) {
   }
 }
 
-function populateSubcategoriesDropdown() {
+function populateSubcategoriesDropdown(existingParamValues = {}) {
   const catId = document.getElementById('tx-category')?.value;
   const subSelect = document.getElementById('tx-subcategory');
   if (!subSelect) return;
@@ -291,7 +370,7 @@ function populateSubcategoriesDropdown() {
   if (typeof syncTxCatSubcatDisplays === 'function') {
     syncTxCatSubcatDisplays();
   }
-  updateTxCustomParameterFields();
+  updateTxCustomParameterFields(existingParamValues);
 }
 
 function openMobileMenu() {
@@ -369,6 +448,9 @@ function syncNavTabActiveClasses(activeTab) {
   });
 }
 
+const tabLastRenderedMeta = {};
+let deferredTabCloudSyncTimer = null;
+
 function switchTab(tabName, isBackNavigation = false) {
   if (!tabName) tabName = 'dashboard';
   if (currentActiveTab === tabName && !isBackNavigation) {
@@ -386,16 +468,17 @@ function switchTab(tabName, isBackNavigation = false) {
     resetDrillDownFilter();
   }
 
+  // AUTO-RESET: Jika meninggalkan menu Analisa, reset search/filter sementara & collapse panel Pengaturan Analisa
+  if (currentActiveTab === 'analysis' && tabName !== 'analysis') {
+    if (typeof resetAnalysisSettingsOnLeave === 'function') {
+      resetAnalysisSettingsOnLeave();
+    }
+    delete tabLastRenderedMeta['analysis'];
+  }
+
   // 1. Simpan posisi scroll menu saat ini sebelum berpindah
   if (currentActiveTab && tabScrollPositions.hasOwnProperty(currentActiveTab)) {
     tabScrollPositions[currentActiveTab] = window.scrollY || document.documentElement.scrollTop || 0;
-  }
-
-  // Sinkronisasi Cloud terkoordinasi (refresh token bila perlu + upload pending + pull update)
-  if (typeof onTabSwitchCloudSync === 'function') {
-    onTabSwitchCloudSync(tabName);
-  } else if (typeof flushPendingCloudPush === 'function') {
-    flushPendingCloudPush();
   }
 
   if (!isBackNavigation) {
@@ -407,48 +490,66 @@ function switchTab(tabName, isBackNavigation = false) {
   syncNavTabActiveClasses(tabName);
   closeMobileMenu();
 
-  // Render tab tujuan
-  if (tabName === 'transactions') {
-    renderTransactions();
+  // Render tab tujuan hanya jika data atau tema berubah sejak render terakhir tab ini
+  const curEpoch = (typeof window !== 'undefined' && window.__ftDataEpoch) ? window.__ftDataEpoch : 0;
+  const curThemeKey = (typeof uiPrefs !== 'undefined' && uiPrefs?.darkMode) ? 'dark' : 'light';
+  const prevMeta = tabLastRenderedMeta[tabName];
+  const needsRender = !prevMeta || prevMeta.epoch !== curEpoch || prevMeta.theme !== curThemeKey || tabName === 'transactions' && typeof isDrillDownFilter !== 'undefined' && isDrillDownFilter;
+
+  if (needsRender) {
+    if (tabName === 'transactions') {
+      renderTransactions();
+    } else if (tabName === 'analysis') {
+      renderAnalysisView();
+      setTimeout(syncHabitTrackerHeight, 100);
+    } else if (tabName === 'trends') {
+      if (typeof populateCustomParamTrendOptions === 'function') populateCustomParamTrendOptions();
+      if (trendAccordionState.source) renderSourceTrendChart();
+      if (trendAccordionState.cashflow && typeof renderCashflowTrendChart === 'function') renderCashflowTrendChart();
+      if (trendAccordionState.category) renderTrendsChart();
+      if (trendAccordionState.class) renderClassTrendChart();
+      if (trendAccordionState.customParam && typeof renderCustomParamTrendChart === 'function') renderCustomParamTrendChart();
+    } else if (tabName === 'budgets') {
+      renderBudgets();
+    } else if (tabName === 'dashboard') {
+      renderDashboard();
+      renderDashboardYearlyChart();
+      if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
+      if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
+      if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
+    } else if (tabName === 'settings') {
+      renderSettings();
+      if (typeof applySettingExclusionsCollapseUI === 'function') applySettingExclusionsCollapseUI();
+      if (typeof renderGlobalExclusionSettingsUI === 'function') renderGlobalExclusionSettingsUI();
+      if (typeof applySettingsLayout === 'function') applySettingsLayout();
+      if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
+      if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
+      if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
+    }
+    tabLastRenderedMeta[tabName] = { epoch: curEpoch, theme: curThemeKey };
+    const viewEl = document.getElementById('view-' + tabName);
+    if (typeof lucide !== 'undefined' && typeof lucide.createIcons === 'function') {
+      if (viewEl) lucide.createIcons({ root: viewEl });
+      else lucide.createIcons();
+    }
+  } else if (tabName === 'analysis') {
+    setTimeout(syncHabitTrackerHeight, 60);
   }
 
-  if (tabName === 'analysis') {
-    renderAnalysisView();
-    setTimeout(syncHabitTrackerHeight, 100);
-  }
-  if (tabName === 'trends') {
-    if (typeof populateCustomParamTrendOptions === 'function') populateCustomParamTrendOptions();
-    if (trendAccordionState.source) renderSourceTrendChart();
-    if (trendAccordionState.cashflow && typeof renderCashflowTrendChart === 'function') renderCashflowTrendChart();
-    if (trendAccordionState.category) renderTrendsChart();
-    if (trendAccordionState.class) renderClassTrendChart();
-    if (trendAccordionState.customParam && typeof renderCustomParamTrendChart === 'function') renderCustomParamTrendChart();
-  }
-  if (tabName === 'budgets') renderBudgets();
-  if (tabName === 'dashboard') {
-    renderDashboard();
-    renderDashboardYearlyChart();
-    if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
-    if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
-    if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
-  }
-  if (tabName === 'settings') {
-    renderSettings();
-    if (typeof applySettingExclusionsCollapseUI === 'function') applySettingExclusionsCollapseUI();
-    if (typeof renderGlobalExclusionSettingsUI === 'function') renderGlobalExclusionSettingsUI();
-    if (typeof applySettingsLayout === 'function') applySettingsLayout();
-    if (typeof renderSavingsGoalsWidgets === 'function') renderSavingsGoalsWidgets();
-    if (typeof renderInvestmentAssetsWidgets === 'function') renderInvestmentAssetsWidgets();
-    if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
-  }
-  lucide.createIcons();
-
-  // 2. Kembalikan posisi scroll menu tujuan (instan tanpa animasi jump)
+  // 2. Kembalikan posisi scroll menu tujuan secara instan
   const targetScroll = tabScrollPositions[tabName] || 0;
   window.scrollTo(0, targetScroll);
-  requestAnimationFrame(() => {
-    window.scrollTo(0, targetScroll);
-  });
+
+  // 3. Tunda sinkronisasi Cloud agar perpindahan tab langsung terasa instan
+  if (deferredTabCloudSyncTimer) clearTimeout(deferredTabCloudSyncTimer);
+  deferredTabCloudSyncTimer = setTimeout(() => {
+    deferredTabCloudSyncTimer = null;
+    if (typeof onTabSwitchCloudSync === 'function') {
+      onTabSwitchCloudSync(tabName);
+    } else if (typeof flushPendingCloudPush === 'function') {
+      flushPendingCloudPush();
+    }
+  }, 180);
 }
 
 // ==================== DARK MODE & PRIVASI GLOBAL (A1 & A3) ====================
@@ -488,6 +589,9 @@ function applyThemeSettings() {
   if (typeof NativeBridge !== 'undefined') {
     NativeBridge.syncStatusBarTheme();
     NativeBridge.scheduleWidgetSync(200);
+  }
+  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.syncWindowTheme === 'function') {
+    DesktopBridge.syncWindowTheme(isDark);
   }
 
   updateGlobalPrivacyUI();
@@ -530,6 +634,9 @@ function toggleGlobalPrivacy() {
   uiPrefs.globalPrivacyMasked = !uiPrefs.globalPrivacyMasked;
   try { localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs)); } catch (_) {}
   updateGlobalPrivacyUI();
+  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.scheduleNotifyDataChanged === 'function') {
+    DesktopBridge.scheduleNotifyDataChanged(80);
+  }
 
   if (typeof renderAll === 'function') renderAll();
   if (currentActiveTab === 'trends') {

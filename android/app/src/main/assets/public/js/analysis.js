@@ -1,6 +1,420 @@
 // ==================== Financial Analysis, Emergency Fund, Habit Calendar & Weekly Burn Rate ====================
 
 // ==================== TAB 3: FINANCIAL ANALYSIS ====================
+const DEFAULT_ANALYSIS_FILTER_STATE = Object.freeze({
+  searchQuery: '',
+  type: 'all',
+  accountId: '',
+  categoryId: '',
+  subcategory: '',
+  expenseClass: ''
+});
+
+let analysisSettingsCollapsed = true;
+let analysisFilterState = { ...DEFAULT_ANALYSIS_FILTER_STATE };
+let analysisSearchDebounceTimer = null;
+
+function hasActiveAnalysisFilters() {
+  return Boolean(
+    String(analysisFilterState.searchQuery || '').trim()
+    || (analysisFilterState.type && analysisFilterState.type !== 'all')
+    || analysisFilterState.accountId
+    || analysisFilterState.categoryId
+    || analysisFilterState.subcategory
+    || analysisFilterState.expenseClass
+  );
+}
+
+function getActiveAnalysisFilterCount() {
+  let count = 0;
+  if (String(analysisFilterState.searchQuery || '').trim()) count++;
+  if (analysisFilterState.type && analysisFilterState.type !== 'all') count++;
+  if (analysisFilterState.accountId) count++;
+  if (analysisFilterState.categoryId) count++;
+  if (analysisFilterState.subcategory) count++;
+  if (analysisFilterState.expenseClass) count++;
+  return count;
+}
+
+function syncAnalysisSettingsCollapseUI() {
+  const body = document.getElementById('ana-settings-body');
+  const btn = document.getElementById('ana-settings-toggle-btn');
+  const chevron = document.getElementById('ana-settings-chevron');
+  if (body) body.classList.toggle('hidden', analysisSettingsCollapsed);
+  if (btn) btn.setAttribute('aria-expanded', String(!analysisSettingsCollapsed));
+  if (chevron) chevron.classList.toggle('rotate-180', !analysisSettingsCollapsed);
+}
+
+function toggleAnalysisSettingsPanel(forceCollapsed = null) {
+  analysisSettingsCollapsed = (typeof forceCollapsed === 'boolean')
+    ? forceCollapsed
+    : !analysisSettingsCollapsed;
+  syncAnalysisSettingsCollapseUI();
+  if (typeof lucide !== 'undefined' && typeof lucide.createIcons === 'function') {
+    const container = document.getElementById('ana-excl-container');
+    if (container) lucide.createIcons({ root: container });
+  }
+}
+
+function updateAnalysisSettingsSummaryMeta() {
+  const metaEl = document.getElementById('ana-settings-summary-meta');
+  if (!metaEl) return;
+
+  const parts = [];
+  const fCount = getActiveAnalysisFilterCount();
+  if (fCount > 0) parts.push(`${fCount} filter aktif`);
+
+  if (typeof getExclusionRuleCounts === 'function') {
+    const excl = getExclusionRuleCounts('local');
+    if (excl && excl.enabled && excl.total > 0) {
+      parts.push('Pengecualian aktif');
+    }
+  }
+
+  if (parts.length > 0) {
+    metaEl.textContent = `· ${parts.join(' · ')}`;
+    metaEl.classList.remove('hidden');
+  } else {
+    metaEl.textContent = '';
+    metaEl.classList.add('hidden');
+  }
+}
+
+function populateAnalysisFilterOptions() {
+  const typeVal = analysisFilterState.type || 'all';
+  const accList = Array.isArray(accounts) ? accounts : [];
+  const catList = Array.isArray(categories) ? categories : [];
+
+  if (analysisFilterState.accountId && !accList.some(a => String(a.id) === String(analysisFilterState.accountId))) {
+    analysisFilterState.accountId = '';
+  }
+
+  const accOptions = [{ value: '', label: 'Semua Sumber Dana' }]
+    .concat(accList.map(a => ({ value: String(a.id), label: a.name || 'Rekening' })));
+
+  const eligibleCats = typeVal === 'transfer'
+    ? []
+    : (typeVal === 'income' || typeVal === 'expense'
+        ? catList.filter(c => c.type === typeVal)
+        : catList);
+
+  if (analysisFilterState.categoryId && !eligibleCats.some(c => String(c.id) === String(analysisFilterState.categoryId))) {
+    analysisFilterState.categoryId = '';
+    analysisFilterState.subcategory = '';
+  }
+
+  const isTransfer = typeVal === 'transfer';
+  const catOptions = [{ value: '', label: isTransfer ? 'Tidak berlaku (Transfer)' : 'Semua Kategori' }]
+    .concat(eligibleCats.map(c => {
+      const typeSuffix = (typeVal === 'all' && c.type)
+        ? ` (${c.type === 'income' ? 'Masuk' : 'Keluar'})`
+        : '';
+      return { value: String(c.id), label: `${c.name || 'Kategori'}${typeSuffix}` };
+    }));
+
+  const selectedCat = analysisFilterState.categoryId
+    ? eligibleCats.find(c => String(c.id) === String(analysisFilterState.categoryId))
+    : null;
+  const subList = (selectedCat && Array.isArray(selectedCat.subcategories))
+    ? selectedCat.subcategories.filter(Boolean)
+    : [];
+
+  if (analysisFilterState.subcategory && !subList.some(s => String(s).toLowerCase() === String(analysisFilterState.subcategory).toLowerCase())) {
+    analysisFilterState.subcategory = '';
+  }
+
+  const canPickSub = Boolean(selectedCat && subList.length > 0 && !isTransfer);
+  const subOptions = [{ value: '', label: 'Semua Subkategori' }]
+    .concat(subList.map(s => ({ value: String(s), label: String(s) })));
+
+  if (typeof searchableFilterData !== 'undefined' && searchableFilterData) {
+    searchableFilterData['ana-filter-account'] = accOptions;
+    searchableFilterData['ana-filter-category'] = catOptions;
+    searchableFilterData['ana-filter-subcategory'] = subOptions;
+  }
+
+  const catLabel = document.getElementById('label-ana-filter-category');
+  const catBtn = document.getElementById('btn-ana-filter-category');
+  const catDd = document.getElementById('dropdown-ana-filter-category');
+  if (catLabel) catLabel.disabled = isTransfer;
+  if (catBtn) catBtn.disabled = isTransfer;
+  if (isTransfer && catDd) catDd.classList.add('hidden');
+
+  const subLabel = document.getElementById('label-ana-filter-subcategory');
+  const subBtn = document.getElementById('btn-ana-filter-subcategory');
+  const subDd = document.getElementById('dropdown-ana-filter-subcategory');
+  if (subLabel) subLabel.disabled = !canPickSub;
+  if (subBtn) subBtn.disabled = !canPickSub;
+  if (!canPickSub && subDd) subDd.classList.add('hidden');
+
+  syncAnalysisFilterInputsFromState();
+}
+
+function syncAnalysisFilterInputsFromState() {
+  const searchEl = document.getElementById('ana-filter-search');
+  const clearBtn = document.getElementById('ana-filter-search-clear');
+  const typeEl = document.getElementById('ana-filter-type');
+  const accEl = document.getElementById('ana-filter-account');
+  const catEl = document.getElementById('ana-filter-category');
+  const subEl = document.getElementById('ana-filter-subcategory');
+  const clsEl = document.getElementById('ana-filter-class');
+
+  if (searchEl && searchEl.value !== analysisFilterState.searchQuery) {
+    searchEl.value = analysisFilterState.searchQuery || '';
+  }
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', !String(analysisFilterState.searchQuery || '').length);
+  }
+  if (typeEl) typeEl.value = analysisFilterState.type || 'all';
+  if (accEl) accEl.value = analysisFilterState.accountId || '';
+  if (catEl) catEl.value = analysisFilterState.categoryId || '';
+  if (subEl) subEl.value = analysisFilterState.subcategory || '';
+  if (clsEl) clsEl.value = analysisFilterState.expenseClass || '';
+
+  if (typeof syncSearchableFilterDisplay === 'function') {
+    ['ana-filter-type', 'ana-filter-account', 'ana-filter-category', 'ana-filter-subcategory', 'ana-filter-class'].forEach(k => {
+      syncSearchableFilterDisplay(k);
+    });
+  }
+}
+
+function updateAnalysisSettingsPanelUI(unfilteredCount = null, filteredCount = null) {
+  syncAnalysisSettingsCollapseUI();
+  syncAnalysisFilterInputsFromState();
+  updateAnalysisSettingsSummaryMeta();
+
+  const isActive = hasActiveAnalysisFilters();
+  const activeCount = getActiveAnalysisFilterCount();
+
+  const resetBtn = document.getElementById('ana-filter-reset-btn');
+  if (resetBtn) resetBtn.disabled = !isActive;
+
+  const matchEl = document.getElementById('ana-filter-match-count');
+  if (matchEl && unfilteredCount !== null && filteredCount !== null) {
+    matchEl.textContent = isActive
+      ? `Menampilkan ${filteredCount} dari ${unfilteredCount} transaksi pada periode ini`
+      : `Menampilkan semua transaksi periode ini (${unfilteredCount})`;
+  }
+
+  const filterBanner = document.getElementById('ana-filter-active-banner');
+  const filterBannerText = document.getElementById('ana-filter-active-banner-text');
+  if (filterBanner) {
+    if (isActive && unfilteredCount !== null && filteredCount !== null) {
+      filterBanner.classList.remove('hidden');
+      if (filterBannerText) {
+        filterBannerText.textContent = `${activeCount} filter aktif · ${filteredCount} dari ${unfilteredCount} transaksi ditampilkan`;
+      }
+    } else if (!isActive) {
+      filterBanner.classList.add('hidden');
+    }
+  }
+
+  const liquidNote = document.getElementById('emg-fund-liquid-note');
+  if (liquidNote) liquidNote.classList.toggle('hidden', !isActive);
+}
+
+function onAnalysisSearchInput(value) {
+  analysisFilterState.searchQuery = String(value || '');
+  const clearBtn = document.getElementById('ana-filter-search-clear');
+  if (clearBtn) clearBtn.classList.toggle('hidden', !analysisFilterState.searchQuery.length);
+
+  if (analysisSearchDebounceTimer) clearTimeout(analysisSearchDebounceTimer);
+  analysisSearchDebounceTimer = setTimeout(() => {
+    analysisSearchDebounceTimer = null;
+    renderAnalysisView();
+  }, 220);
+}
+
+function clearAnalysisSearchInput() {
+  if (analysisSearchDebounceTimer) {
+    clearTimeout(analysisSearchDebounceTimer);
+    analysisSearchDebounceTimer = null;
+  }
+  analysisFilterState.searchQuery = '';
+  syncAnalysisFilterInputsFromState();
+  renderAnalysisView();
+}
+
+function onAnalysisFilterChange(field, value) {
+  if (!(field in DEFAULT_ANALYSIS_FILTER_STATE)) return;
+  analysisFilterState[field] = String(value || '');
+  if (field === 'type') {
+    if (analysisFilterState.type === 'transfer') {
+      analysisFilterState.categoryId = '';
+      analysisFilterState.subcategory = '';
+    }
+  } else if (field === 'categoryId') {
+    analysisFilterState.subcategory = '';
+  }
+  populateAnalysisFilterOptions();
+  syncAnalysisFilterInputsFromState();
+  renderAnalysisView();
+}
+
+function resetAnalysisFilters() {
+  if (analysisSearchDebounceTimer) {
+    clearTimeout(analysisSearchDebounceTimer);
+    analysisSearchDebounceTimer = null;
+  }
+  analysisFilterState = { ...DEFAULT_ANALYSIS_FILTER_STATE };
+  populateAnalysisFilterOptions();
+  syncAnalysisFilterInputsFromState();
+  renderAnalysisView();
+}
+
+function resetAnalysisSettingsOnLeave() {
+  if (analysisSearchDebounceTimer) {
+    clearTimeout(analysisSearchDebounceTimer);
+    analysisSearchDebounceTimer = null;
+  }
+  analysisFilterState = { ...DEFAULT_ANALYSIS_FILTER_STATE };
+  analysisSettingsCollapsed = true;
+  populateAnalysisFilterOptions();
+  updateAnalysisSettingsPanelUI(0, 0);
+}
+
+function txMatchesAnalysisFilters(tx) {
+  if (!tx) return false;
+  if (!hasActiveAnalysisFilters()) return true;
+
+  const { type, accountId, categoryId, subcategory, expenseClass } = analysisFilterState;
+  const query = String(analysisFilterState.searchQuery || '').trim().toLowerCase();
+
+  if (type && type !== 'all' && tx.type !== type) return false;
+
+  if (accountId) {
+    const matchFrom = String(tx.accountId || '') === String(accountId);
+    const matchTo = tx.type === 'transfer' && String(tx.toAccountId || '') === String(accountId);
+    if (!matchFrom && !matchTo) return false;
+  }
+
+  const rawEntries = typeof getTxCategoryEntries === 'function'
+    ? getTxCategoryEntries(tx)
+    : [{ categoryId: tx.categoryId, subcategory: tx.subcategory, amount: parseFloat(tx.amount) || 0 }];
+  const entries = rawEntries.length > 0
+    ? rawEntries
+    : [{ categoryId: tx.categoryId, subcategory: tx.subcategory || '', amount: parseFloat(tx.amount) || 0 }];
+
+  const targetSub = String(subcategory || '').trim().toLowerCase();
+
+  if (categoryId || targetSub || expenseClass) {
+    if (tx.type === 'transfer') {
+      if (categoryId || targetSub) return false;
+      if (expenseClass) {
+        const fee = parseFloat(tx.adminFee) || 0;
+        if (!(fee > 0 && expenseClass === 'dynamic')) return false;
+      }
+    } else {
+      const matchedEntry = entries.some(en => {
+        const effCat = typeof resolveEffectiveTxCategory === 'function'
+          ? resolveEffectiveTxCategory(tx.type, en.categoryId)
+          : null;
+        const resolvedId = effCat ? effCat.id : en.categoryId;
+        if (categoryId && String(resolvedId || '') !== String(categoryId) && String(en.categoryId || '') !== String(categoryId)) {
+          return false;
+        }
+        if (targetSub) {
+          const entrySub = String(en.subcategory || tx.subcategory || '').trim().toLowerCase();
+          if (entrySub !== targetSub) return false;
+        }
+        if (expenseClass) {
+          const effClass = effCat?.expenseClass || 'dynamic';
+          if (effClass !== expenseClass) return false;
+        }
+        return true;
+      });
+      if (!matchedEntry) return false;
+    }
+  }
+
+  if (query) {
+    const accList = Array.isArray(accounts) ? accounts : [];
+    const fromAccName = accList.find(a => String(a.id) === String(tx.accountId))?.name || '';
+    const toAccName = tx.type === 'transfer'
+      ? (accList.find(a => String(a.id) === String(tx.toAccountId))?.name || '')
+      : '';
+    const tagText = Array.isArray(tx.tags)
+      ? tx.tags.join(' ')
+      : String(tx.tags || '');
+    const catParts = [];
+    if (tx.type !== 'transfer') {
+      entries.forEach(en => {
+        const effCat = typeof resolveEffectiveTxCategory === 'function'
+          ? resolveEffectiveTxCategory(tx.type, en.categoryId)
+          : null;
+        if (effCat?.name) catParts.push(effCat.name);
+        if (en.subcategory) catParts.push(en.subcategory);
+      });
+    }
+    const haystack = [
+      tx.note || '',
+      tx.description || '',
+      tx.subcategory || '',
+      fromAccName,
+      toAccName,
+      tagText,
+      catParts.join(' ')
+    ].join(' ').toLowerCase();
+
+    if (!haystack.includes(query)) return false;
+  }
+
+  return true;
+}
+
+function getAnalysisFilteredTransactions(txList) {
+  if (!Array.isArray(txList)) return [];
+  if (!hasActiveAnalysisFilters()) return txList;
+  return txList.filter(txMatchesAnalysisFilters);
+}
+
+function buildAnalysisDrillDownParams(baseParams = {}) {
+  const params = { ...baseParams, fromAnalysis: true };
+  if (hasActiveAnalysisFilters()) {
+    const fCount = getActiveAnalysisFilterCount();
+    const { type, accountId, categoryId, subcategory, expenseClass } = analysisFilterState;
+    const query = String(analysisFilterState.searchQuery || '').trim();
+
+    if (type && type !== 'all') params.type = type;
+    if (accountId) params.accountId = accountId;
+    if (categoryId) {
+      params.categoryId = categoryId;
+      const catObj = Array.isArray(categories)
+        ? categories.find(c => String(c.id) === String(categoryId))
+        : null;
+      if (catObj && catObj.name) params.category = catObj.name;
+    }
+    if (subcategory) params.subcategory = subcategory;
+    if (expenseClass) params.expenseClass = expenseClass;
+    if (query) params.searchQuery = query;
+    params.analysisFilterLabel = `Sesuai Pengaturan Analisa (${fCount} filter aktif)`;
+  } else if (typeof getExclusionRuleCounts === 'function') {
+    const excl = getExclusionRuleCounts('local');
+    if (excl && excl.enabled && excl.total > 0) {
+      params.analysisFilterLabel = 'Sesuai Pengecualian Analisa';
+    }
+  }
+  return params;
+}
+
+function drillDownFromAnalysisTag(tagName) {
+  let filterPrefix = '';
+  if (analysisScope === 'month') {
+    filterPrefix = document.getElementById('analysis-month-picker')?.value || dashboardSelectedMonth;
+  } else {
+    filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
+  }
+  const useCycle = typeof isCustomPaydayCycleActive === 'function'
+    ? isCustomPaydayCycleActive()
+    : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
+  const base = analysisScope === 'year'
+    ? { tag: tagName, year: filterPrefix, useReportingCycle: useCycle }
+    : { tag: tagName, month: filterPrefix, useReportingCycle: useCycle };
+  if (typeof drillDownToTransactions === 'function') {
+    drillDownToTransactions(buildAnalysisDrillDownParams(base));
+  }
+}
+
 function setAnalysisScope(scope) {
   // Reset sorotan kalender dan status expand saat berganti antara mode Bulanan dan Tahunan
   activeHighlightedHabitItem = null;
@@ -52,9 +466,10 @@ function getPreviousPeriodPrefixes(scope, filterPrefix) {
 
 function computePeriodCashflowSummary(prefix) {
   if (!prefix) return null;
-  const txs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const baseTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, prefix)
     : t.date.startsWith(prefix)));
+  const txs = getAnalysisFilteredTransactions(baseTxs);
   let totalInflow = 0;
   let totalOutflow = 0;
   const expCatSums = {};
@@ -78,7 +493,10 @@ function computePeriodCashflowSummary(prefix) {
         expCatSums[cid] = (expCatSums[cid] || 0) + en.amount;
       });
     } else if (t.type === 'transfer' && fee > 0) {
-      totalOutflow += fee;
+      const filterAccId = analysisFilterState.accountId;
+      if (!filterAccId || String(t.accountId || '') === String(filterAccId)) {
+        totalOutflow += fee;
+      }
     }
   });
 
@@ -164,9 +582,12 @@ function renderAnalysisView() {
     ? isDateInReportingPeriod(t.date, filterPrefix, paydaySpec)
     : t.date.startsWith(filterPrefix));
   const rawGlobalPeriodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).filter(_inPeriodFn);
-  const periodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(_inPeriodFn);
+  const baseAnalysisPeriodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(_inPeriodFn);
+  populateAnalysisFilterOptions();
+  const periodTxs = getAnalysisFilteredTransactions(baseAnalysisPeriodTxs);
   if (typeof updateAnalysisExclusionControlsUI === 'function') updateAnalysisExclusionControlsUI(rawGlobalPeriodTxs);
-  if (typeof renderAnalysisExclusionImpactBanner === 'function') renderAnalysisExclusionImpactBanner(rawGlobalPeriodTxs, periodTxs);
+  if (typeof renderAnalysisExclusionImpactBanner === 'function') renderAnalysisExclusionImpactBanner(rawGlobalPeriodTxs, baseAnalysisPeriodTxs);
+  updateAnalysisSettingsPanelUI(baseAnalysisPeriodTxs.length, periodTxs.length);
 
   let totalInflow = 0;
   let totalOutflow = 0;
@@ -213,7 +634,8 @@ function renderAnalysisView() {
       }
     } else if (t.type === 'transfer') {
       const fee = parseFloat(t.adminFee) || 0;
-      if (fee > 0) {
+      const filterAccId = analysisFilterState.accountId;
+      if (fee > 0 && (!filterAccId || String(t.accountId || '') === String(filterAccId))) {
         totalOutflow += fee;
         dynamicExpense += fee;
       }
@@ -489,7 +911,7 @@ function renderAnalysisView() {
       billsNoteEl.innerHTML = `
         <div class="flex items-center gap-2 min-w-0">
           <i data-lucide="calendar-clock" class="w-4 h-4 text-amber-600 shrink-0"></i>
-          <span>Terdapat <strong>${billSummary.count} tagihan reminder</strong> jatuh tempo periode ini dengan total kewajiban <strong>${hideAnaBills ? 'Rp ••••••' : formatCurrency(billSummary.totalDue)}</strong>.</span>
+          <span>Terdapat <strong>${billSummary.count} tagihan reminder</strong> ${billSummary.overdueCount > 0 ? `(termasuk <strong>${billSummary.overdueCount} lewat jatuh tempo</strong>) ` : ''}jatuh tempo periode ini dengan total kewajiban <strong>${hideAnaBills ? 'Rp ••••••' : formatCurrency(billSummary.totalDue)}</strong>.</span>
         </div>
         <button type="button" onclick="openReminderCalendarShortcut()" class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] inline-flex items-center gap-1 transition shrink-0">
           <i data-lucide="calendar-days" class="w-3.5 h-3.5"></i> Lihat Kalender Tagihan
@@ -547,14 +969,9 @@ function renderAnalysisTagSummary(filterPrefix, periodTxs) {
 
   sectionEl.classList.remove('hidden');
   listEl.innerHTML = sortedTags.map(t => {
-    const useCycle = typeof isCustomPaydayCycleActive === 'function'
-      ? isCustomPaydayCycleActive()
-      : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
-    const paramStr = analysisScope === 'year'
-      ? `{ tag: '${escapeHtml(t.name)}', year: '${escapeHtml(filterPrefix)}', useReportingCycle: ${useCycle} }`
-      : `{ tag: '${escapeHtml(t.name)}', month: '${escapeHtml(filterPrefix)}', useReportingCycle: ${useCycle} }`;
+    const safeTagAttr = JSON.stringify(String(t.name || '')).replace(/"/g, '&quot;');
     return `
-      <div onclick="drillDownToTransactions(${paramStr})" class="p-3.5 rounded-xl border border-indigo-100 bg-indigo-50/40 hover:bg-indigo-50 cursor-pointer transition space-y-2">
+      <div onclick="drillDownFromAnalysisTag(${safeTagAttr})" class="p-3.5 rounded-xl border border-indigo-100 bg-indigo-50/40 hover:bg-indigo-50 cursor-pointer transition space-y-2">
         <div class="flex items-center justify-between gap-2 min-w-0">
           <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-600 text-white text-xs font-bold min-w-0 max-w-[72%] truncate whitespace-nowrap">#${escapeHtml(t.name)}</span>
           <span class="text-[11px] font-semibold text-indigo-800 whitespace-nowrap shrink-0">${t.count}x Trx</span>
@@ -593,9 +1010,10 @@ function toggleAnalysisCategoryExpand(catId) {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
 
-  const periodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const basePeriodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, filterPrefix)
     : t.date.startsWith(filterPrefix)));
+  const periodTxs = getAnalysisFilteredTransactions(basePeriodTxs);
   const cmpPrefixes = getPreviousPeriodPrefixes(analysisScope, filterPrefix);
   const momSummary = (analysisScope === 'month' && cmpPrefixes.momPrefix)
     ? computePeriodCashflowSummary(cmpPrefixes.momPrefix)
@@ -865,9 +1283,11 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = nu
       const mKey = `${targetYear}-${String(m).padStart(2, '0')}`;
       const cRange = yrRange ? yrRange.cycles[m - 1] : null;
       let mIn = 0, mOut = 0;
-      (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
-        ? isDateInReportingPeriod(t.date, mKey, paydaySpec)
-        : t.date.startsWith(mKey))).forEach(t => {
+      getAnalysisFilteredTransactions(
+        (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+          ? isDateInReportingPeriod(t.date, mKey, paydaySpec)
+          : t.date.startsWith(mKey)))
+      ).forEach(t => {
         const amt = parseFloat(t.amount) || 0;
         if (t.type === 'income') mIn += amt;
         else if (t.type === 'expense') mOut += amt;
@@ -893,7 +1313,9 @@ function renderAnalysisSummaryBreakdown(filterPrefix, periodTxs, momSummary = nu
     const divisor = Math.max(1, elapsed);
 
     const yearCatTotals = {};
-    (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).forEach(tx => {
+    getAnalysisFilteredTransactions(
+      typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions
+    ).forEach(tx => {
       const inYear = tx.date && (typeof isDateInReportingPeriod === 'function'
         ? isDateInReportingPeriod(tx.date, targetYear, paydaySpec)
         : tx.date.startsWith(targetYear));
@@ -1015,9 +1437,10 @@ function toggleHabitHighlight(itemName) {
   } else {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
-  const periodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const basePeriodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, filterPrefix)
     : t.date.startsWith(filterPrefix)));
+  const periodTxs = getAnalysisFilteredTransactions(basePeriodTxs);
 
   renderAnalysisCalendarDots(filterPrefix, periodTxs);
   renderAnalysisHabitTracker(periodTxs);
@@ -1031,9 +1454,10 @@ function clearHabitHighlight() {
   } else {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
-  const periodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const basePeriodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, filterPrefix)
     : t.date.startsWith(filterPrefix)));
+  const periodTxs = getAnalysisFilteredTransactions(basePeriodTxs);
 
   renderAnalysisCalendarDots(filterPrefix, periodTxs);
   renderAnalysisHabitTracker(periodTxs);
@@ -1547,23 +1971,23 @@ function renderCalendarExtraAnalytics(filterPrefix, periodTxs) {
 
 // ==================== BUKA POP-UP RINCIAN HARIAN / BULANAN SAAT KALENDER DIKLIK ====================
 function openCalendarDateDrillDown(dateStr) {
-  showChartDrillDownModal({
+  showChartDrillDownModal(buildAnalysisDrillDownParams({
     date: dateStr,
     type: 'ALL',
     category: 'ALL'
-  });
+  }));
 }
 
 function openCalendarMonthDrillDown(monthStr) {
   const useCycle = typeof isCustomPaydayCycleActive === 'function'
     ? isCustomPaydayCycleActive()
     : (typeof getCustomPaydayDate === 'function' && getCustomPaydayDate() > 1);
-  showChartDrillDownModal({
+  showChartDrillDownModal(buildAnalysisDrillDownParams({
     month: monthStr,
     type: 'ALL',
     category: 'ALL',
     useReportingCycle: useCycle
-  });
+  }));
 }
 
 // ==================== PELACAK KEBIASAAN FREKUENSI INTERAKTIF (> 1x & TOP 5 EXPAND) ====================
@@ -1578,9 +2002,10 @@ function toggleHabitTrackerExpand() {
   } else {
     filterPrefix = document.getElementById('analysis-year-picker')?.value || String(curYear);
   }
-  const periodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
+  const basePeriodTxs = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('analysis') : transactions).filter(t => t.date && (typeof isDateInReportingPeriod === 'function'
     ? isDateInReportingPeriod(t.date, filterPrefix)
     : t.date.startsWith(filterPrefix)));
+  const periodTxs = getAnalysisFilteredTransactions(basePeriodTxs);
 
   renderAnalysisHabitTracker(periodTxs);
   lucide.createIcons();
@@ -1616,8 +2041,15 @@ function syncHabitTrackerHeight() {
   }
 }
 
-// Pasang listener resize agar saat ukuran jendela browser diubah, tinggi langsung menyesuaikan
-window.addEventListener('resize', syncHabitTrackerHeight);
+// Pasang listener resize agar saat ukuran jendela browser diubah, tinggi langsung menyesuaikan (dibatasi per frame)
+let habitResizeRafId = null;
+window.addEventListener('resize', () => {
+  if (habitResizeRafId) return;
+  habitResizeRafId = requestAnimationFrame(() => {
+    habitResizeRafId = null;
+    syncHabitTrackerHeight();
+  });
+});
 	
 function renderAnalysisHabitTracker(periodTxs) {
   const container = document.getElementById('ana-top-frequency-list');
@@ -1676,7 +2108,7 @@ function renderAnalysisHabitTracker(periodTxs) {
     const isSelected = (activeHighlightedHabitItem && activeHighlightedHabitItem.toLowerCase() === item.name.toLowerCase());
 
     return `
-      <div onclick="toggleHabitHighlight('${escapeHtml(item.name)}')" class="p-3 rounded-xl border cursor-pointer select-none transition-all ${
+      <div data-habit-name="${escapeHtml(item.name)}" onclick="toggleHabitHighlight(this.getAttribute('data-habit-name'))" class="p-3 rounded-xl border cursor-pointer select-none transition-all ${
         isSelected 
           ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-500 shadow-sm' 
           : 'bg-slate-50 border-slate-200/80 hover:bg-slate-100 hover:border-slate-300'

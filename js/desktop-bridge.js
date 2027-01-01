@@ -301,6 +301,61 @@
     }
   }
 
+  const DESKTOP_SYNC_FAIL_COUNT_KEY = 'vf_desktop_sync_fail_count';
+  const DESKTOP_SYNC_LAST_NOTIF_DAY_KEY = 'vf_desktop_sync_last_notif_day';
+  const DESKTOP_SYNC_LAST_AUTH_DAY_KEY = 'vf_desktop_sync_last_auth_notif_day';
+
+  function getDesktopTodayDateStr() {
+    if (typeof getLocalDateStr === 'function') return getLocalDateStr();
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function clearDesktopCloudSyncFailureStreak() {
+    try {
+      localStorage.setItem(DESKTOP_SYNC_FAIL_COUNT_KEY, '0');
+    } catch (_) {}
+  }
+
+  async function notifyDesktopCloudSyncIssueIfNeeded(kind = 'auth', detailText = '') {
+    if (!isTauriDesktopRuntime()) return false;
+    if (getTrayPopupMode()) return false;
+    try {
+      if (localStorage.getItem('vf_gdrive_manual_logout') === 'true') return false;
+      const hasEverConfigured = Boolean(
+        (localStorage.getItem('vf_gdrive_owner_email') || '').trim() ||
+        (localStorage.getItem('vf_gdrive_client_id') || '').trim()
+      );
+      if (!hasEverConfigured) return false;
+
+      const todayStr = getDesktopTodayDateStr();
+      const isAuthIssue = kind === 'auth';
+
+      if (isAuthIssue) {
+        if (localStorage.getItem(DESKTOP_SYNC_LAST_AUTH_DAY_KEY) === todayStr) return false;
+        localStorage.setItem(DESKTOP_SYNC_LAST_AUTH_DAY_KEY, todayStr);
+        const label = detailText ? ` (${detailText})` : '';
+        return await sendDesktopNotification(
+          'FinTrack: Login Google Drive Diperlukan',
+          `Sesi Google Drive terputus${label}. Buka FinTrack untuk login ulang agar sinkronisasi kembali berjalan.`
+        );
+      }
+
+      const prevCount = Math.max(0, parseInt(localStorage.getItem(DESKTOP_SYNC_FAIL_COUNT_KEY) || '0', 10) || 0);
+      const nextCount = prevCount + 1;
+      localStorage.setItem(DESKTOP_SYNC_FAIL_COUNT_KEY, String(nextCount));
+      if (nextCount < 3) return false;
+      if (localStorage.getItem(DESKTOP_SYNC_LAST_NOTIF_DAY_KEY) === todayStr) return false;
+      localStorage.setItem(DESKTOP_SYNC_LAST_NOTIF_DAY_KEY, todayStr);
+      return await sendDesktopNotification(
+        'FinTrack: Sinkronisasi Cloud Tertunda',
+        'Sinkronisasi Google Drive gagal beberapa kali berturut-turut. Buka FinTrack untuk memeriksa koneksi atau konflik data.'
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   async function testDesktopNotification() {
     if (!isTauriDesktopRuntime()) {
       if (typeof showAppToast === 'function') {
@@ -463,7 +518,11 @@
             name: String(picked.name || ''),
             downloadUrl: String(picked.browser_download_url || ''),
             size: Number(picked.size) || 0,
-            kind: /\.msi$/i.test(picked.name || '') ? 'msi' : 'nsis'
+            kind: /\.msi$/i.test(picked.name || '') ? 'msi' : 'nsis',
+            sha256: (() => {
+              const raw = String(picked.digest || '').trim().replace(/^sha256:/i, '');
+              return /^[a-f0-9]{64}$/i.test(raw) ? raw.toLowerCase() : null;
+            })()
           } : null
         };
       }
@@ -574,7 +633,8 @@
         downloadUrl: rel.asset.downloadUrl,
         version: rel.version || rel.tagName || '0.0.0',
         kind: rel.asset.kind || 'nsis',
-        expectedSize: Number(rel.asset.size) || 0
+        expectedSize: Number(rel.asset.size) || 0,
+        expectedSha256: rel.asset.sha256 || null
       });
       if (res && res.filePath) {
         lastInstallerPath = String(res.filePath);
@@ -1821,6 +1881,8 @@
     openDesktopInstallerFolder,
     restartDesktopAsAdmin,
     sendDesktopNotification,
+    clearDesktopCloudSyncFailureStreak,
+    notifyDesktopCloudSyncIssueIfNeeded,
     testDesktopNotification,
     openDesktopExternalUrl,
     getDesktopRepoSlug,

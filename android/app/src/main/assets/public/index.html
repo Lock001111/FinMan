@@ -14,17 +14,18 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="FinTrack" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <link rel="apple-touch-icon" href="icon.svg" />
 
   <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.tailwindcss.com" referrerpolicy="no-referrer"></script>
   <script>
     tailwind.config = { darkMode: 'class' };
   </script>
   <!-- Chart.js -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.3/dist/chart.umd.min.js" integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <!-- Lucide Icons -->
-  <script src="https://unpkg.com/lucide@1.94.0/dist/umd/lucide.min.js"></script>
+  <script src="https://unpkg.com/lucide@1.94.0/dist/umd/lucide.min.js" integrity="sha384-79V7K2ABx1XIcmhJL1nqxIhJIS15boHtocvm5iUGC1xZ+f/rBP81SSy2YJm/k6OG" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <!-- SheetJS, jsPDF & PDF.js dimuat malas (on-demand) via ensureXlsxLoaded/ensureJsPdfLoaded/ensurePdfJsLoaded agar startup cepat -->
   <!-- Google Identity Services (OAuth2) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -41,15 +42,7 @@
     }
     #app-toast-stack,
     #toast-update-success {
-      top: calc(env(safe-area-inset-top, 0px) + 4.25rem) !important;
-    }
-    @media (min-width: 640px) {
-      #app-toast-stack {
-        top: calc(env(safe-area-inset-top, 0px) + 1rem) !important;
-      }
-      #toast-update-success {
-        top: calc(env(safe-area-inset-top, 0px) + 1.25rem) !important;
-      }
+      top: calc(env(safe-area-inset-top, 0px) + 4.625rem) !important;
     }
     :root,
     html[data-accent="emerald"] {
@@ -185,7 +178,8 @@
     }
     html.dark .bg-slate-100,
     html.dark .bg-slate-100\/60,
-    html.dark .bg-slate-100\/80 {
+    html.dark .bg-slate-100\/80,
+    html.dark .bg-slate-100\/95 {
       background-color: #1e293b !important;
     }
     html.dark .bg-slate-200,
@@ -228,7 +222,10 @@
     }
     html.dark .hover\:bg-slate-50:hover,
     html.dark .hover\:bg-slate-100:hover,
-    html.dark .hover\:bg-slate-200:hover {
+    html.dark .hover\:bg-slate-200:hover,
+    html.dark .hover\:bg-slate-300:hover,
+    html.dark .active\:bg-slate-300:active,
+    html.dark .active\:bg-slate-400:active {
       background-color: #1e293b !important;
     }
     html.dark .hover\:text-slate-700:hover,
@@ -482,6 +479,293 @@
       color: #ffffff !important;
     }
 
+    /* Tambahan perbaikan kontras Dark Mode (berlaku untuk PWA, Android & Windows) */
+    html.dark .bg-white\/80,
+    html.dark .bg-white\/90 {
+      background-color: rgba(17, 28, 51, 0.94) !important;
+    }
+    html.dark .bg-slate-50\/30 {
+      background-color: rgba(15, 23, 42, 0.65) !important;
+    }
+    html.dark .bg-slate-100\/70 {
+      background-color: #1e293b !important;
+    }
+    html.dark .bg-slate-200\/70 {
+      background-color: #334155 !important;
+    }
+    html.dark .hover\:bg-slate-50\/70:hover,
+    html.dark .hover\:bg-slate-50\/80:hover,
+    html.dark .hover\:bg-slate-100\/60:hover,
+    html.dark .hover\:bg-slate-100\/70:hover,
+    html.dark .hover\:bg-slate-200\/70:hover,
+    html.dark .hover\:bg-slate-200\/80:hover {
+      background-color: rgba(30, 41, 59, 0.9) !important;
+    }
+    html.dark .bg-sky-50\/40,
+    html.dark .bg-sky-50\/50,
+    html.dark .bg-sky-50\/70,
+    html.dark .bg-sky-50\/80 {
+      background-color: rgba(14, 165, 233, 0.14) !important;
+      border-color: rgba(56, 189, 248, 0.30) !important;
+    }
+    html.dark .bg-blue-50\/40,
+    html.dark .bg-blue-200 {
+      background-color: rgba(59, 130, 246, 0.16) !important;
+      border-color: rgba(96, 165, 250, 0.32) !important;
+    }
+    html.dark .bg-emerald-50\/20,
+    html.dark .bg-emerald-50\/90,
+    html.dark .bg-emerald-200,
+    html.dark .hover\:bg-emerald-50\/30:hover,
+    html.dark .hover\:bg-emerald-50\/40:hover,
+    html.dark .hover\:bg-emerald-50\/70:hover {
+      background-color: rgba(16, 185, 129, 0.16) !important;
+      border-color: rgba(52, 211, 153, 0.34) !important;
+    }
+    html.dark .bg-rose-50\/20,
+    html.dark .bg-rose-50\/40,
+    html.dark .bg-rose-50\/50,
+    html.dark .bg-rose-100\/80,
+    html.dark .bg-rose-200,
+    html.dark .bg-rose-200\/80 {
+      background-color: rgba(244, 63, 94, 0.16) !important;
+      border-color: rgba(251, 113, 133, 0.34) !important;
+    }
+    html.dark .bg-amber-50\/20,
+    html.dark .bg-amber-50\/60,
+    html.dark .bg-amber-100\/80,
+    html.dark .bg-amber-200,
+    html.dark .bg-amber-200\/80 {
+      background-color: rgba(245, 158, 11, 0.16) !important;
+      border-color: rgba(251, 191, 36, 0.34) !important;
+    }
+    html.dark .bg-indigo-50\/40,
+    html.dark .bg-indigo-50\/70,
+    html.dark .bg-indigo-50\/80,
+    html.dark .bg-indigo-200,
+    html.dark .hover\:bg-indigo-50\/60:hover {
+      background-color: rgba(99, 102, 241, 0.17) !important;
+      border-color: rgba(129, 140, 248, 0.35) !important;
+    }
+    html.dark .bg-purple-50,
+    html.dark .bg-purple-100,
+    html.dark .hover\:bg-purple-50:hover,
+    html.dark .hover\:bg-purple-100:hover {
+      background-color: rgba(168, 85, 247, 0.16) !important;
+      border-color: rgba(192, 132, 252, 0.34) !important;
+    }
+    html.dark .text-purple-900,
+    html.dark .text-purple-800,
+    html.dark .text-purple-700 {
+      color: #d8b4fe !important;
+    }
+    html.dark .hover\:bg-teal-50:hover,
+    html.dark .hover\:bg-teal-100:hover,
+    html.dark .group:hover .group-hover\:bg-teal-100 {
+      background-color: rgba(20, 184, 166, 0.16) !important;
+      border-color: rgba(45, 212, 191, 0.34) !important;
+    }
+    html.dark .border-sky-200,
+    html.dark .border-sky-200\/70,
+    html.dark .border-sky-200\/80,
+    html.dark .border-blue-100\/70,
+    html.dark .border-blue-200,
+    html.dark .border-blue-200\/60,
+    html.dark .border-blue-200\/70,
+    html.dark .border-blue-200\/80,
+    html.dark .border-violet-200,
+    html.dark .border-violet-200\/70,
+    html.dark .border-purple-200,
+    html.dark .border-teal-200,
+    html.dark .border-teal-200\/70,
+    html.dark .border-cyan-200,
+    html.dark .border-cyan-200\/70,
+    html.dark .border-orange-200,
+    html.dark .border-orange-200\/70 {
+      border-color: rgba(100, 116, 139, 0.42) !important;
+    }
+
+    /* Penanda warna khusus untuk transaksi yang dikecualikan secara global (Terang & Gelap) */
+    .ft-tx-excluded-full {
+      background-color: #fffbeb;
+      box-shadow: inset 3px 0 0 #d97706;
+    }
+    tr.ft-tx-excluded-full:hover {
+      background-color: #fef3c7;
+    }
+    .ft-tx-excluded-partial {
+      background-color: #fefce8;
+      box-shadow: inset 3px 0 0 #eab308;
+    }
+    tr.ft-tx-excluded-partial:hover {
+      background-color: #fef9c3;
+    }
+    html.dark .ft-tx-excluded-full {
+      background-color: rgba(180, 83, 9, 0.16) !important;
+      box-shadow: inset 3px 0 0 rgba(251, 191, 36, 0.72) !important;
+      border-color: rgba(245, 158, 11, 0.30) !important;
+    }
+    html.dark tr.ft-tx-excluded-full:hover {
+      background-color: rgba(180, 83, 9, 0.24) !important;
+    }
+    html.dark .ft-tx-excluded-partial {
+      background-color: rgba(217, 119, 6, 0.11) !important;
+      box-shadow: inset 3px 0 0 rgba(251, 191, 36, 0.48) !important;
+      border-color: rgba(245, 158, 11, 0.24) !important;
+    }
+    html.dark tr.ft-tx-excluded-partial:hover {
+      background-color: rgba(217, 119, 6, 0.18) !important;
+    }
+
+    /* Mode pop-up mandiri dari System Tray Windows (1 menu = 1 pop-up tanpa tab, UI identik aplikasi utama) */
+    html.ft-tray-popup body > header,
+    html.ft-tray-popup body > main,
+    html.ft-tray-popup body > nav,
+    html.ft-tray-popup #mobile-menu,
+    html.ft-tray-popup #mobile-bottom-nav,
+    html.ft-tray-popup #fab-add-tx {
+      display: none !important;
+    }
+    html.ft-tray-popup body {
+      overflow: hidden !important;
+    }
+    html.ft-tray-popup #app-toast-stack {
+      top: 0.75rem !important;
+    }
+    html.ft-tray-standby body {
+      background: #f8fafc !important;
+    }
+    html.ft-tray-standby.dark body {
+      background: #0b1120 !important;
+    }
+    html.ft-tray-standby #tray-popup-splash {
+      display: flex !important;
+    }
+    html.dark #tray-popup-splash {
+      background: #0b1120 !important;
+    }
+    html.dark #daily-sync-overlay {
+      background: rgba(11, 17, 32, 0.97) !important;
+    }
+    html.ft-tray-popup #daily-sync-overlay {
+      display: none !important;
+    }
+    html.ft-tray-popup #transaction-modal,
+    html.ft-tray-popup #tx-modal-card {
+      backdrop-filter: none !important;
+      transition: none !important;
+    }
+    html.ft-tray-quick-add #transaction-modal {
+      display: flex !important;
+      padding: 0 !important;
+      background: transparent !important;
+      backdrop-filter: none !important;
+    }
+    html.ft-tray-quick-add #tx-modal-card {
+      max-width: none !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      max-height: 100vh !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
+      padding: 0.75rem 1.125rem !important;
+    }
+    html.ft-tray-quick-add #tx-modal-card > div:first-child {
+      padding-bottom: 0.5rem !important;
+      margin-bottom: 0.5rem !important;
+    }
+    html.ft-tray-quick-add #tx-form > div:first-child {
+      gap: 0.75rem !important;
+    }
+    html.ft-tray-quick-add #tx-form > div:first-child > div:first-child {
+      gap: 0 !important;
+    }
+    html.ft-tray-quick-add #tx-form > div:first-child > div:first-child > :not([hidden]) ~ :not([hidden]) {
+      margin-top: 0.5rem !important;
+    }
+    html.ft-tray-quick-add #tx-modal-templates-wrap > div {
+      padding: 0.375rem 0.625rem !important;
+    }
+    html.ft-tray-quick-add #tx-modal-templates-strip {
+      max-height: 4.5rem !important;
+    }
+    html.ft-tray-quick-add #tx-form-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 0.625rem 0.875rem !important;
+    }
+    html.ft-tray-quick-add #tx-col-1 > :not([hidden]) ~ :not([hidden]),
+    html.ft-tray-quick-add #tx-col-2 > :not([hidden]) ~ :not([hidden]),
+    html.ft-tray-quick-add #tx-tag-note-group > :not([hidden]) ~ :not([hidden]) {
+      margin-top: 0.5rem !important;
+    }
+    html.ft-tray-quick-add #tx-note {
+      height: 3.1rem !important;
+      min-height: 3.1rem !important;
+    }
+    html.ft-tray-quick-add #tx-form > div:last-child {
+      padding-top: 0.625rem !important;
+      margin-top: 0.625rem !important;
+    }
+    html.ft-tray-quick-add #transaction-modal button[aria-label="Tutup"] {
+      display: none !important;
+    }
+    html.ft-tray-balances #tray-balances-panel {
+      display: flex !important;
+    }
+    html.ft-tray-balances #reconcile-account-modal {
+      z-index: 150 !important;
+    }
+    html.ft-tray-balances #sync-conflict-modal {
+      z-index: 172 !important;
+    }
+    html.ft-tray-bills #tray-bills-panel {
+      display: flex !important;
+    }
+    html.ft-tray-bills #transaction-modal,
+    html.ft-tray-bills #recurring-bill-modal {
+      z-index: 150 !important;
+    }
+    html.ft-tray-bills #budget-overrun-modal {
+      z-index: 165 !important;
+    }
+    html.ft-tray-bills #quick-tpl-param-modal {
+      z-index: 168 !important;
+    }
+    html.ft-tray-bills #quick-add-cat-modal {
+      z-index: 170 !important;
+    }
+    html.ft-tray-bills #recurring-conflict-modal,
+    html.ft-tray-bills #sync-conflict-modal {
+      z-index: 172 !important;
+    }
+    html.ft-tray-update #desktop-update-modal {
+      display: flex !important;
+      padding: 0 !important;
+      background: transparent !important;
+      backdrop-filter: none !important;
+    }
+    html.ft-tray-update #desktop-update-modal > div {
+      max-width: none !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      max-height: 100vh !important;
+      border-radius: 0 !important;
+      border: none !important;
+      box-shadow: none !important;
+    }
+    html.ft-tray-update #desktop-update-notes-text {
+      max-height: none !important;
+    }
+    html.ft-tray-update #changelog-modal {
+      z-index: 160 !important;
+      padding: 0.5rem !important;
+    }
+    html.ft-tray-update #changelog-modal > div {
+      max-width: none !important;
+      width: 100% !important;
+      max-height: 100% !important;
+    }
+
     /* Kunci scroll halaman utama saat pop-up modal terbuka & cegah scroll chaining */
     html.ft-modal-scroll-locked,
     html.ft-modal-scroll-locked body {
@@ -496,33 +780,51 @@
 
     /* Dynamic viewport & keyboard/numpad awareness for modals on mobile */
     :root {
+      --ft-overlay-top: 0px;
       --ft-overlay-bottom: 0px;
       --ft-vvh: 100dvh;
     }
+    [id$="-modal"] .overflow-y-auto,
+    [id$="-modal"] .overflow-auto {
+      scroll-padding-top: 1.25rem;
+      scroll-padding-bottom: 2.25rem;
+    }
     @media (max-width: 767px) {
       html.ft-kb-open [id$="-modal"]:not(.hidden) {
+        top: var(--ft-overlay-top, 0px) !important;
         bottom: var(--ft-overlay-bottom, 0px) !important;
-        top: 0px !important;
+        height: auto !important;
         align-items: flex-start !important;
         padding-top: max(0.5rem, env(safe-area-inset-top, 0px)) !important;
         padding-bottom: 0.5rem !important;
       }
       html.ft-kb-open [id$="-modal"]:not(.hidden) > div {
         max-height: calc(100% - 0.25rem) !important;
+        transition-duration: 0ms !important;
       }
       html.ft-kb-open #tx-modal-card {
         max-height: calc(100% - 0.25rem) !important;
+        transition-duration: 0ms !important;
       }
       html.ft-kb-open #tx-modal-body {
-        padding-bottom: 0.75rem;
+        padding-bottom: 1.5rem !important;
+        scroll-padding-top: 1.5rem;
+        scroll-padding-bottom: 2.75rem;
+      }
+      html.ft-kb-open [id$="-modal"]:not(.hidden) .overflow-y-auto {
+        scroll-padding-bottom: 2.25rem;
+      }
+      html.ft-kb-open #mobile-bottom-nav,
+      html.ft-kb-open #mobile-fab-add {
+        display: none !important;
       }
     }
     /* Smart upward-flipped searchable dropdowns */
     .ft-dd-open-up {
-      top: auto !important;
-      bottom: 100% !important;
-      margin-top: 0 !important;
-      margin-bottom: 0.25rem !important;
+      top: auto;
+      bottom: 100%;
+      margin-top: 0;
+      margin-bottom: 0.25rem;
       box-shadow: 0 -10px 25px -5px rgba(15, 23, 42, 0.16), 0 -4px 10px -4px rgba(15, 23, 42, 0.1) !important;
     }
     html.dark .ft-dd-open-up {
@@ -533,7 +835,7 @@
 <body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col font-sans">
 
   <!-- ==================== HEADER ==================== -->
-  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+  <header class="bg-slate-100/95 border-b-2 border-emerald-500/85 sticky top-0 z-30 shadow-sm backdrop-blur-sm">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
       <!-- Logo & Judul FinTrack (Klik untuk Kembali ke Dashboard) -->
       <div onclick="switchTab('dashboard')" class="flex items-center space-x-3 cursor-pointer group" data-tooltip="Kembali ke Dashboard">
@@ -570,17 +872,17 @@
       <!-- Quick Action -->
       <div class="flex items-center gap-1.5 sm:gap-2">
         <!-- Tombol Privasi Global 1-Klik -->
-        <button type="button" onclick="toggleGlobalPrivacy()" id="btn-global-privacy" data-tooltip="Sembunyikan/tampilkan seluruh nominal di layar" aria-label="Mode Privasi Global" class="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition shadow-sm shrink-0">
+        <button type="button" onclick="toggleGlobalPrivacy()" id="btn-global-privacy" data-tooltip="Sembunyikan/tampilkan seluruh nominal di layar" aria-label="Mode Privasi Global" class="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-slate-200/90 bg-white/95 hover:bg-white text-slate-600 transition shadow-sm shrink-0">
           <i data-lucide="eye" id="icon-global-privacy" class="w-4 h-4"></i>
         </button>
 
         <!-- Tombol Mode Gelap / Terang 1-Klik -->
-        <button type="button" onclick="toggleDarkMode()" id="btn-header-darkmode" data-tooltip="Ganti Mode Gelap / Terang" aria-label="Ganti Mode Gelap atau Terang" class="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition shadow-sm shrink-0">
+        <button type="button" onclick="toggleDarkMode()" id="btn-header-darkmode" data-tooltip="Ganti Mode Gelap / Terang" aria-label="Ganti Mode Gelap atau Terang" class="w-9 h-9 inline-flex items-center justify-center rounded-lg border border-slate-200/90 bg-white/95 hover:bg-white text-slate-600 transition shadow-sm shrink-0">
           <i data-lucide="moon" id="icon-header-darkmode" class="w-4 h-4"></i>
         </button>
 
         <!-- Tombol Indikator Status Cloud Sync (Kecil, Ringkas & Ukuran Tetap di PC) -->
-        <button onclick="openSyncBadgeModal()" id="sync-status-badge-btn" data-tooltip="Klik untuk melihat arti status sinkronisasi" class="h-9 w-9 sm:w-[136px] shrink-0 overflow-hidden flex items-center justify-center gap-1.5 px-0 sm:px-2.5 rounded-lg border text-xs font-bold transition shadow-sm bg-slate-50 border-slate-200 text-slate-500">
+        <button onclick="openSyncBadgeModal()" id="sync-status-badge-btn" data-tooltip="Klik untuk melihat arti status sinkronisasi" class="h-9 w-9 sm:w-[136px] shrink-0 overflow-hidden flex items-center justify-center gap-1.5 px-0 sm:px-2.5 rounded-lg border text-xs font-bold transition shadow-sm bg-white/95 border-slate-200/90 text-slate-600">
           <span id="sync-badge-dot" class="w-2.5 h-2.5 rounded-full bg-slate-400 shrink-0"></span>
           <span id="sync-badge-text" class="hidden sm:inline truncate">Offline</span>
         </button>
@@ -591,7 +893,7 @@
         </button>
 
         <!-- Tombol Menu HP (Hamburger) -->
-        <button onclick="toggleMobileMenu()" id="mobile-menu-btn" data-tooltip="Menu Navigasi" aria-label="Menu Navigasi" class="md:hidden p-2 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 transition">
+        <button onclick="toggleMobileMenu()" id="mobile-menu-btn" data-tooltip="Menu Navigasi" aria-label="Menu Navigasi" class="md:hidden p-2 rounded-lg border border-slate-200/90 bg-white/95 hover:bg-white text-slate-700 transition">
           <i data-lucide="menu" id="mobile-menu-icon" class="w-5 h-5"></i>
         </button>
       </div>
@@ -1388,21 +1690,200 @@
 
       </div>
 
-      <!-- Dedicated Pengecualian Analisa Container -->
-      <div id="ana-excl-container" class="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2.5">
-          <label for="ana-local-excl-toggle" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 hover:bg-indigo-50/60 hover:border-indigo-200 cursor-pointer select-none transition">
-            <input type="checkbox" id="ana-local-excl-toggle" onchange="toggleAnalysisLocalExclusionEnabled(this.checked)" class="h-4 w-4 accent-indigo-600 rounded" />
-            <span class="text-xs font-bold text-slate-700">Pengecualian Analisa</span>
-          </label>
-          <button type="button" onclick="openAnalysisExclusionModal()" class="h-8 sm:h-9 px-3 text-xs font-bold rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-            <i data-lucide="filter-x" class="w-4 h-4"></i>
-            <span>Atur</span>
-            <span id="ana-local-excl-count-badge" class="hidden min-w-[26px] h-[18px] px-1.5 rounded-full bg-slate-200 text-slate-500 border border-slate-300 text-[10px] font-extrabold inline-flex items-center justify-center">0/0</span>
-          </button>
+      <!-- Unified Collapsible Pengaturan Analisa (Search, Filter & Pengecualian Analisa) -->
+      <div id="ana-excl-container" class="bg-white rounded-2xl border border-slate-200 shadow-sm transition-colors">
+        <button type="button" id="ana-settings-toggle-btn" onclick="toggleAnalysisSettingsPanel()" aria-expanded="false" aria-controls="ana-settings-body" class="w-full px-4 py-3 flex items-center justify-between gap-3 text-left rounded-2xl hover:bg-slate-50/80 transition cursor-pointer">
+          <div class="flex items-center gap-2 min-w-0">
+            <i data-lucide="sliders-horizontal" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+            <span class="text-xs sm:text-sm font-bold text-slate-900 whitespace-nowrap">Pengaturan Analisa</span>
+            <span id="ana-settings-summary-meta" class="hidden text-[11px] font-medium text-slate-500 truncate"></span>
+          </div>
+          <i id="ana-settings-chevron" data-lucide="chevron-down" class="w-4 h-4 text-slate-500 transition-transform duration-200 shrink-0"></i>
+        </button>
+
+        <div id="ana-filter-active-banner" class="hidden mx-4 mb-3 px-3 py-2 rounded-xl bg-emerald-50/80 border border-emerald-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2 min-w-0 text-emerald-950">
+            <i data-lucide="filter" class="w-3.5 h-3.5 text-emerald-600 shrink-0"></i>
+            <span id="ana-filter-active-banner-text" class="font-semibold truncate">Filter transaksi aktif</span>
+          </div>
+          <button type="button" onclick="resetAnalysisFilters()" class="text-[11px] font-bold text-emerald-800 hover:text-emerald-950 underline whitespace-nowrap shrink-0">Reset Filter</button>
         </div>
 
-        <div id="ana-excl-impact-banner" class="hidden p-3 rounded-xl bg-indigo-50/80 border border-indigo-200/80"></div>
+        <div id="ana-excl-impact-banner" class="hidden mx-4 mb-3 p-3 rounded-xl bg-indigo-50/80 border border-indigo-200/80"></div>
+
+        <div id="ana-settings-body" class="hidden px-4 pb-4 pt-3 border-t border-slate-100 space-y-4">
+          <!-- Sub-bagian 1: Pencarian & Filter Transaksi -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                <i data-lucide="search" class="w-3.5 h-3.5 text-emerald-600 shrink-0"></i>
+                <span>Pencarian & Filter Transaksi</span>
+              </div>
+              <button type="button" id="ana-filter-reset-btn" onclick="resetAnalysisFilters()" disabled class="text-[11px] font-bold text-rose-600 hover:text-rose-700 disabled:text-slate-400 disabled:cursor-not-allowed transition inline-flex items-center gap-1 whitespace-nowrap shrink-0">
+                <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
+                <span>Reset Filter</span>
+              </button>
+            </div>
+
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+              <input type="text" id="ana-filter-search" oninput="onAnalysisSearchInput(this.value)" placeholder="Cari catatan, kategori, subkategori, rekening, atau tag..." autocomplete="off" class="w-full h-9 pl-9 pr-9 text-xs sm:text-sm border border-slate-300 rounded-xl bg-white text-slate-800 placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 transition" />
+              <button type="button" id="ana-filter-search-clear" onclick="clearAnalysisSearchInput()" aria-label="Hapus pencarian" class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center transition">
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+              <!-- 1. JENIS -->
+              <div class="space-y-1 min-w-0">
+                <label for="label-ana-filter-type" class="block text-[11px] font-semibold text-slate-500">Jenis</label>
+                <div class="relative w-full searchable-filter-wrap" id="wrap-ana-filter-type">
+                  <input type="hidden" id="ana-filter-type" value="all" />
+                  <div class="relative">
+                    <input type="text" id="label-ana-filter-type" autocomplete="off" enterkeyhint="done"
+                      onfocus="openInlineFilterDropdown('ana-filter-type')"
+                      oninput="onSearchableDropdownInput('ana-filter-type')"
+                      onkeydown="onSearchableDropdownKeydown('ana-filter-type', event)"
+                      onbeforeinput="onInlineFilterBeforeInput('ana-filter-type', event)"
+                      onchange="onInlineFilterChange('ana-filter-type')"
+                      onblur="onInlineFilterBlur('ana-filter-type')"
+                      value="Semua Jenis"
+                      placeholder="Cari Jenis..."
+                      class="w-full h-9 pl-2.5 pr-7 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                    <button type="button" id="btn-ana-filter-type" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('ana-filter-type', event)" aria-label="Buka daftar jenis" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                      <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                  <div id="dropdown-ana-filter-type" class="hidden absolute left-0 top-full mt-1 w-full min-w-[180px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
+                    <div id="list-ana-filter-type" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 2. SUMBER DANA -->
+              <div class="space-y-1 min-w-0">
+                <label for="label-ana-filter-account" class="block text-[11px] font-semibold text-slate-500">Sumber Dana</label>
+                <div class="relative w-full searchable-filter-wrap" id="wrap-ana-filter-account">
+                  <input type="hidden" id="ana-filter-account" value="" />
+                  <div class="relative">
+                    <input type="text" id="label-ana-filter-account" autocomplete="off" enterkeyhint="done"
+                      onfocus="openInlineFilterDropdown('ana-filter-account')"
+                      oninput="onSearchableDropdownInput('ana-filter-account')"
+                      onkeydown="onSearchableDropdownKeydown('ana-filter-account', event)"
+                      onbeforeinput="onInlineFilterBeforeInput('ana-filter-account', event)"
+                      onchange="onInlineFilterChange('ana-filter-account')"
+                      onblur="onInlineFilterBlur('ana-filter-account')"
+                      value="Semua Sumber Dana"
+                      placeholder="Cari Sumber Dana..."
+                      class="w-full h-9 pl-2.5 pr-7 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                    <button type="button" id="btn-ana-filter-account" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('ana-filter-account', event)" aria-label="Buka daftar sumber dana" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                      <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                  <div id="dropdown-ana-filter-account" class="hidden absolute left-0 top-full mt-1 w-full min-w-[200px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
+                    <div id="list-ana-filter-account" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3. KATEGORI -->
+              <div class="space-y-1 min-w-0">
+                <label for="label-ana-filter-category" class="block text-[11px] font-semibold text-slate-500">Kategori</label>
+                <div class="relative w-full searchable-filter-wrap" id="wrap-ana-filter-category">
+                  <input type="hidden" id="ana-filter-category" value="" />
+                  <div class="relative">
+                    <input type="text" id="label-ana-filter-category" autocomplete="off" enterkeyhint="done"
+                      onfocus="openInlineFilterDropdown('ana-filter-category')"
+                      oninput="onSearchableDropdownInput('ana-filter-category')"
+                      onkeydown="onSearchableDropdownKeydown('ana-filter-category', event)"
+                      onbeforeinput="onInlineFilterBeforeInput('ana-filter-category', event)"
+                      onchange="onInlineFilterChange('ana-filter-category')"
+                      onblur="onInlineFilterBlur('ana-filter-category')"
+                      value="Semua Kategori"
+                      placeholder="Cari Kategori..."
+                      class="w-full h-9 pl-2.5 pr-7 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                    <button type="button" id="btn-ana-filter-category" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('ana-filter-category', event)" aria-label="Buka daftar kategori" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed">
+                      <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                  <div id="dropdown-ana-filter-category" class="hidden absolute left-0 top-full mt-1 w-full min-w-[200px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
+                    <div id="list-ana-filter-category" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 4. SUBKATEGORI -->
+              <div class="space-y-1 min-w-0">
+                <label for="label-ana-filter-subcategory" class="block text-[11px] font-semibold text-slate-500">Subkategori</label>
+                <div class="relative w-full searchable-filter-wrap" id="wrap-ana-filter-subcategory">
+                  <input type="hidden" id="ana-filter-subcategory" value="" />
+                  <div class="relative">
+                    <input type="text" id="label-ana-filter-subcategory" autocomplete="off" enterkeyhint="done" disabled
+                      onfocus="openInlineFilterDropdown('ana-filter-subcategory')"
+                      oninput="onSearchableDropdownInput('ana-filter-subcategory')"
+                      onkeydown="onSearchableDropdownKeydown('ana-filter-subcategory', event)"
+                      onbeforeinput="onInlineFilterBeforeInput('ana-filter-subcategory', event)"
+                      onchange="onInlineFilterChange('ana-filter-subcategory')"
+                      onblur="onInlineFilterBlur('ana-filter-subcategory')"
+                      value="Semua Subkategori"
+                      placeholder="Cari Subkategori..."
+                      class="w-full h-9 pl-2.5 pr-7 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                    <button type="button" id="btn-ana-filter-subcategory" tabindex="-1" disabled onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('ana-filter-subcategory', event)" aria-label="Buka daftar subkategori" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed">
+                      <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                  <div id="dropdown-ana-filter-subcategory" class="hidden absolute left-0 top-full mt-1 w-full min-w-[200px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
+                    <div id="list-ana-filter-subcategory" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 5. KELAS -->
+              <div class="space-y-1 min-w-0 col-span-2 sm:col-span-1">
+                <label for="label-ana-filter-class" class="block text-[11px] font-semibold text-slate-500">Kelas</label>
+                <div class="relative w-full searchable-filter-wrap" id="wrap-ana-filter-class">
+                  <input type="hidden" id="ana-filter-class" value="" />
+                  <div class="relative">
+                    <input type="text" id="label-ana-filter-class" autocomplete="off" enterkeyhint="done"
+                      onfocus="openInlineFilterDropdown('ana-filter-class')"
+                      oninput="onSearchableDropdownInput('ana-filter-class')"
+                      onkeydown="onSearchableDropdownKeydown('ana-filter-class', event)"
+                      onbeforeinput="onInlineFilterBeforeInput('ana-filter-class', event)"
+                      onchange="onInlineFilterChange('ana-filter-class')"
+                      onblur="onInlineFilterBlur('ana-filter-class')"
+                      value="Semua Kelas"
+                      placeholder="Cari Kelas..."
+                      class="w-full h-9 pl-2.5 pr-7 text-xs font-medium border border-slate-300 rounded-xl bg-white text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 truncate transition" />
+                    <button type="button" id="btn-ana-filter-class" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleSearchableDropdown('ana-filter-class', event)" aria-label="Buka daftar kelas" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
+                      <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
+                    </button>
+                  </div>
+                  <div id="dropdown-ana-filter-class" class="hidden absolute left-0 top-full mt-1 w-full min-w-[180px] max-w-[90vw] bg-white border border-slate-200 rounded-xl shadow-xl z-40 p-1 text-xs">
+                    <div id="list-ana-filter-class" class="max-h-48 overflow-y-auto space-y-0.5 divide-y divide-slate-50"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span id="ana-filter-match-count">Menampilkan semua transaksi periode ini</span>
+              <span class="text-slate-400">Otomatis reset saat meninggalkan menu Analisa</span>
+            </div>
+          </div>
+
+          <!-- Sub-bagian 2: Pengecualian Analisa -->
+          <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+            <label for="ana-local-excl-toggle" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 hover:bg-indigo-50/60 hover:border-indigo-200 cursor-pointer select-none transition">
+              <input type="checkbox" id="ana-local-excl-toggle" onchange="toggleAnalysisLocalExclusionEnabled(this.checked)" class="h-4 w-4 accent-indigo-600 rounded" />
+              <span class="text-xs font-bold text-slate-700">Pengecualian Analisa</span>
+            </label>
+            <button type="button" onclick="openAnalysisExclusionModal()" class="h-8 sm:h-9 px-3 text-xs font-bold rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+              <i data-lucide="filter-x" class="w-4 h-4"></i>
+              <span>Atur</span>
+              <span id="ana-local-excl-count-badge" class="hidden min-w-[26px] h-[18px] px-1.5 rounded-full bg-slate-200 text-slate-500 border border-slate-300 text-[10px] font-extrabold inline-flex items-center justify-center">0/0</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Financial Health Cards -->
@@ -1672,6 +2153,7 @@
             <span class="text-[11px] font-semibold text-slate-400 block uppercase">Total Saldo Likuid</span>
             <div class="text-lg font-bold text-slate-900" id="emg-fund-liquid">Rp 0</div>
             <span class="text-[10px] text-slate-500">Bank, E-Wallet & Kas Tunai</span>
+            <span id="emg-fund-liquid-note" class="hidden text-[10px] font-medium text-amber-700 block">Saldo global semua rekening (tidak terfilter)</span>
           </div>
           <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1">
             <span class="text-[11px] font-semibold text-slate-400 block uppercase">Biaya Hidup Wajib / Bulan</span>
@@ -2423,11 +2905,17 @@
     <div id="view-settings" class="hidden space-y-6">
       <div class="bg-white px-4 py-3 sm:px-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-2.5">
         <div class="min-w-0">
-          <h2 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
-            <i data-lucide="settings" class="w-4 h-4 text-emerald-600 shrink-0"></i>
-            <span>Pengaturan Aplikasi</span>
-          </h2>
-          <p class="text-[11px] text-slate-500 mt-0.5">Nomor urut mengikuti posisi tampilan dari atas ke bawah. Atur urutan kartu sesuai kebutuhan Anda.</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+              <i data-lucide="settings" class="w-4 h-4 text-emerald-600 shrink-0"></i>
+              <span>Pengaturan Aplikasi</span>
+            </h2>
+            <span id="settings-active-device-indicator" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap shrink-0">
+              <i data-lucide="globe" id="settings-active-device-icon" class="w-3.5 h-3.5 shrink-0"></i>
+              <span id="settings-active-device-label">Perangkat Aktif: Web App / Browser</span>
+            </span>
+          </div>
+          <p id="settings-active-device-desc" class="text-[11px] text-slate-500 mt-0.5">Nomor urut mengikuti posisi tampilan dari atas ke bawah. Fitur khusus perangkat lain otomatis dinonaktifkan.</p>
         </div>
         <div class="flex items-center gap-2 shrink-0">
           <button type="button" id="btn-open-settings-log" onclick="openSettingsLogModal()" data-tooltip="Log Perubahan &amp; Konflik Pengaturan" aria-label="Log Perubahan dan Konflik Pengaturan" class="relative h-9 w-9 inline-flex items-center justify-center rounded-xl bg-white hover:bg-slate-50 text-slate-600 hover:text-emerald-700 border border-slate-200 shadow-2xs transition shrink-0">
@@ -3167,6 +3655,21 @@
                   <span class="text-slate-600">APK Android langsung menggunakan Google Play Services bawaan HP tanpa perlu mengisi Client ID secara manual.</span>
                 </div>
               </div>
+              <div id="gdrive-client-secret-wrap" class="hidden">
+                <label class="font-semibold text-slate-700 block mb-1">Google OAuth Client Secret <span class="font-normal text-slate-400">(khusus Desktop app · awalan GOCSPX-)</span>:</label>
+                <input type="password" id="gdrive-client-secret" placeholder="GOCSPX-xxxx (BUKAN Client ID! Disimpan via Windows DPAPI)" autocomplete="off" oninput="onGdriveDesktopSecretInput()" onchange="onGdriveDesktopSecretInput()" class="w-full h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-blue-500" />
+                <p id="gdrive-client-secret-saved-hint" class="hidden text-[10px] font-semibold text-emerald-700 mt-1">Client Secret sudah tersimpan terenkripsi di Windows DPAPI (kosongkan jika tidak ingin mengubah).</p>
+              </div>
+              <div id="gdrive-desktop-auth-note" class="hidden sm:col-span-2 p-2.5 rounded-lg bg-white/90 border border-sky-200/80 text-[11px] text-sky-900 leading-relaxed flex items-start gap-2 min-w-0 overflow-hidden">
+                <i data-lucide="monitor" class="w-4 h-4 text-sky-600 shrink-0 mt-0.5"></i>
+                <div class="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                  <div class="flex flex-wrap items-center justify-between gap-1.5 mb-0.5">
+                    <span id="gdrive-desktop-auth-title" class="font-bold">Mode Windows Desktop (Auto-Refresh Latar Belakang)</span>
+                    <span id="gdrive-desktop-auth-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0">Belum Dikonfigurasi</span>
+                  </div>
+                  <span id="gdrive-desktop-auth-desc" class="text-slate-600">Salin <strong>Client ID</strong> (<code class="font-mono text-[10px]">...apps.googleusercontent.com</code>) ke kolom Client ID dan <strong>Client secret</strong> (<code class="font-mono text-[10px]">GOCSPX-...</code>) dari OAuth Client bertipe <strong>Desktop app</strong> di Google Cloud Console ke kolom Client Secret agar refresh token disimpan aman lewat Windows DPAPI. Jika memakai tipe Web, tambahkan <code class="font-mono text-[10px] bg-slate-100 px-1 rounded">http://localhost:14200</code> ke Authorized JavaScript origins.</span>
+                </div>
+              </div>
               <div>
                 <label class="font-semibold text-slate-700 block mb-1">PIN / Kata Sandi Enkripsi (Kunci Brankas):</label>
                 <input type="password" id="gdrive-encryption-pin" placeholder="Masukkan PIN/Password rahasia Anda" class="w-full h-9 border border-slate-300 rounded-lg px-3 bg-white font-semibold text-xs outline-none focus:ring-2 focus:ring-blue-500" oninput="saveGdrivePrefs({ fromInput: true })" onchange="saveGdrivePrefs({ fromUserBlur: true })" />
@@ -3183,6 +3686,9 @@
                 </button>
                 <button type="button" onclick="loginGdrive()" id="btn-gdrive-login" class="h-9 px-3.5 rounded-xl text-xs font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 shadow-2xs transition inline-flex items-center gap-1.5 whitespace-nowrap">
                   <i data-lucide="log-in" class="w-4 h-4"></i> Login Akun Google
+                </button>
+                <button type="button" onclick="activateDesktopNativeOAuth()" id="btn-gdrive-desktop-activate" class="hidden h-9 px-3.5 rounded-xl text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 border border-sky-700/20 shadow-2xs transition inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <i data-lucide="shield-check" class="w-4 h-4"></i> Aktifkan Auto-Sync Tray
                 </button>
                 <button type="button" onclick="refreshGdriveSessionAndSync()" id="btn-gdrive-refresh" class="hidden h-9 px-3.5 rounded-xl text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 shadow-2xs transition inline-flex items-center gap-1.5 whitespace-nowrap">
                   <i data-lucide="refresh-cw" class="w-4 h-4"></i> Perbarui Sesi &amp; Sync
@@ -3247,7 +3753,7 @@
 
               <div>
                 <label class="font-semibold text-slate-700 block mb-1">Jeda Waktu Auto-Save</label>
-                <select id="fs-delay-select" onchange="updateFsConfig()" class="w-full h-9 border border-slate-300 rounded-lg px-2.5 bg-white font-medium text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500">
+                <select id="fs-delay-select" onchange="updateFsConfig()" class="w-full h-9 border border-slate-300 rounded-lg px-2.5 bg-white font-medium text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-100">
                   <option value="15">15 Detik</option>
                   <option value="30">30 Detik</option>
                   <option value="60">1 Menit</option>
@@ -3264,7 +3770,7 @@
                 <button type="button" onclick="disconnectFsTarget()" id="btn-fs-disconnect" class="hidden h-9 px-3.5 rounded-xl text-xs text-rose-600 hover:text-rose-700 font-semibold border border-rose-200 bg-white hover:bg-rose-50 transition inline-flex items-center gap-1.5 whitespace-nowrap">
                   Putuskan Sambungan
                 </button>
-                <button type="button" onclick="connectFsTarget()" id="btn-fs-connect" class="h-9 px-3.5 rounded-xl text-xs font-semibold text-emerald-700 bg-white hover:bg-emerald-50 border border-emerald-200 shadow-2xs transition inline-flex items-center gap-1.5 whitespace-nowrap">
+                <button type="button" onclick="connectFsTarget()" id="btn-fs-connect" class="h-9 px-3.5 rounded-xl text-xs font-semibold text-emerald-700 bg-white hover:bg-emerald-50 border border-emerald-200 shadow-2xs transition inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                   <i data-lucide="folder-open" class="w-4 h-4"></i> Hubungkan Berkas di File Explorer
                 </button>
               </div>
@@ -3430,7 +3936,8 @@
           </button>
 
           <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
-            <button type="button" onclick="NativeBridge?.syncWidgetSnapshotNow()" class="h-9 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold px-3 rounded-xl inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
+            <span id="android-version-label" class="h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-mono tabular-nums font-semibold text-slate-700 inline-flex items-center whitespace-nowrap">v1.5.13</span>
+            <button type="button" id="btn-android-sync-widget-header" onclick="NativeBridge?.syncWidgetSnapshotNow()" class="h-9 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold px-3 rounded-xl inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed">
               <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
               <span>Sinkron Widget</span>
             </button>
@@ -3453,10 +3960,10 @@
                 </span>
               </div>
               <div class="flex flex-wrap items-center gap-2">
-                <button type="button" id="btn-android-notif-perm" onclick="NativeBridge?.requestAndroidNotificationPermissionUI()" class="hidden h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+                <button type="button" id="btn-android-notif-perm" onclick="NativeBridge?.requestAndroidNotificationPermissionUI()" class="hidden h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                   <i data-lucide="bell-ring" class="w-3.5 h-3.5"></i> Aktifkan Izin Notifikasi
                 </button>
-                <button type="button" onclick="NativeBridge?.syncWidgetSnapshotNow().then((ok) => { if (ok && typeof showAppToast === 'function') showAppToast('Widget Disinkronkan', 'Data Ringkasan, Transaksi & Analisa widget Android diperbarui.', { tone: 'emerald', duration: 3000 }); })" class="h-9 px-3.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+                <button type="button" id="btn-android-sync-widget" onclick="NativeBridge?.syncWidgetSnapshotNow().then((ok) => { if (ok && typeof showAppToast === 'function') showAppToast('Widget Disinkronkan', 'Data Ringkasan, Transaksi & Analisa widget Android diperbarui.', { tone: 'emerald', duration: 3000 }); })" class="h-9 px-3.5 rounded-xl bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                   <i data-lucide="layout-grid" class="w-3.5 h-3.5 text-emerald-600"></i> Perbarui Data Widget
                 </button>
               </div>
@@ -3473,13 +3980,13 @@
               <div class="space-y-2.5">
                 <label for="android-github-repo-input" class="text-[11px] font-semibold text-slate-700 block">Repositori GitHub (format: owner/nama-repo):</label>
                 <div class="flex flex-col sm:flex-row gap-2">
-                  <input type="text" id="android-github-repo-input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="contoh: username/fintrack-app" onchange="saveAndroidRepoSetting()" class="flex-1 h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-emerald-500" />
-                  <button type="button" onclick="saveAndroidRepoSetting(); NativeBridge?.checkAndroidApkUpdate(false, { bypassCooldown: true })" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0">
+                  <input type="text" id="android-github-repo-input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="contoh: username/fintrack-app" onchange="saveAndroidRepoSetting()" class="flex-1 h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-100" />
+                  <button type="button" id="btn-android-check-update" onclick="saveAndroidRepoSetting(); NativeBridge?.checkAndroidApkUpdate(false, { bypassCooldown: true })" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed">
                     <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Cek Update APK
                   </button>
                 </div>
-                <label for="android-auto-check-update-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
-                  <input type="checkbox" id="android-auto-check-update-chk" onchange="toggleAndroidAutoCheckUpdateSetting(this.checked)" class="m-0 h-4 w-4 rounded accent-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0" />
+                <label id="label-android-auto-check-update" for="android-auto-check-update-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="android-auto-check-update-chk" onchange="toggleAndroidAutoCheckUpdateSetting(this.checked)" class="m-0 h-4 w-4 rounded accent-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed" />
                   <span class="text-[11px] font-semibold text-slate-700 leading-snug">
                     Cek pembaruan versi APK otomatis setiap aplikasi dibuka
                   </span>
@@ -3505,14 +4012,14 @@
                     </div>
                   </div>
                   <div class="flex flex-wrap items-center gap-2">
-                    <button type="button" id="btn-android-apk-inapp" onclick="NativeBridge?.handleInAppApkAction()" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap">
+                    <button type="button" id="btn-android-apk-inapp" onclick="NativeBridge?.handleInAppApkAction()" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                       <i data-lucide="download" class="w-3.5 h-3.5"></i>
                       <span id="android-apk-download-label">Unduh &amp; Pasang APK</span>
                     </button>
-                    <button type="button" id="btn-android-apk-cancel" onclick="NativeBridge?.cancelInAppApkDownload()" class="hidden h-9 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+                    <button type="button" id="btn-android-apk-cancel" onclick="NativeBridge?.cancelInAppApkDownload()" class="hidden h-9 px-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                       <i data-lucide="x" class="w-3.5 h-3.5"></i> Batal
                     </button>
-                    <button type="button" id="btn-android-apk-perm" onclick="NativeBridge?.openApkInstallPermissionSettings()" class="hidden h-9 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+                    <button type="button" id="btn-android-apk-perm" onclick="NativeBridge?.openApkInstallPermissionSettings()" class="hidden h-9 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                       <i data-lucide="shield-alert" class="w-3.5 h-3.5"></i> Izin Pasang APK
                     </button>
                     <a id="btn-android-apk-download" href="#" target="_blank" rel="noopener noreferrer" class="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
@@ -3527,12 +4034,144 @@
         </div>
       </div>
 
+      <!-- 15. APLIKASI WINDOWS DESKTOP (TAURI) & PEMBARUAN -->
+      <div id="setting-desktop-card" data-setting-card="windows_desktop" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div id="header-desktop-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="toggleSettingDesktopCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+            <div class="p-2.5 bg-sky-50 text-sky-700 border border-sky-200/70 rounded-xl group-hover:bg-sky-100 transition-colors duration-200 shrink-0">
+              <i data-lucide="monitor" class="w-5 h-5"></i>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 data-base-title="Aplikasi Windows Desktop (Tauri) &amp; Pembaruan" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-sky-700 transition-colors">15. Aplikasi Windows Desktop (Tauri) &amp; Pembaruan</h3>
+                <span id="desktop-env-badge" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0">Khusus Windows Desktop</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5 truncate">Kontrol Autostart Windows, System Tray, Notifikasi Toast, Jalankan sebagai Admin &amp; Auto-Updater GitHub Releases.</p>
+            </div>
+          </div>
+
+          <button type="button" onclick="toggleSettingDesktopCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-sky-700 hover:bg-sky-50 hover:border-sky-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-desktop-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0 flex-wrap">
+            <span id="desktop-version-label" class="h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-mono tabular-nums font-semibold text-slate-700 inline-flex items-center whitespace-nowrap">v1.5.13</span>
+          </div>
+        </div>
+
+        <div id="setting-desktop-body" class="p-4 sm:p-6 space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Kontrol Sistem Windows -->
+            <div class="p-4 rounded-xl bg-sky-50/40 border border-sky-200/70 space-y-3 min-w-0">
+              <div>
+                <h4 class="text-xs sm:text-sm font-bold text-slate-900">Perilaku Sistem &amp; System Tray</h4>
+                <p class="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                  FinTrack berjalan dengan perlindungan single-instance, menyimpan status jendela layar penuh, dan mendukung notifikasi Toast native Windows.
+                </p>
+              </div>
+              <div class="space-y-2">
+                <label id="label-desktop-autostart" for="desktop-autostart-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="desktop-autostart-chk" onchange="DesktopBridge?.handleDesktopAutostartToggle(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed" />
+                  <span class="text-[11px] font-semibold text-slate-700 leading-snug">
+                    Jalankan otomatis saat Windows menyala (mulai tersembunyi di Tray)
+                  </span>
+                </label>
+                <label id="label-desktop-minimize-tray" for="desktop-minimize-tray-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="desktop-minimize-tray-chk" onchange="DesktopBridge?.handleDesktopMinimizeToTrayToggle(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed" />
+                  <span class="text-[11px] font-semibold text-slate-700 leading-snug">
+                    Minimize to Tray saat tombol tutup (X) ditekan
+                  </span>
+                </label>
+              </div>
+              <div class="pt-1 flex flex-wrap items-center gap-2">
+                <button type="button" id="btn-desktop-test-toast" onclick="DesktopBridge?.testDesktopNotification()" class="h-9 px-3 rounded-xl bg-white hover:bg-sky-50 text-sky-800 border border-sky-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
+                  <i data-lucide="bell" class="w-3.5 h-3.5"></i> Tes Notifikasi
+                </button>
+                <button type="button" id="btn-desktop-settings-admin" onclick="DesktopBridge?.handleDesktopRunAsAdmin(true)" class="h-9 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
+                  <i data-lucide="shield" class="w-3.5 h-3.5"></i> Run as Admin
+                </button>
+              </div>
+              <p class="text-[10.5px] text-slate-500 leading-relaxed">
+                Gunakan <strong>Run as Admin</strong> bila aplikasi terpasang di <code class="font-mono text-[10px]">C:\Program Files</code> dan pembaruan membutuhkan hak akses Administrator.
+              </p>
+            </div>
+
+            <!-- Auto-Updater GitHub Releases Windows -->
+            <div class="p-4 rounded-xl bg-slate-50/70 border border-slate-200/80 space-y-3 min-w-0 overflow-hidden">
+              <div>
+                <h4 class="text-xs sm:text-sm font-bold text-slate-900">Pembaruan Windows (GitHub Releases)</h4>
+                <p class="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                  Mendukung installer NSIS (<code class="font-mono text-[10px]">.exe</code>) &amp; MSI dengan fallback unduhan Schannel (<code class="font-mono text-[10px]">curl.exe</code>) dan elevasi UAC otomatis.
+                </p>
+              </div>
+              <div class="space-y-2.5 min-w-0">
+                <label for="desktop-github-repo-input" class="text-[11px] font-semibold text-slate-700 block">Repositori GitHub (format: owner/nama-repo):</label>
+                <div class="flex flex-col sm:flex-row gap-2 min-w-0">
+                  <input type="text" id="desktop-github-repo-input" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="contoh: username/fintrack-app" onchange="saveDesktopRepoSetting()" class="flex-1 min-w-0 h-9 border border-slate-300 rounded-lg px-3 bg-white font-mono text-[11px] outline-none focus:ring-2 focus:ring-sky-500 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-100" />
+                  <button type="button" id="btn-desktop-check-update" onclick="saveDesktopRepoSetting(); DesktopBridge?.checkDesktopGithubRelease(undefined, { bypassCooldown: true })" class="h-9 px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-2xs transition whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed">
+                    <i data-lucide="download-cloud" class="w-3.5 h-3.5"></i> Cek Update
+                  </button>
+                </div>
+                <label id="label-desktop-auto-check-update" for="desktop-auto-check-update-chk" class="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-white border border-slate-200/90 hover:bg-slate-50/70 cursor-pointer select-none shadow-2xs transition">
+                  <input type="checkbox" id="desktop-auto-check-update-chk" onchange="toggleDesktopAutoCheckUpdateSetting(this.checked)" class="m-0 h-4 w-4 rounded accent-sky-600 focus:ring-sky-500 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed" />
+                  <span class="text-[11px] font-semibold text-slate-700 leading-snug">
+                    Cek pembaruan Windows otomatis setiap aplikasi dibuka
+                  </span>
+                </label>
+                <div class="flex items-start gap-2 min-w-0 overflow-hidden">
+                  <p id="desktop-update-status-text" class="text-[11px] text-slate-500 font-medium leading-relaxed min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                    Isi repositori GitHub untuk memeriksa rilis installer Windows (.exe/.msi).
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 16. TENTANG & LOG PERUBAHAN APLIKASI -->
+      <div id="setting-changelog-card" data-setting-card="changelog_history" class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div id="header-changelog-setting" class="setting-card-header p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-2.5 gap-y-3 border-b border-slate-100 bg-slate-50/50 rounded-t-2xl">
+          <div onclick="ChangelogEngine?.toggleCollapse()" class="order-1 cursor-pointer select-none group flex items-center gap-3 flex-1 min-w-0" data-tooltip="Klik untuk buka/tutup bagian ini">
+            <div class="p-2.5 bg-emerald-50 text-emerald-700 border border-emerald-200/70 rounded-xl group-hover:bg-emerald-100 transition-colors duration-200 shrink-0">
+              <i data-lucide="history" class="w-5 h-5"></i>
+            </div>
+            <div class="min-w-0 flex-1">
+              <h3 data-base-title="Tentang &amp; Log Perubahan Aplikasi" class="text-sm sm:text-base font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">16. Tentang &amp; Log Perubahan Aplikasi</h3>
+              <p id="changelog-settings-summary" class="text-xs text-slate-500 mt-0.5 truncate tabular-nums">Riwayat versi terpasang dan ringkasan perubahan FinTrack.</p>
+            </div>
+          </div>
+
+          <button type="button" onclick="ChangelogEngine?.toggleCollapse()" data-tooltip="Buka atau tutup bagian ini" aria-label="Buka atau tutup bagian ini" class="order-2 sm:order-3 w-9 h-9 inline-flex items-center justify-center rounded-xl border border-slate-200/80 bg-white sm:bg-transparent sm:border-transparent text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200 transition shrink-0">
+            <i data-lucide="chevron-up" id="icon-chevron-changelog-setting" class="w-5 h-5 transition-transform duration-200"></i>
+          </button>
+
+          <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-start sm:justify-end gap-2 shrink-0">
+            <span id="changelog-current-version-label" class="h-9 px-3 rounded-xl bg-white border border-slate-200 text-xs font-mono tabular-nums font-semibold text-slate-700 inline-flex items-center whitespace-nowrap">v1.5.13</span>
+          </div>
+        </div>
+
+        <div id="setting-changelog-body" class="p-4 sm:p-6 space-y-4">
+          <div id="changelog-settings-preview" class="divide-y divide-slate-200 min-w-0"></div>
+          <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <button type="button" id="btn-setting-changelog-refresh" onclick="ChangelogEngine?.fetchGithubReleasesForChangelog({ force: true })" class="h-9 px-3 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              <span>Cek Rilis GitHub</span>
+            </button>
+            <button type="button" onclick="ChangelogEngine?.openChangelogModal({ filter: 'all' })" class="h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+              <i data-lucide="list" class="w-3.5 h-3.5"></i>
+              <span>Lihat Semua Riwayat</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       </div>
     </div>
   </main>
 
   <!-- ==================== FOOTER / VERSI APLIKASI ==================== -->
-  <footer class="max-w-7xl w-full mx-auto px-4 py-3 flex flex-wrap items-center justify-end gap-2 text-[11px] text-slate-400 select-none">
+  <footer class="max-w-7xl w-full mx-auto px-4 pt-3 pb-24 md:pb-3 flex flex-wrap items-center justify-end gap-2 text-[11px] text-slate-400 select-none">
     <button type="button" onclick="startInteractivePageTour()" class="inline-flex items-center gap-1.5 bg-slate-100/80 hover:bg-slate-200/80 text-slate-600 hover:text-emerald-700 px-2.5 py-1 rounded-full border border-slate-200 transition font-semibold">
       <i data-lucide="sparkles" class="w-3 h-3"></i>
       <span>Jelaskan Halaman Ini</span>
@@ -3543,7 +4182,7 @@
     </button>
     <div class="flex items-center gap-1.5 bg-slate-100/80 px-2.5 py-1 rounded-full border border-slate-200">
       <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-      <span id="app-installed-version">v1.5.9</span>
+      <span id="app-installed-version">v1.5.13</span>
     </div>
   </footer>
 
@@ -3605,7 +4244,7 @@
 
       <input type="hidden" id="export-target-format" value="excel" />
 
-      <div class="flex-1 overflow-y-auto space-y-4 pr-1">
+      <div class="flex-1 overflow-y-auto space-y-4 -mx-1.5 px-1.5 py-1">
         <div>
           <label class="text-xs font-bold text-slate-700 block mb-1.5">1. Pilih Cakupan Laporan:</label>
           <div class="space-y-2">
@@ -3698,7 +4337,7 @@
 
       <input type="hidden" id="ana-export-target-format" value="excel" />
 
-      <div class="flex-1 overflow-y-auto space-y-4 pr-1">
+      <div class="flex-1 overflow-y-auto space-y-4 -mx-1.5 px-1.5 py-1">
         <div>
           <label class="text-xs font-bold text-slate-700 block mb-1.5">1. Pilih Cakupan Laporan Analisa:</label>
           <div class="space-y-2">
@@ -3860,7 +4499,7 @@
       </div>
 
       <!-- Body Formulir (PC: 2-Kolom Utama + Panel Parameter di Kanan; HP: 1-Kolom) -->
-      <div id="tx-modal-body" class="flex-1 min-h-0 overflow-y-auto pr-0.5 md:pr-0">
+      <div id="tx-modal-body" class="flex-1 min-h-0 overflow-y-auto -mx-1.5 px-1.5 py-1">
         <form id="tx-form" onsubmit="saveTransaction(event)">
           <div class="flex flex-col md:flex-row gap-4 items-start">
             
@@ -3874,7 +4513,7 @@
                   <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 inline-flex items-center gap-1 shrink-0">
                     <i data-lucide="zap" class="w-3 h-3 text-amber-500"></i> Template Cepat:
                   </span>
-                  <div id="tx-modal-templates-strip" class="flex flex-wrap items-center gap-1.5 max-h-24 overflow-y-auto min-w-0"></div>
+                  <div id="tx-modal-templates-strip" class="flex flex-wrap items-center gap-1.5 max-h-24 overflow-y-auto min-w-0 p-0.5"></div>
                 </div>
               </div>
 
@@ -3911,7 +4550,7 @@
                     </div>
                     <div>
                       <label class="text-xs font-semibold text-slate-600 block mb-1" id="tx-account-label">Sumber Dana</label>
-                      <select id="tx-account" required tabindex="3" class="w-full h-9 px-2.5 border border-slate-300 rounded-lg text-slate-800 text-xs sm:text-sm focus:ring-2 focus:ring-emerald-500 outline-none bg-white"></select>
+                      <select id="tx-account" required tabindex="3" onchange="if (typeof markTxAccountManuallyChosen === 'function') markTxAccountManuallyChosen()" class="w-full h-9 px-2.5 border border-slate-300 rounded-lg text-slate-800 text-xs sm:text-sm focus:ring-2 focus:ring-emerald-500 outline-none bg-white"></select>
                     </div>
                   </div>
 
@@ -3920,7 +4559,7 @@
                     <div class="grid grid-cols-2 gap-2.5">
                       <div>
                         <label class="text-xs font-semibold text-blue-700 block mb-1">Rekening Tujuan</label>
-                        <select id="tx-to-account" tabindex="4" class="w-full h-9 px-2.5 border-2 border-blue-200 rounded-lg text-slate-800 text-xs sm:text-sm font-semibold focus:ring-2 focus:ring-blue-500 outline-none bg-white"></select>
+                        <select id="tx-to-account" tabindex="4" onchange="if (typeof markTxToAccountManuallyChosen === 'function') markTxToAccountManuallyChosen()" class="w-full h-9 px-2.5 border-2 border-blue-200 rounded-lg text-slate-800 text-xs sm:text-sm font-semibold focus:ring-2 focus:ring-blue-500 outline-none bg-white"></select>
                       </div>
                       <div>
                         <label class="text-xs font-semibold text-rose-600 block mb-1">Biaya Admin (Rp)</label>
@@ -3963,7 +4602,7 @@
                         <button type="button" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleTxCatSubcatDropdownBtn('category')" aria-label="Buka daftar kategori" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
                           <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
                         </button>
-                        <div id="tx-category-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-[140] p-1 space-y-0.5 text-xs"></div>
+                        <div id="tx-category-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-[180] p-1 space-y-0.5 text-xs"></div>
                       </div>
                     </div>
                     <div class="min-w-0">
@@ -3984,7 +4623,7 @@
                           <button type="button" tabindex="-1" onmousedown="event.preventDefault()" onclick="toggleTxCatSubcatDropdownBtn('subcategory')" aria-label="Buka daftar subkategori" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center text-slate-400 hover:text-slate-600">
                             <i data-lucide="chevron-down" class="w-3.5 h-3.5"></i>
                           </button>
-                          <div id="tx-subcategory-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-[140] p-1 space-y-0.5 text-xs"></div>
+                          <div id="tx-subcategory-dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-xl z-[180] p-1 space-y-0.5 text-xs"></div>
                         </div>
                         <button type="button" onclick="openQuickAddCatModal()" data-tooltip="Tambah kategori / subkategori baru" aria-label="Tambah kategori atau subkategori baru" class="w-9 h-9 shrink-0 inline-flex items-center justify-center rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition">
                           <i data-lucide="plus" class="w-4 h-4"></i>
@@ -4072,7 +4711,7 @@
 
   <!-- ACCOUNT MODAL -->
   <div id="account-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <h3 class="text-base font-bold text-slate-900" id="acc-modal-title">Tambah Sumber Dana</h3>
         <button type="button" onclick="closeModal('account-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
@@ -4125,7 +4764,7 @@
 
   <!-- CATEGORY MODAL -->
   <div id="category-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <h3 class="text-base font-bold text-slate-900" id="cat-modal-title">Tambah Kategori</h3>
         <button type="button" onclick="closeModal('category-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
@@ -4169,7 +4808,7 @@
 
   <!-- QUICK ADD CATEGORY / SUBCATEGORY MODAL (FROM TRANSACTION FORM) -->
   <div id="quick-add-cat-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[138] hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-3.5 border border-slate-100">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-3.5 border border-slate-100 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
         <div class="flex items-center gap-2">
           <div class="p-1.5 bg-indigo-50 text-indigo-700 rounded-xl"><i data-lucide="folder-plus" class="w-4 h-4"></i></div>
@@ -4237,7 +4876,7 @@
 
   <!-- BUDGET MODAL -->
   <div id="budget-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <h3 class="text-base font-bold text-slate-900" id="budget-modal-title">Atur Limit Anggaran</h3>
         <button type="button" onclick="closeModal('budget-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
@@ -4492,7 +5131,7 @@
       </div>
 
       <!-- Konten utama scrollable agar footer selalu rapi & tidak terpotong di layar pendek -->
-      <div class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5 pb-1">
+      <div class="flex-1 min-h-0 overflow-y-auto space-y-3 -mx-1.5 px-1.5 py-1">
         <!-- Ringkasan Komparasi Berdampingan (Side-by-Side Summary) -->
         <div class="grid grid-cols-2 gap-2 sm:gap-3 text-xs">
           <!-- Kolom Data Lokal -->
@@ -4865,7 +5504,7 @@
 
   <!-- MODAL SETOR / TARIK TARGET TABUNGAN -->
   <div id="goal-action-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <div>
           <h3 class="text-base font-bold text-slate-900" id="goal-action-title">Setor Dana</h3>
@@ -5056,7 +5695,7 @@
         <button type="button" onclick="closeModal('reconcile-account-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <form onsubmit="executeReconcileAccount(event)" class="flex-1 min-h-0 flex flex-col space-y-3 text-xs">
-        <div class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5">
+        <div class="flex-1 min-h-0 overflow-y-auto space-y-3 -mx-1.5 px-1.5 py-1">
           <input type="hidden" id="rec-acc-id" />
           <div class="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
             <span class="text-slate-500 font-semibold">Saldo di Aplikasi:</span>
@@ -5135,7 +5774,7 @@
         </div>
       </div>
 
-      <div id="trash-bin-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-0.5"></div>
+      <div id="trash-bin-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 -mx-1.5 px-1.5 py-1"></div>
     </div>
   </div>
 
@@ -5160,7 +5799,7 @@
         </button>
       </div>
 
-      <div id="tx-edit-log-list" class="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5"></div>
+      <div id="tx-edit-log-list" class="flex-1 min-h-0 overflow-y-auto space-y-2 -mx-1.5 px-1.5 py-1"></div>
     </div>
   </div>
 
@@ -5185,7 +5824,7 @@
         </button>
       </div>
 
-      <div id="settings-log-list" class="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5"></div>
+      <div id="settings-log-list" class="flex-1 min-h-0 overflow-y-auto space-y-2 -mx-1.5 px-1.5 py-1"></div>
     </div>
   </div>
 
@@ -5213,7 +5852,7 @@
         </button>
       </div>
 
-      <div id="rec-history-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-0.5"></div>
+      <div id="rec-history-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 -mx-1.5 px-1.5 py-1"></div>
     </div>
   </div>
 
@@ -5238,7 +5877,7 @@
         </div>
       </div>
 
-      <div class="flex-1 min-h-0 overflow-y-auto space-y-4 pr-0.5">
+      <div class="flex-1 min-h-0 overflow-y-auto space-y-4 -mx-1.5 px-1.5 py-1">
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
             <span class="text-[11px] font-semibold text-slate-500 block">Total Modal</span>
@@ -5341,7 +5980,7 @@
               <span class="flex items-center gap-1.5"><i data-lucide="history" class="w-3.5 h-3.5 text-slate-500"></i> Ditemukan Riwayat Serupa</span>
               <span class="text-[10px] text-slate-500 font-medium">Ketuk untuk terapkan</span>
             </div>
-            <div id="rec-history-options" class="space-y-1.5 max-h-32 overflow-y-auto pr-1"></div>
+            <div id="rec-history-options" class="space-y-1.5 max-h-32 overflow-y-auto px-1 py-1"></div>
           </div>
 
           <!-- 3. NAMA & NOMINAL TAGIHAN (2 KOLOM DI PC) -->
@@ -5539,7 +6178,7 @@
         </button>
       </div>
 
-      <form onsubmit="saveCustomParameter(event)" class="flex-1 overflow-y-auto space-y-3.5 pr-1 text-xs">
+      <form onsubmit="saveCustomParameter(event)" class="flex-1 overflow-y-auto space-y-3.5 -mx-1.5 px-1.5 py-1 text-xs">
         <input type="hidden" id="param-id" />
         
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-slate-50 p-3 rounded-2xl border border-slate-200/80">
@@ -5606,7 +6245,7 @@
 
   <!-- MODAL BUAT PIN BARU SETELAH VERIFIKASI GOOGLE -->
   <div id="applock-reset-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[220] hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl space-y-4 text-center max-h-[92vh] overflow-y-auto">
       <div class="w-12 h-12 bg-blue-100 text-blue-700 rounded-xl flex items-center justify-center mx-auto">
         <i data-lucide="unlock" class="w-6 h-6"></i>
       </div>
@@ -5707,8 +6346,8 @@
   <!-- FLOATING TOOLTIP GLOBAL (RESPONSIF PC & HP, ANTI-TERPOTONG OVERFLOW) -->
   <div id="app-tooltip" role="tooltip" class="hidden fixed z-[240] pointer-events-none max-w-[230px] px-2.5 py-1.5 rounded-lg bg-slate-900/95 text-white text-[11px] font-medium leading-snug shadow-lg border border-slate-700/60 transition-opacity duration-150"></div>
 
-  <!-- STACK TOAST NOTIFIKASI IN-APP (PENGINGAT & STATUS) -->
-  <div id="app-toast-stack" class="fixed top-4 right-4 z-[230] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"></div>
+  <!-- STACK TOAST NOTIFIKASI IN-APP (DI BAWAH MENU BAR, POJOK KANAN ATAS) -->
+  <div id="app-toast-stack" class="fixed top-[74px] sm:top-[76px] right-4 z-[230] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"></div>
 
   <!-- MODAL DIALOG IN-APP TERPADU (PENGGANTI ALERT / CONFIRM / PROMPT AMAN IFRAME & PWA) -->
   <div id="app-dialog-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[225] hidden flex items-center justify-center p-4">
@@ -5778,7 +6417,7 @@
         <button type="button" onclick="closeModal('dashboard-layout-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
 
-      <div id="dashboard-layout-list" class="flex-1 overflow-y-auto space-y-2 pr-1 text-xs"></div>
+      <div id="dashboard-layout-list" class="flex-1 overflow-y-auto space-y-2 -mx-1.5 px-1.5 py-1 text-xs"></div>
 
       <div class="flex items-center justify-between pt-3 border-t border-slate-100 shrink-0">
         <button type="button" onclick="resetDashboardLayout()" class="px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition">Reset Default</button>
@@ -5803,7 +6442,7 @@
         </button>
       </div>
 
-      <div id="settings-layout-list" class="flex-1 overflow-y-auto space-y-2 pr-1 text-xs"></div>
+      <div id="settings-layout-list" class="flex-1 overflow-y-auto space-y-2 -mx-1.5 px-1.5 py-1 text-xs"></div>
 
       <div class="flex items-center justify-between pt-3 border-t border-slate-100 shrink-0">
         <button type="button" onclick="resetSettingsLayout()" class="px-3 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition">Reset Default</button>
@@ -5842,7 +6481,7 @@
         </div>
       </div>
 
-      <div class="flex-1 overflow-y-auto min-h-0 pr-1">
+      <div class="flex-1 overflow-y-auto min-h-0 -mx-1.5 px-1.5 py-1">
         <div id="ana-excl-selected-list" class="space-y-2"></div>
       </div>
 
@@ -5878,7 +6517,7 @@
         <span id="excl-picker-count-pill" class="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white border border-amber-200 text-amber-800 whitespace-nowrap shrink-0">0 Kat • 0 Sub • 0 Tx</span>
       </div>
 
-      <div class="flex-1 overflow-y-auto min-h-0 pr-1">
+      <div class="flex-1 overflow-y-auto min-h-0 -mx-1.5 px-1.5 py-1">
         <div id="excl-picker-panel-cat" class="space-y-3">
           <input type="text" id="excl-picker-cat-search" oninput="updateExclusionPickerCatSearch(this.value)" placeholder="Cari nama kategori atau subkategori..." class="w-full h-9 text-xs border border-slate-300 rounded-xl px-3 bg-white outline-none focus:ring-2 focus:ring-indigo-500" />
           <div id="excl-picker-cat-list" class="space-y-2"></div>
@@ -5924,7 +6563,7 @@
 
   <!-- ==================== MODAL AKSI MASSAL (BULK EDIT TRANSAKSI) ==================== -->
   <div id="bulk-edit-tx-modal" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-[70] hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 border border-slate-100">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 sm:p-6 shadow-2xl space-y-4 border border-slate-100 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <h3 id="bulk-edit-modal-title" class="text-base font-bold text-slate-900">Ubah Massal Transaksi</h3>
         <button type="button" onclick="closeModal('bulk-edit-tx-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
@@ -5971,7 +6610,7 @@
         <button type="button" onclick="closeModal('external-import-mapper-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
 
-      <div class="flex-1 overflow-y-auto space-y-4 pr-1 text-xs">
+      <div class="flex-1 overflow-y-auto space-y-4 -mx-1.5 px-1.5 py-1 text-xs">
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-200/80">
           <label class="flex items-center gap-2 cursor-pointer font-semibold text-slate-700">
             <input type="checkbox" id="ext-has-header-chk" checked onchange="renderExternalMapperUi()" class="rounded text-indigo-600 h-4 w-4" />
@@ -6084,7 +6723,7 @@
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
-      <div id="rec-calendar-modal-body" class="flex-1 min-h-0 overflow-y-auto sm:pr-1 space-y-2 sm:space-y-3"></div>
+      <div id="rec-calendar-modal-body" class="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 py-0.5 space-y-2 sm:space-y-3"></div>
     </div>
   </div>
 
@@ -6106,7 +6745,7 @@
         </button>
       </div>
       <form id="quick-tpl-param-form" onsubmit="submitQuickTemplateCustomParam(event, false)" class="flex-1 min-h-0 flex flex-col space-y-4">
-        <div id="quick-tpl-param-fields" class="flex-1 min-h-0 overflow-y-auto space-y-3 pr-1"></div>
+        <div id="quick-tpl-param-fields" class="flex-1 min-h-0 overflow-y-auto space-y-3 -mx-1.5 px-1.5 py-1"></div>
         <div class="shrink-0 flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
           <button type="button" onclick="closeModal('quick-tpl-param-modal')" class="px-3.5 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition">Batal</button>
           <button type="button" onclick="submitQuickTemplateCustomParam(null, true)" class="px-3.5 py-2 text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl transition">Lewati</button>
@@ -6136,7 +6775,7 @@
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
-      <div id="dismissed-tpl-suggestions-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1"></div>
+      <div id="dismissed-tpl-suggestions-list" class="flex-1 min-h-0 overflow-y-auto space-y-2.5 -mx-1.5 px-1.5 py-1"></div>
       <div class="shrink-0 flex items-center justify-between gap-2 pt-3 border-t border-slate-100 flex-wrap">
         <button type="button" id="btn-restore-all-dismissed-sug" onclick="restoreAllDismissedTemplateSuggestions()" class="hidden h-9 px-3.5 text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl inline-flex items-center gap-1.5 transition">
           <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Pulihkan Semua
@@ -6199,29 +6838,267 @@
     </div>
   </div>
 
+  <!-- MODAL PEMBARUAN APLIKASI WINDOWS DESKTOP (TAURI v2) -->
+  <div id="desktop-update-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[125] hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full max-h-[90dvh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+      <!-- Header -->
+      <div class="shrink-0 flex items-start justify-between gap-3 p-4 sm:p-5 border-b border-slate-100 bg-slate-50/60">
+        <div class="flex items-start gap-2.5 min-w-0 flex-1">
+          <div class="p-2 bg-sky-50 text-sky-600 rounded-xl border border-sky-200/80 shrink-0">
+            <i data-lucide="download-cloud" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0 flex-1">
+            <h3 id="desktop-update-modal-title" class="text-sm sm:text-base font-bold text-slate-900 break-words">Pembaruan Aplikasi Windows</h3>
+            <p id="desktop-update-modal-subtitle" class="text-[11px] text-slate-500 mt-0.5 break-words [overflow-wrap:anywhere]">Memeriksa versi rilis terbaru...</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeModal('desktop-update-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Body -->
+      <div class="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden p-4 sm:p-5 space-y-3">
+        <!-- Info Update Senyap Otomatis (hanya tampil saat installer siap dipasang / berlangsung) -->
+        <div id="desktop-update-uac-info" class="hidden p-3 rounded-xl bg-sky-50/70 border border-sky-200/80 flex items-start gap-2 text-[11px] text-sky-900 min-w-0 overflow-hidden">
+          <i data-lucide="shield-check" class="w-4 h-4 text-sky-600 shrink-0 mt-0.5"></i>
+          <div class="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">
+            Pembaruan berjalan <strong>senyap 1-klik tanpa wizard</strong> lalu FinTrack terbuka kembali otomatis. Jika terpasang di <code class="font-mono text-[10px]">C:\Program Files</code>, Windows hanya meminta 1 konfirmasi <strong>UAC</strong> (instalasi per-user berjalan tanpa UAC).
+          </div>
+        </div>
+
+        <!-- Status Box -->
+        <div id="desktop-update-status-box" class="hidden p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2 text-xs text-slate-700 min-w-0 overflow-hidden">
+          <i data-lucide="info" class="w-4 h-4 text-sky-600 shrink-0 mt-0.5"></i>
+          <div id="desktop-update-modal-status-text" class="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed"></div>
+        </div>
+
+        <!-- Warning No Asset -->
+        <div id="desktop-update-no-asset-warn" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2 text-[11px] text-amber-900 min-w-0 overflow-hidden">
+          <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i>
+          <div class="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed">
+            Installer Windows (<strong>.exe / .msi</strong>) belum tersedia untuk rilis ini. Tunggu build GitHub Actions selesai atau buka rilis lewat tombol <strong>Browser</strong>.
+          </div>
+        </div>
+
+        <!-- Error Box -->
+        <div id="desktop-update-error-box" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-2 text-[11px] text-rose-900 min-w-0 overflow-hidden">
+          <i data-lucide="alert-circle" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i>
+          <div id="desktop-update-modal-error-text" class="min-w-0 flex-1 break-words [overflow-wrap:anywhere] leading-relaxed max-h-40 overflow-y-auto"></div>
+        </div>
+
+        <!-- Progress Bar -->
+        <div id="desktop-update-progress-wrap" class="hidden p-3 rounded-xl bg-white border border-sky-200 space-y-1.5 min-w-0 overflow-hidden">
+          <div class="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
+            <div id="desktop-update-progress-bar" class="h-full w-0 bg-sky-600 transition-all duration-150 rounded-full"></div>
+          </div>
+          <div class="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-600 tabular-nums">
+            <span id="desktop-update-progress-detail" class="min-w-0 truncate">Menyiapkan unduhan...</span>
+            <span id="desktop-update-progress-pct" class="font-bold text-sky-700 shrink-0">0%</span>
+          </div>
+        </div>
+
+        <!-- Release Notes -->
+        <div id="desktop-update-notes-wrap" class="hidden space-y-1.5 min-w-0 overflow-hidden">
+          <div class="text-[11px] font-bold text-slate-700">Catatan Rilis:</div>
+          <div id="desktop-update-notes-text" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11.5px] text-slate-600 space-y-1.5 break-words [overflow-wrap:anywhere] leading-relaxed max-h-48 overflow-y-auto"></div>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="shrink-0 p-3.5 sm:p-4 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="btn-desktop-update-open-folder" onclick="DesktopBridge?.handleDesktopOpenFolder()" class="hidden h-9 px-3 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
+            <i data-lucide="folder-open" class="w-3.5 h-3.5"></i> Buka Folder
+          </button>
+          <button type="button" id="btn-desktop-update-run-admin" onclick="DesktopBridge?.handleDesktopRunAsAdmin(false)" class="hidden h-9 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
+            <i data-lucide="shield" class="w-3.5 h-3.5"></i> Run as Admin
+          </button>
+          <button type="button" id="btn-desktop-update-browser" onclick="DesktopBridge?.handleDesktopOpenBrowser()" class="hidden h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
+            <i data-lucide="external-link" class="w-3.5 h-3.5"></i> Browser
+          </button>
+          <button type="button" id="btn-desktop-update-changelog" onclick="ChangelogEngine?.openChangelogModal({ filter: 'all' })" class="h-9 px-3 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0">
+            <i data-lucide="history" class="w-3.5 h-3.5"></i> Log Perubahan
+          </button>
+        </div>
+        <div class="flex items-center gap-2 ml-auto shrink-0">
+          <button type="button" onclick="closeModal('desktop-update-modal')" class="h-9 px-3.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition whitespace-nowrap shrink-0">Tutup</button>
+          <button type="button" id="btn-desktop-update-install" onclick="DesktopBridge?.downloadAndInstallDesktopUpdate()" class="hidden h-9 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition whitespace-nowrap shrink-0 disabled:opacity-60">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i> Update
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL LOG PERUBAHAN & RIWAYAT VERSI APLIKASI -->
+  <div id="changelog-modal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-[128] hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full max-h-[88dvh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden">
+      <div class="shrink-0 flex items-start justify-between gap-3 p-4 sm:p-5 border-b border-slate-100 bg-slate-50/60">
+        <div class="flex items-start gap-2.5 min-w-0 flex-1">
+          <div class="p-2 bg-emerald-50 text-emerald-700 rounded-xl border border-emerald-200/80 shrink-0">
+            <i data-lucide="history" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0 flex-1">
+            <h3 class="text-sm sm:text-base font-bold text-slate-900">Log Perubahan Aplikasi</h3>
+            <p id="changelog-modal-subtitle" class="text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">Riwayat versi FinTrack</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeModal('changelog-modal')" aria-label="Tutup" class="w-8 h-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="shrink-0 px-4 sm:px-5 py-2.5 border-b border-slate-100 bg-white flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5">
+          <button type="button" id="btn-changelog-filter-all" onclick="ChangelogEngine?.setChangelogFilter('all')" class="h-8 px-3 rounded-lg border text-xs font-medium transition whitespace-nowrap bg-slate-900 text-white border-slate-900">Semua Versi</button>
+          <button type="button" id="btn-changelog-filter-local" onclick="ChangelogEngine?.setChangelogFilter('installed')" class="h-8 px-3 rounded-lg border text-xs font-medium transition whitespace-nowrap bg-white text-slate-600 border-slate-200 hover:bg-slate-50">Terpasang Lokal</button>
+        </div>
+        <button type="button" id="btn-changelog-refresh-gh" onclick="ChangelogEngine?.fetchGithubReleasesForChangelog({ force: true })" class="hidden h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium inline-flex items-center gap-1.5 transition whitespace-nowrap disabled:opacity-50">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          <span>Muat Ulang GitHub</span>
+        </button>
+      </div>
+
+      <div id="changelog-modal-list" class="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-3 divide-y divide-slate-200 bg-white"></div>
+
+      <div class="shrink-0 px-4 sm:px-5 py-3 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end">
+        <button type="button" onclick="closeModal('changelog-modal')" class="h-9 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold transition whitespace-nowrap">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LAYAR PEMUATAN SINKRONISASI WAJIB PERTAMA HARI INI (HANYA TAMPIL SAAT APLIKASI TERBUKA) -->
+  <div id="daily-sync-overlay" class="hidden fixed inset-0 z-[210] bg-slate-50/98 backdrop-blur-sm items-center justify-center p-4 select-none">
+    <div class="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-6 space-y-5 shadow-sm text-center">
+      <div class="flex flex-col items-center gap-3">
+        <div data-app-logo-badge class="w-12 h-12 rounded-2xl bg-emerald-600 text-white shadow-sm flex items-center justify-center">
+          <i data-lucide="wallet" class="w-6 h-6"></i>
+        </div>
+        <div class="space-y-1">
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">FinTrack</div>
+          <h2 id="daily-sync-title" class="text-base font-bold text-slate-900">Menyelaraskan Data Hari Ini</h2>
+          <p id="daily-sync-message" class="text-xs text-slate-500 leading-relaxed">Menghubungi Google Drive untuk mengambil data terbaru sebelum aplikasi dibuka.</p>
+        </div>
+      </div>
+
+      <div id="daily-sync-progress-wrap" class="space-y-2">
+        <div class="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+          <div id="daily-sync-progress-bar" class="h-full w-1/3 bg-emerald-600 rounded-full transition-all duration-300"></div>
+        </div>
+        <div class="flex items-center justify-center gap-2 text-[11px] font-medium text-slate-600 tabular-nums">
+          <i id="daily-sync-spinner" data-lucide="loader-2" class="w-3.5 h-3.5 text-emerald-600 animate-spin shrink-0"></i>
+          <span id="daily-sync-meta">Memeriksa perubahan cloud...</span>
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-2 pt-1">
+        <button type="button" id="btn-daily-sync-reconnect" onclick="retryDailySyncWithGesture()" class="hidden w-full h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          <span>Hubungkan Ulang &amp; Sinkronkan</span>
+        </button>
+        <button type="button" id="btn-daily-sync-retry-now" onclick="retryNowFromDailySync()" class="hidden w-full h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+          <span>Coba Sekarang</span>
+        </button>
+        <button type="button" id="btn-daily-sync-offline" onclick="continueOfflineFromDailySync()" class="hidden w-full h-9 px-4 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-medium inline-flex items-center justify-center transition">
+          Lanjutkan dengan Data Lokal
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SPLASH LOGO POP-UP TRAY SAAT MEMUAT / BERPINDAH VIEW -->
+  <div id="tray-popup-splash" class="hidden fixed inset-0 z-[220] bg-slate-50 flex-col items-center justify-center gap-2.5 select-none pointer-events-none">
+    <div data-app-logo-badge class="w-12 h-12 rounded-2xl bg-emerald-600 text-white shadow-md shadow-emerald-600/20 flex items-center justify-center">
+      <i data-lucide="wallet" class="w-6 h-6"></i>
+    </div>
+    <div class="text-sm font-bold tracking-tight text-slate-800">FinTrack</div>
+    <div id="tray-popup-splash-status" class="hidden text-xs font-medium text-slate-500 tabular-nums mt-0.5">Menyelaraskan data hari ini...</div>
+  </div>
+
+  <!-- PANEL POP-UP SALDO SUMBER DANA DARI SYSTEM TRAY WINDOWS (UI IDENTIK DASHBOARD) -->
+  <div id="tray-balances-panel" class="hidden fixed inset-0 bg-white flex-col overflow-hidden z-[126] font-sans">
+    <div class="shrink-0 px-3.5 py-2.5 border-b-2 border-emerald-500/85 bg-slate-100/95 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <div class="text-sm font-bold text-slate-900 flex items-center gap-2">
+          <i data-lucide="wallet" class="w-4 h-4 text-emerald-600"></i>
+          <span>Saldo Sumber Dana</span>
+        </div>
+        <div id="tray-balances-total-liquid" class="text-lg font-extrabold text-emerald-700 tabular-nums mt-0.5 truncate">Rp 0</div>
+        <div id="tray-balances-total-nw" class="text-xs text-slate-500 tabular-nums truncate">Kekayaan Bersih: Rp 0</div>
+      </div>
+    </div>
+    <div class="shrink-0 px-3.5 py-2 border-b border-slate-100 bg-slate-50 flex items-center justify-between gap-2">
+      <span class="text-xs font-semibold text-slate-600">Menampilkan sumber dana aktif</span>
+      <button type="button" id="btn-tray-balances-toggle-all" onclick="DesktopBridge?.toggleTrayBalancesShowAll()" class="h-7 px-2.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-xs font-semibold text-slate-700 transition whitespace-nowrap">
+        Semua Aktif
+      </button>
+    </div>
+    <div id="tray-balances-list" class="flex-1 min-h-0 overflow-y-auto p-3 space-y-2 bg-white"></div>
+    <div class="shrink-0 px-3.5 py-2.5 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-2">
+      <button type="button" onclick="DesktopBridge?.showMainWindow('dashboard'); DesktopBridge?.closeCurrentWindow()" class="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+        <i data-lucide="external-link" class="w-4 h-4"></i> Dashboard
+      </button>
+      <button type="button" onclick="DesktopBridge?.closeCurrentWindow()" class="h-9 px-3.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-sm font-semibold transition whitespace-nowrap">
+        Tutup
+      </button>
+    </div>
+  </div>
+
+  <!-- PANEL POP-UP TAGIHAN BULAN INI DARI SYSTEM TRAY WINDOWS (UI & FUNGSI IDENTIK TAGIHAN UTAMA) -->
+  <div id="tray-bills-panel" class="hidden fixed inset-0 bg-white flex-col overflow-hidden z-[126] font-sans">
+    <div class="shrink-0 px-3.5 py-2.5 border-b-2 border-emerald-500/85 bg-slate-100/95 flex items-center justify-between gap-2">
+      <div class="min-w-0">
+        <div class="text-sm font-bold text-slate-900 flex items-center gap-2">
+          <i data-lucide="calendar-clock" class="w-4 h-4 text-amber-600"></i>
+          <span>Tagihan Bulan Ini</span>
+        </div>
+        <div id="tray-bills-total-due" class="text-lg font-extrabold text-slate-900 tabular-nums mt-0.5 truncate">Rp 0</div>
+        <div id="tray-bills-count-sub" class="text-xs text-slate-500 truncate">Belum terbayar pada periode ini</div>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button type="button" onclick="openRecurringModal()" data-tooltip="Tambah pengingat tagihan" aria-label="Tambah pengingat tagihan" class="w-8 h-8 rounded-lg border border-slate-200/90 bg-white/95 hover:bg-white text-emerald-700 inline-flex items-center justify-center transition">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+    <div id="tray-bills-list" class="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5 bg-white"></div>
+    <div class="shrink-0 px-3.5 py-2.5 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-2">
+      <button type="button" onclick="DesktopBridge?.showMainWindow('settings'); DesktopBridge?.closeCurrentWindow()" class="h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap">
+        <i data-lucide="external-link" class="w-4 h-4"></i> Kelola Tagihan
+      </button>
+      <button type="button" onclick="DesktopBridge?.closeCurrentWindow()" class="h-9 px-3.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-sm font-semibold transition whitespace-nowrap">
+        Tutup
+      </button>
+    </div>
+  </div>
+
   <!-- ==================== APPLICATION LOGIC ==================== -->
-  <script src="./js/core-helpers.js?v=1.5.9"></script>
-  <script src="./js/exclusions.js?v=1.5.9"></script>
-  <script src="./js/state-storage.js?v=1.5.9"></script>
-  <script src="./js/dashboard.js?v=1.5.9"></script>
-  <script src="./js/transactions.js?v=1.5.9"></script>
-  <script src="./js/analysis.js?v=1.5.9"></script>
-  <script src="./js/import-export.js?v=1.5.9"></script>
-  <script src="./js/budgets.js?v=1.5.9"></script>
-  <script src="./js/trends.js?v=1.5.9"></script>
-  <script src="./js/settings-accounts.js?v=1.5.9"></script>
-  <script src="./js/reminders.js?v=1.5.9"></script>
-  <script src="./js/custom-params.js?v=1.5.9"></script>
-  <script src="./js/goals-assets.js?v=1.5.9"></script>
-  <script src="./js/backup-restore.js?v=1.5.9"></script>
-  <script src="./js/navigation-ui.js?v=1.5.9"></script>
-  <script src="./js/cloud-sync.js?v=1.5.9"></script>
-  <script src="./js/applock-fs.js?v=1.5.9"></script>
-  <script src="./js/pwa-numpad.js?v=1.5.9"></script>
-  <script src="./js/manual-diagrams.js?v=1.5.9"></script>
-  <script src="./js/manual-tour.js?v=1.5.9"></script>
-  <script src="./js/manual-book.js?v=1.5.9"></script>
-  <script src="./js/native-bridge.js?v=1.5.9"></script>
-  <script src="./js/app-init.js?v=1.5.9"></script>
+  <script src="./js/core-helpers.js?v=1.5.13"></script>
+  <script src="./js/exclusions.js?v=1.5.13"></script>
+  <script src="./js/state-storage.js?v=1.5.13"></script>
+  <script src="./js/dashboard.js?v=1.5.13"></script>
+  <script src="./js/transactions.js?v=1.5.13"></script>
+  <script src="./js/analysis.js?v=1.5.13"></script>
+  <script src="./js/import-export.js?v=1.5.13"></script>
+  <script src="./js/budgets.js?v=1.5.13"></script>
+  <script src="./js/trends.js?v=1.5.13"></script>
+  <script src="./js/settings-accounts.js?v=1.5.13"></script>
+  <script src="./js/reminders.js?v=1.5.13"></script>
+  <script src="./js/custom-params.js?v=1.5.13"></script>
+  <script src="./js/goals-assets.js?v=1.5.13"></script>
+  <script src="./js/backup-restore.js?v=1.5.13"></script>
+  <script src="./js/navigation-ui.js?v=1.5.13"></script>
+  <script src="./js/cloud-sync.js?v=1.5.13"></script>
+  <script src="./js/applock-fs.js?v=1.5.13"></script>
+  <script src="./js/desktop-bridge.js?v=1.5.13"></script>
+  <script src="./js/pwa-numpad.js?v=1.5.13"></script>
+  <script src="./js/manual-diagrams.js?v=1.5.13"></script>
+  <script src="./js/manual-tour.js?v=1.5.13"></script>
+  <script src="./js/manual-book.js?v=1.5.13"></script>
+  <script src="./js/changelog.js?v=1.5.13"></script>
+  <script src="./js/native-bridge.js?v=1.5.13"></script>
+  <script src="./js/app-init.js?v=1.5.13"></script>
 </body>
 </html>

@@ -9,7 +9,32 @@ function initHistoryTrap() {
   }
 }
 
+// Coalesce repeated un-scoped lucide.createIcons() calls within the same frame for snappy UI
+function installLucidePerfWrapper() {
+  if (typeof lucide === 'undefined' || typeof lucide.createIcons !== 'function' || lucide.__ftWrapped) return;
+  const origCreateIcons = lucide.createIcons.bind(lucide);
+  let rafPending = false;
+  lucide.createIcons = function (opts) {
+    // Scoped subtree scans are already very fast — execute immediately
+    if (opts && opts.root) {
+      return origCreateIcons(opts);
+    }
+    if (opts && Object.keys(opts).length > 0) {
+      return origCreateIcons(opts);
+    }
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      try { origCreateIcons(); } catch (_) {}
+    });
+  };
+  lucide.__ftWrapped = true;
+}
+
 window.addEventListener('DOMContentLoaded', async () => {
+  installLucidePerfWrapper();
+  window.__ftDataEpoch = window.__ftDataEpoch || 1;
   // Inisialisasi Guard State dengan fragment URL
   initHistoryTrap();
 
@@ -23,6 +48,9 @@ window.addEventListener('DOMContentLoaded', async () => {
   });
 
   sanitizeState();
+  const trayPopupMode = (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.getTrayPopupMode === 'function')
+    ? DesktopBridge.getTrayPopupMode()
+    : '';
   const isAndroidNativeApp = typeof NativeBridge !== 'undefined' && typeof NativeBridge.isAndroidNative === 'function' && NativeBridge.isAndroidNative();
   if (isAndroidNativeApp && typeof NativeBridge.syncStatusBarTheme === 'function') {
     NativeBridge.syncStatusBarTheme();
@@ -31,6 +59,14 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (typeof applyThemeSettings === 'function') applyThemeSettings();
   initPickers();
   initNoteKeydownListener();
+  if (trayPopupMode) {
+    populateDropdowns();
+    setupMoneyInputsForNumpad();
+    if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.init === 'function') {
+      await DesktopBridge.init();
+    }
+    return;
+  }
   updateCompareSelectors();
   checkAppLockOnStartup();
   renderAll();
@@ -52,46 +88,135 @@ window.addEventListener('DOMContentLoaded', async () => {
         })
     );
   }
+  const desktopInitPromise = (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.init === 'function')
+    ? Promise.resolve(DesktopBridge.init()).catch((deskErr) => {
+        console.warn('Gagal menginisialisasi DesktopBridge:', deskErr);
+      })
+    : Promise.resolve();
+  backgroundStartupTasks.push(desktopInitPromise);
   backgroundStartupTasks.push(
     Promise.resolve(initFsAutoBackup()).catch(() => {})
   );
+  if (typeof ChangelogEngine !== 'undefined' && typeof ChangelogEngine.init === 'function') {
+    backgroundStartupTasks.push(
+      Promise.resolve(ChangelogEngine.init()).catch((clErr) => {
+        console.warn('Gagal menginisialisasi ChangelogEngine:', clErr);
+      })
+    );
+  }
   Promise.allSettled(backgroundStartupTasks);
 
   checkPeriodicAutoBackup();
   fetchAppVersionFromSW();
   checkPostUpdateNotice();
-  checkDueRecurringNotifications();
-  if (typeof checkWeeklyReconcileNotification === 'function') {
-    checkWeeklyReconcileNotification();
+
+  // Tunggu sebentar inisialisasi visibilitas DesktopBridge (jika Tauri) agar mode idle System Tray tetap senyap tanpa overlay
+  if (typeof isTauriDesktopRuntime === 'function' && isTauriDesktopRuntime()) {
+    await desktopInitPromise;
+    if (typeof loadGdrivePrefs === 'function') {
+      loadGdrivePrefs();
+    }
   }
-  if (typeof triggerInitialCloudAutoSync === 'function') {
-    triggerInitialCloudAutoSync();
+
+  if (typeof ensureDailySyncBeforeReady === 'function') {
+    ensureDailySyncBeforeReady({
+      reason: 'startup',
+      silentIfFallbackAlreadyShown: typeof isAppVisiblyOpenForDailySync === 'function' ? !isAppVisiblyOpenForDailySync() : false
+    });
+  } else {
+    checkDueRecurringNotifications();
+    if (typeof checkWeeklyReconcileNotification === 'function') {
+      checkWeeklyReconcileNotification();
+    }
+    if (typeof triggerInitialCloudAutoSync === 'function') {
+      triggerInitialCloudAutoSync();
+    }
   }
-  // Periksa notifikasi tagihan & rekonsiliasi mingguan setiap 30 menit
-  setInterval(() => {
+  // Periksa notifikasi tagihan & rekonsiliasi mingguan setiap 30 menit (tetap menghormati gerbang sinkronisasi harian)
+  setInterval(async () => {
+    if (typeof isTodayDailySyncDone === 'function' && typeof isCloudSyncConfiguredForDailyGate === 'function'
+      && isCloudSyncConfiguredForDailyGate() && !isTodayDailySyncDone()
+      && typeof ensureDailySyncBeforeReady === 'function') {
+      ensureDailySyncBeforeReady({
+        reason: 'periodic_day_check',
+        silentIfFallbackAlreadyShown: typeof isAppVisiblyOpenForDailySync === 'function' ? !isAppVisiblyOpenForDailySync() : false
+      });
+      return;
+    }
+    if (typeof isDailySyncBlockedForNotifications === 'function' && isDailySyncBlockedForNotifications()) {
+      return;
+    }
     checkDueRecurringNotifications();
     if (typeof checkWeeklyReconcileNotification === 'function') {
       checkWeeklyReconcileNotification();
     }
   }, 30 * 60 * 1000);
 
+  const isWindowForegroundActive = () => {
+    const domVisible = typeof document === 'undefined' || !document.visibilityState || document.visibilityState === 'visible';
+    if (typeof isAppVisiblyOpenForDailySync === 'function') {
+      return isAppVisiblyOpenForDailySync() && domVisible;
+    }
+    return domVisible;
+  };
+
   // Sinkronisasi Cloud senyap setiap 20 detik saat aplikasi aktif (agar transaksi dari PC langsung masuk ke Android & widget)
   setInterval(() => {
-    if (document.visibilityState === 'visible'
+    const sessionOk = typeof isCloudAuthSessionActive === 'function'
+      ? isCloudAuthSessionActive()
+      : (typeof isGdriveSessionActive === 'function' && isGdriveSessionActive());
+    if (isWindowForegroundActive()
       && (typeof navigator === 'undefined' || navigator.onLine !== false)
-      && typeof isGdriveSessionActive === 'function' && isGdriveSessionActive()
+      && sessionOk
       && typeof getGdrivePin === 'function' && getGdrivePin()
       && (typeof isSyncConflictLocked === 'undefined' || !isSyncConflictLocked)
       && (typeof hasPendingCloudChanges !== 'function' || !hasPendingCloudChanges())
-      && ((typeof isAndroidNativeCloudAuth === 'function' && isAndroidNativeCloudAuth())
+      && (typeof isDailySyncBlockedForNotifications !== 'function' || !isDailySyncBlockedForNotifications())
+      && ((typeof isNativeSilentCloudAuth === 'function' && isNativeSilentCloudAuth())
         || (typeof isGdriveTokenValid === 'function' && isGdriveTokenValid(60000)))
       && typeof autoPullFromCloud === 'function') {
       autoPullFromCloud(false, 0, { silent: true });
     }
   }, 20 * 1000);
 
-  document.addEventListener('visibilitychange', () => {
+  // Pada Windows Desktop Native OAuth saat berada di System Tray, tetap tarik transaksi & periksa notifikasi tiap 5 menit secara senyap
+  setInterval(async () => {
+    if (isWindowForegroundActive()) return;
+    if (typeof isDesktopNativeCloudAuth !== 'function' || !isDesktopNativeCloudAuth()) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    if (typeof getGdrivePin !== 'function' || !getGdrivePin()) return;
+    if (typeof isSyncConflictLocked !== 'undefined' && isSyncConflictLocked) return;
+    if (typeof hasPendingCloudChanges === 'function' && hasPendingCloudChanges()) return;
+    if (typeof isTodayDailySyncDone === 'function' && !isTodayDailySyncDone()) {
+      if (typeof ensureDailySyncBeforeReady === 'function') {
+        await ensureDailySyncBeforeReady({ reason: 'tray_periodic_sync', silentIfFallbackAlreadyShown: true });
+      }
+      return;
+    }
+    let pullOk = true;
+    if (typeof autoPullFromCloud === 'function') {
+      pullOk = await autoPullFromCloud(false, 0, { silent: true });
+    }
+    if (!pullOk && typeof lastAutoPullOutcome !== 'undefined' && (lastAutoPullOutcome === 'offline' || lastAutoPullOutcome === 'network_error')) {
+      return;
+    }
+    if (typeof isDailySyncBlockedForNotifications === 'function' && isDailySyncBlockedForNotifications()) return;
+    if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
+    if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
+  }, 5 * 60 * 1000);
+
+  document.addEventListener('visibilitychange', async () => {
     if (document.visibilityState === 'visible') {
+      if (typeof isTodayDailySyncDone === 'function' && typeof isCloudSyncConfiguredForDailyGate === 'function'
+        && isCloudSyncConfiguredForDailyGate() && !isTodayDailySyncDone()
+        && typeof ensureDailySyncBeforeReady === 'function') {
+        ensureDailySyncBeforeReady({ reason: 'visibility' });
+        return;
+      }
+      if (typeof activeAutoPullPromise !== 'undefined' && activeAutoPullPromise) {
+        try { await activeAutoPullPromise; } catch (_) {}
+      }
+      if (typeof isDailySyncBlockedForNotifications === 'function' && isDailySyncBlockedForNotifications()) return;
       checkDueRecurringNotifications();
       if (typeof checkWeeklyReconcileNotification === 'function') {
         checkWeeklyReconcileNotification();
@@ -251,7 +376,23 @@ function renderAll(options = {}) {
     if (typeof renderTxTemplatesWidgets === 'function') renderTxTemplatesWidgets();
   }
 
-  lucide.createIcons();
+  const activeViewEl = document.getElementById('view-' + activeTab);
+  if (typeof lucide !== 'undefined' && typeof lucide.createIcons === 'function') {
+    if (forceAll) lucide.createIcons();
+    else if (activeViewEl) lucide.createIcons({ root: activeViewEl });
+    else lucide.createIcons();
+  }
+  if (typeof tabLastRenderedMeta !== 'undefined') {
+    const curEpoch = (typeof window !== 'undefined' && window.__ftDataEpoch) ? window.__ftDataEpoch : 0;
+    const curThemeKey = (typeof uiPrefs !== 'undefined' && uiPrefs?.darkMode) ? 'dark' : 'light';
+    if (forceAll) {
+      ['dashboard', 'transactions', 'analysis', 'budgets', 'trends', 'settings'].forEach(t => {
+        tabLastRenderedMeta[t] = { epoch: curEpoch, theme: curThemeKey };
+      });
+    } else {
+      tabLastRenderedMeta[activeTab] = { epoch: curEpoch, theme: curThemeKey };
+    }
+  }
   setupMoneyInputsForNumpad();
 }
 
@@ -307,7 +448,8 @@ function stepAnalysisYear(delta) {
 	  activeHighlightedHabitItem = null;
   const input = document.getElementById('analysis-year-picker');
   if (input) {
-    input.value = parseInt(input.value || curYear) + delta;
+    const curVal = parseInt(input.value || curYear, 10) || curYear;
+    input.value = Math.min(2100, Math.max(1900, curVal + delta));
     renderAnalysisView();
   }
 }
@@ -337,7 +479,7 @@ function openCalendarPicker(targetInputId, callback = null) {
 
   const inputVal = document.getElementById(targetInputId)?.value || `${curYear}-${curMonth}`;
   const parts = inputVal.split('-').map(Number);
-  const y = (!isNaN(parts[0]) && parts[0] > 1900) ? parts[0] : curYear;
+  const y = (!isNaN(parts[0]) && parts[0] >= 1900 && parts[0] <= 2100) ? parts[0] : curYear;
   const m = (!isNaN(parts[1]) && parts[1] >= 1 && parts[1] <= 12) ? parts[1] : parseInt(curMonth);
 
   const yearEl = document.getElementById('cal-picker-year');
@@ -350,7 +492,8 @@ function openCalendarPicker(targetInputId, callback = null) {
 function stepPickerYear(delta) {
   const yearEl = document.getElementById('cal-picker-year');
   if (yearEl) {
-    yearEl.value = parseInt(yearEl.value || curYear) + delta;
+    const baseYear = parseInt(yearEl.value || curYear, 10) || curYear;
+    yearEl.value = Math.min(2100, Math.max(1900, baseYear + delta));
     renderCalendarPickerGrid();
   }
 }
@@ -362,12 +505,13 @@ function renderCalendarPickerGrid(activeMonthIdx = -1) {
   const parts = curSelectedVal.split('-').map(Number);
   const curY = parts[0] || curYear;
   const curM = parts[1] || parseInt(curMonth);
-  const activeYear = parseInt(document.getElementById('cal-picker-year')?.value || curYear);
+  const parsedActiveYear = parseInt(document.getElementById('cal-picker-year')?.value || curYear, 10);
+  const activeYear = (!isNaN(parsedActiveYear) && parsedActiveYear >= 1900 && parsedActiveYear <= 2100) ? parsedActiveYear : curYear;
 
   grid.innerHTML = monthNamesID.map((name, idx) => {
     const isSelected = (activeYear === curY && (idx + 1) === curM);
     return `
-      <button onclick="selectPickerMonth(${idx})" class="p-2 text-xs font-semibold rounded-xl border text-center transition ${isSelected ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-emerald-50 hover:border-emerald-300'}">
+      <button type="button" onclick="selectPickerMonth(${idx})" class="p-2 text-xs font-semibold rounded-xl border text-center transition ${isSelected ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm' : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-emerald-50 hover:border-emerald-300'}">
         ${monthShortID[idx]}
       </button>
     `;
@@ -375,8 +519,9 @@ function renderCalendarPickerGrid(activeMonthIdx = -1) {
 }
 
 function selectPickerMonth(monthIndex) {
-  const year = document.getElementById('cal-picker-year')?.value || curYear;
-  const formatted = `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  const rawYear = parseInt(document.getElementById('cal-picker-year')?.value || curYear, 10);
+  const safeYear = (!isNaN(rawYear) && rawYear >= 1900 && rawYear <= 2100) ? rawYear : curYear;
+  const formatted = `${String(safeYear).padStart(4, '0')}-${String(monthIndex + 1).padStart(2, '0')}`;
   
   const input = document.getElementById(activeCalendarTargetInputId);
   if (input) {

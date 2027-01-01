@@ -197,7 +197,7 @@ function saveSavingsGoal(e) {
 
   const name = id ? nameRaw : toSmartTitleCase(nameRaw);
   const payload = {
-    id: id || ('goal-' + Date.now()),
+    id: id || (typeof generateUniqueTxId === 'function' ? generateUniqueTxId('goal') : ('goal-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6))),
     name,
     targetAmount,
     currentAmount: Math.max(0, currentAmount),
@@ -324,6 +324,7 @@ function saveGoalAction(e) {
     goal.currentAmount = Math.max(0, (parseFloat(goal.currentAmount) || 0) - amount);
   }
 
+  let budgetImpact = null;
   if (syncTx && accId) {
     const txType = actionType === 'deposit' ? 'expense' : 'income';
     const cat = ensureCategoryForSystemAction(
@@ -332,8 +333,9 @@ function saveGoalAction(e) {
       'periodic',
       goal.name
     );
-    transactions.unshift({
-      id: 'tx-' + Date.now(),
+    const nowTs = Date.now();
+    const newTx = {
+      id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId() : ('tx-' + nowTs + '-' + Math.random().toString(36).slice(2, 6)),
       type: txType,
       amount,
       adminFee: 0,
@@ -343,13 +345,22 @@ function saveGoalAction(e) {
       categoryId: cat.id,
       subcategory: goal.name,
       tags: ['TargetTabungan'],
-      note: `${actionType === 'deposit' ? 'Setor ke' : 'Tarik dari'} target: ${goal.name}`
-    });
+      note: `${actionType === 'deposit' ? 'Setor ke' : 'Tarik dari'} target: ${goal.name}`,
+      createdAt: nowTs,
+      updatedAt: new Date(nowTs).toISOString()
+    };
+    if (typeof evaluateTransactionBudgetImpact === 'function') {
+      budgetImpact = evaluateTransactionBudgetImpact(newTx, null);
+    }
+    transactions.unshift(newTx);
   }
 
   persistState(true);
   closeModal('goal-action-modal');
   renderAll();
+  if (budgetImpact && typeof dispatchBudgetNotifications === 'function') {
+    dispatchBudgetNotifications(budgetImpact);
+  }
   showAppToast(
     actionType === 'deposit' ? 'Setoran Target Berhasil' : 'Penarikan Target Berhasil',
     `${goal.name}: saldo target sekarang ${formatCurrency(goal.currentAmount)}.`,
@@ -631,7 +642,7 @@ function saveInvestmentAsset(e) {
     if (existingIdx !== -1) {
       if (valChanged || initChanged || histNote) {
         history[existingIdx] = {
-          id: history[existingIdx].id || ('invh-' + Date.now()),
+          id: history[existingIdx].id || (typeof generateUniqueTxId === 'function' ? generateUniqueTxId('invh') : ('invh-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6))),
           date: recordDate,
           value: safeCur,
           initialValue: safeInit,
@@ -640,7 +651,7 @@ function saveInvestmentAsset(e) {
       }
     } else {
       history.push({
-        id: 'invh-' + Date.now(),
+        id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId('invh') : ('invh-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
         date: recordDate,
         value: safeCur,
         initialValue: safeInit,
@@ -649,7 +660,7 @@ function saveInvestmentAsset(e) {
     }
   } else {
     history = [{
-      id: 'invh-' + Date.now(),
+      id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId('invh') : ('invh-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
       date: recordDate,
       value: safeCur,
       initialValue: safeInit,
@@ -659,7 +670,7 @@ function saveInvestmentAsset(e) {
   history.sort((a, b) => a.date.localeCompare(b.date));
 
   const item = {
-    id: id || ('inv-' + Date.now()),
+    id: id || (typeof generateUniqueTxId === 'function' ? generateUniqueTxId('inv') : ('inv-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6))),
     name: id ? nameRaw : toSmartTitleCase(nameRaw),
     assetType,
     initialValue: safeInit,
@@ -1286,6 +1297,13 @@ async function deleteTxTemplate(id) {
 }
 
 async function saveCurrentTxAsTemplate() {
+  if (typeof txComboSearchActive === 'object' && txComboSearchActive && typeof commitBestTxComboMatch === 'function') {
+    if (txComboSearchActive.category) commitBestTxComboMatch('category', false);
+    if (txComboSearchActive.subcategory) commitBestTxComboMatch('subcategory', false);
+  }
+  if (typeof commitAllActiveSplitCombos === 'function') commitAllActiveSplitCombos();
+  if (typeof commitTxTagInput === 'function') commitTxTagInput();
+
   const type = document.querySelector('input[name="tx-type"]:checked')?.value || 'expense';
   const amount = parseDotsNumber(document.getElementById('tx-amount')?.value);
   const accountId = document.getElementById('tx-account')?.value || accounts[0]?.id;
@@ -1315,7 +1333,7 @@ async function saveCurrentTxAsTemplate() {
   const cleanName = tplName.trim() || defaultTitle;
 
   txTemplates.unshift({
-    id: 'tpl-' + Date.now(),
+    id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId('tpl') : ('tpl-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
     name: toSmartTitleCase(cleanName),
     type,
     accountId,
@@ -1377,8 +1395,9 @@ function finalizeQuickTemplateSave(tpl, paramLines = []) {
     finalNote = cleanMain ? `${cleanMain}\n${paramLines.join('\n')}` : paramLines.join('\n');
   }
 
+  const nowTs = Date.now();
   const newTx = {
-    id: 'tx-' + Date.now(),
+    id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId() : ('tx-' + nowTs + '-' + Math.random().toString(36).slice(2, 6)),
     type: tpl.type,
     amount: parseFloat(tpl.amount) || 0,
     adminFee: tpl.type === 'transfer' ? (parseFloat(tpl.adminFee) || 0) : 0,
@@ -1388,8 +1407,16 @@ function finalizeQuickTemplateSave(tpl, paramLines = []) {
     categoryId: tpl.type === 'transfer' ? '' : tpl.categoryId,
     subcategory: tpl.type === 'transfer' ? '' : (tpl.subcategory || ''),
     tags: Array.isArray(tpl.tags) ? [...tpl.tags] : [],
-    note: finalNote
+    note: finalNote,
+    createdAt: nowTs,
+    updatedAt: new Date(nowTs).toISOString()
   };
+  if (newTx.type === 'transfer' && (!newTx.toAccountId || newTx.toAccountId === newTx.accountId)) {
+    if (typeof showAppAlert === 'function') {
+      showAppAlert('Template transfer tidak valid karena rekening asal dan tujuan sama.');
+    }
+    return;
+  }
   if (tpl.type !== 'transfer' && Array.isArray(tpl.splits) && tpl.splits.length >= 2) {
     newTx.splits = tpl.splits.map(s => ({ ...s }));
   }
@@ -1749,7 +1776,7 @@ function acceptTxTemplateSuggestion(idx) {
   }
 
   txTemplates.unshift({
-    id: 'tpl-' + Date.now(),
+    id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId('tpl') : ('tpl-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
     name: sug.title,
     type: sug.type,
     accountId: sug.accountId,
@@ -2141,7 +2168,7 @@ function acceptDismissedTemplateSuggestion(idx) {
     }
 
     txTemplates.unshift({
-      id: 'tpl-' + Date.now(),
+      id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId('tpl') : ('tpl-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
       name: sug.title,
       type: sug.type,
       accountId: resolvedAccId,
@@ -2644,14 +2671,18 @@ function executeReconcileAccount(e) {
     : (isMatched ? `Audit Saldo Sesuai (${acc.name})` : `Penyesuaian Saldo ${acc.name}`);
 
   let txId = null;
+  let budgetImpact = null;
   if (!isMatched) {
     const isIncome = diff > 0;
     const absAmount = Math.abs(diff);
     const txType = isIncome ? 'income' : 'expense';
     const cat = ensureCategoryForSystemAction('Penyesuaian Saldo', txType, 'dynamic', 'Rekonsiliasi');
-    txId = 'tx-' + Date.now();
+    const nowTs = Date.now();
+    txId = typeof generateUniqueTxId === 'function'
+      ? generateUniqueTxId()
+      : ('tx-' + nowTs + '-' + Math.random().toString(36).slice(2, 6));
 
-    transactions.unshift({
+    const recTx = {
       id: txId,
       type: txType,
       amount: absAmount,
@@ -2662,13 +2693,19 @@ function executeReconcileAccount(e) {
       categoryId: cat.id,
       subcategory: 'Rekonsiliasi',
       tags: ['Rekonsiliasi'],
-      note: finalReconcileNote
-    });
+      note: finalReconcileNote,
+      createdAt: nowTs,
+      updatedAt: new Date(nowTs).toISOString()
+    };
+    if (typeof evaluateTransactionBudgetImpact === 'function') {
+      budgetImpact = evaluateTransactionBudgetImpact(recTx, null);
+    }
+    transactions.unshift(recTx);
   }
 
   if (!Array.isArray(reconcileLogs)) reconcileLogs = [];
   reconcileLogs.unshift({
-    id: 'reclog-' + Date.now(),
+    id: 'reclog-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
     timestamp: new Date().toISOString(),
     date: getLocalDateStr(),
     accountId: acc.id,
@@ -2693,6 +2730,12 @@ function executeReconcileAccount(e) {
   persistState(true);
   closeModal('reconcile-account-modal');
   renderAll();
+  if (budgetImpact && typeof dispatchBudgetNotifications === 'function') {
+    dispatchBudgetNotifications(budgetImpact);
+  }
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.getActiveTrayMode?.() === 'balances') {
+    DesktopBridge.renderTrayBalancesPopup();
+  }
   showAppToast(
     isMatched ? 'Audit Saldo Tercatat' : 'Rekonsiliasi Saldo Berhasil',
     isMatched

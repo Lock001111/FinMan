@@ -851,8 +851,8 @@
             <span>Catatan (Opsional)</span>
             <span class="field-label-sub">Enter untuk langsung simpan</span>
           </label>
-          <input type="text" id="tx-note-input" class="text-input" placeholder="Misal: Kopi pagi / Grab" autocomplete="off" enterkeyhint="done"
-            onkeydown="handleNoteKeydown(event)" onbeforeinput="handleNoteBeforeInput(event)" />
+          <input type="text" id="tx-note-input" class="text-input" placeholder="Misal: Kopi pagi / Grab" autocomplete="off" autocapitalize="words" enterkeyhint="done"
+            onblur="formatQaNoteSmartTitleCase()" onkeydown="handleNoteKeydown(event)" onbeforeinput="handleNoteBeforeInput(event)" />
         </div>
 
         <!-- Tag Preview (if active template has extra tags) -->
@@ -1844,7 +1844,15 @@
       }
 
       if (detailEl) {
-        const cycleLabel = bill.cycleType === 'once' ? '1x Bayar' : (bill.cycleType === 'monthly' ? 'Bulanan' : (bill.cycleType || 'Rutin'));
+        const cycleLabel = bill.cycleType === 'once'
+          ? '1x Bayar'
+          : (bill.cycleType === 'yearly'
+            ? 'Tahunan'
+            : (bill.cycleType === 'monthly'
+              ? 'Bulanan'
+              : (bill.cycleType === 'days'
+                ? `Setiap ${bill.validityDays || 28} Hari`
+                : (bill.cycleType || 'Rutin'))));
         detailEl.textContent = `Nominal pas: Rp ${formatDots(bill.amount)} • Siklus: ${cycleLabel}${dueFormatted ? ' • ' + dueFormatted : ''}`;
       }
 
@@ -2128,6 +2136,54 @@
       updateQuickAddRecurringAndParams();
     }
 
+    // ==================== ENGINE SMART TITLE CASE (PARITAS APLIKASI UTAMA) ====================
+    const SMART_LOWERCASE_WORDS = new Set([
+      'di', 'ke', 'dari', 'dan', 'atau', 'yang', 'untuk', 'pada', 'dengan', 'tentang',
+      'oleh', 'sampai', 'hingga', 'karena', 'sebagai', 'dalam', 'atas', 'terhadap',
+      'bagi', 'per', 'pun', 'si', 'sang',
+      'a', 'an', 'the', 'and', 'but', 'or', 'for', 'nor', 'on', 'at', 'to', 'from',
+      'by', 'with', 'in', 'of', 'as', 'into', 'onto', 'off', 'via'
+    ]);
+
+    function toSmartTitleCase(str) {
+      if (!str || typeof str !== 'string') return '';
+      return str.split('\n').map(line => {
+        if (line.trimStart().startsWith('• ')) return line;
+        const words = line.split(/(\s+)/);
+        let isFirstWordInLine = true;
+        return words.map(token => {
+          if (/^\s+$/.test(token)) return token;
+          const match = token.match(/^([^a-zA-Z0-9]*)([a-zA-Z0-9'-]+)([^a-zA-Z0-9]*)$/);
+          if (!match) return token;
+          const leadingPunct = match[1];
+          const word = match[2];
+          const trailingPunct = match[3];
+          if (/^[A-Z0-9]{2,5}$/.test(word)) {
+            isFirstWordInLine = false;
+            return leadingPunct + word + trailingPunct;
+          }
+          const lowerWord = word.toLowerCase();
+          let formattedWord;
+          if (isFirstWordInLine) {
+            formattedWord = lowerWord.charAt(0).toUpperCase() + lowerWord.slice(1);
+            isFirstWordInLine = false;
+          } else if (SMART_LOWERCASE_WORDS.has(lowerWord)) {
+            formattedWord = lowerWord;
+          } else {
+            formattedWord = lowerWord.charAt(0).toUpperCase() + lowerWord.slice(1);
+          }
+          return leadingPunct + formattedWord + trailingPunct;
+        }).join('');
+      }).join('\n');
+    }
+
+    function formatQaNoteSmartTitleCase() {
+      const noteEl = document.getElementById('tx-note-input');
+      if (noteEl && noteEl.value.trim()) {
+        noteEl.value = toSmartTitleCase(noteEl.value);
+      }
+    }
+
     // ==================== SUBMIT & CLOSE ====================
     function handleNoteKeydown(e) {
       const isEnter = e && (e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.keyCode === 13);
@@ -2202,9 +2258,10 @@
       }
 
       const rawNote = (document.getElementById('tx-note-input')?.value || '').trim();
-      let finalNote = rawNote;
+      const formattedNote = rawNote ? toSmartTitleCase(rawNote) : '';
+      let finalNote = formattedNote;
       if (paramLines.length > 0) {
-        finalNote = rawNote ? `${rawNote}\n${paramLines.join('\n')}` : paramLines.join('\n');
+        finalNote = formattedNote ? `${formattedNote}\n${paramLines.join('\n')}` : paramLines.join('\n');
       }
 
       // Periksa apakah tagihan matching dipilih untuk dibayar
@@ -2224,12 +2281,14 @@
       });
 
       const now = new Date();
+      const nowMs = now.getTime();
+      const nowIso = now.toISOString();
       const dateStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
-      const uniqueId = Date.now();
+      const uniqueSuffix = nowMs + '-' + Math.random().toString(36).slice(2, 8);
 
       const txPayload = {
-        id: 'tx-wgt-' + uniqueId,
-        widgetTxId: 'wtx-' + uniqueId,
+        id: 'tx-wgt-' + uniqueSuffix,
+        widgetTxId: 'wtx-' + uniqueSuffix,
         type: currentType,
         amount: amt,
         adminFee: adminFee,
@@ -2243,6 +2302,8 @@
         subcategory: currentType === 'transfer' ? '' : selectedSubcategory,
         tags: mergedTags,
         note: finalNote,
+        createdAt: nowMs,
+        updatedAt: nowIso,
         payingRecurringBillId: payingBillId || null,
         payingRecurringBillName: payingBillName || null
       };

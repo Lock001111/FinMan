@@ -167,6 +167,10 @@ public class FinTrackTransactionsWidgetProvider extends AppWidgetProvider {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         views.setOnClickPendingIntent(R.id.widget_btn_quick_add, qaPi);
 
+        // Sync / disconnected / pending status banner
+        WidgetDataStore.applySyncStatusBanner(
+                context, views, appWidgetId, R.id.widget_sync_banner, R.id.widget_sync_banner_text, isDark, 17);
+
         mgr.updateAppWidget(appWidgetId, views);
         mgr.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_tx_list);
     }

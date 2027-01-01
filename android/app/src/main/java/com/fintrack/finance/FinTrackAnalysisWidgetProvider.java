@@ -110,9 +110,12 @@ public class FinTrackAnalysisWidgetProvider extends AppWidgetProvider {
 
         if (showAnalysis) {
             int clampedProgress = Math.max(0, Math.min(100, (int) Math.round(ratioPct)));
-            views.setProgressBar(R.id.prog_expense_ratio, 100, clampedProgress, false);
+            boolean isOverRatio = ratioPct > 85d;
+            views.setViewVisibility(R.id.prog_expense_ratio, isOverRatio ? View.GONE : View.VISIBLE);
+            views.setViewVisibility(R.id.prog_expense_ratio_rose, isOverRatio ? View.VISIBLE : View.GONE);
+            views.setProgressBar(isOverRatio ? R.id.prog_expense_ratio_rose : R.id.prog_expense_ratio, 100, clampedProgress, false);
             views.setTextViewText(R.id.val_ratio_pct, String.format(Locale.US, "%.0f%%", ratioPct));
-            views.setTextColor(R.id.val_ratio_pct, ratioPct > 85d ? 0xFFE11D48 : 0xFF059669);
+            views.setTextColor(R.id.val_ratio_pct, isOverRatio ? 0xFFE11D48 : 0xFF059669);
             views.setTextViewText(R.id.val_daily_avg, "Rata2/hari: " + WidgetDataStore.formatRupiah(dailyAvg, masked));
             views.setTextViewText(R.id.val_analysis_surplus,
                     (net >= 0 ? "Surplus: " : "Defisit: ") + WidgetDataStore.formatRupiah(net, masked));
@@ -154,7 +157,7 @@ public class FinTrackAnalysisWidgetProvider extends AppWidgetProvider {
                     JSONObject t = txs.optJSONObject(i);
                     if (t == null) continue;
                     if (sb.length() > 0) sb.append("\n");
-                    String label = !t.optString("note", "").isEmpty() ? t.optString("note") : t.optString("categoryName", "Transaksi");
+                    String label = WidgetDataStore.formatTxDisplayLabel(t);
                     sb.append(WidgetDataStore.formatShortDate(t.optString("date", "")))
                             .append(" • ").append(label).append(" (")
                             .append(WidgetDataStore.formatSignedRupiah(t.optString("type", "expense"), t.optDouble("amount", 0d), masked))
@@ -200,6 +203,10 @@ public class FinTrackAnalysisWidgetProvider extends AppWidgetProvider {
         PendingIntent qaPi = PendingIntent.getActivity(context, appWidgetId * 100 + 26, qaIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         views.setOnClickPendingIntent(R.id.widget_btn_quick_add, qaPi);
+
+        // Sync / disconnected / pending status banner
+        WidgetDataStore.applySyncStatusBanner(
+                context, views, appWidgetId, R.id.widget_sync_banner, R.id.widget_sync_banner_text, isDark, 27);
 
         mgr.updateAppWidget(appWidgetId, views);
     }

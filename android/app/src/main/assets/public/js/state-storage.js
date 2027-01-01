@@ -518,7 +518,9 @@ const allModalIds = [
   'investment-history-modal',
   'dismissed-tpl-suggestions-modal',
   'manual-book-modal',
-  'pwa-update-success-modal'
+  'pwa-update-success-modal',
+  'desktop-update-modal',
+  'changelog-modal'
 ];
 
 // Data Siklus Tagihan Berulang Berbasis Masa Berlaku Hari
@@ -593,10 +595,11 @@ function sanitizeState() {
     t.type = (t.type === 'income' || t.type === 'expense' || t.type === 'transfer') ? t.type : 'expense';
     if (!t.accountId || !accounts.some(a => a.id === t.accountId)) t.accountId = accounts[0].id;
     if (t.type === 'transfer') {
-      if (!t.toAccountId || !accounts.some(a => a.id === t.toAccountId)) {
+      if (!t.toAccountId || !accounts.some(a => a.id === t.toAccountId) || (accounts.length >= 2 && t.toAccountId === t.accountId)) {
         t.toAccountId = accounts.find(a => a.id !== t.accountId)?.id || accounts[0].id;
       }
       delete t.splits;
+      delete t.isSplit;
     } else {
       if (Array.isArray(t.splits) && t.splits.length > 0) {
         const fallbackTypeCatId = (categories.find(c => c.type === t.type) || categories[0]).id;
@@ -623,11 +626,14 @@ function sanitizeState() {
           t.categoryId = cleanSplits[0].categoryId;
           t.subcategory = cleanSplits[0].subcategory;
           delete t.splits;
+          delete t.isSplit;
         } else {
           delete t.splits;
+          delete t.isSplit;
         }
       } else {
         delete t.splits;
+        delete t.isSplit;
       }
       const matchedCat = t.categoryId ? categories.find(c => c.id === t.categoryId) : null;
       const sameTypeCat = categories.find(c => c.type === t.type);
@@ -1032,12 +1038,21 @@ function purgeExpiredDeletedTransactions() {
   const nowMs = Date.now();
   const maxAgeMs = TRASH_RETENTION_DAYS * 86400000;
   const prevLen = deletedTransactions.length;
+  const removedIds = [];
   deletedTransactions = deletedTransactions.filter(item => {
-    if (!item || !item.deletedAt) return false;
+    if (!item || !item.deletedAt) {
+      if (item && item.id) removedIds.push(item.id);
+      return false;
+    }
     const ms = Date.parse(item.deletedAt);
     if (isNaN(ms)) return true;
-    return (nowMs - ms) <= maxAgeMs;
+    const keep = (nowMs - ms) <= maxAgeMs;
+    if (!keep && item.id) removedIds.push(item.id);
+    return keep;
   });
+  if (removedIds.length > 0 && typeof cleanupExclusionsForDeletedTxIds === 'function') {
+    cleanupExclusionsForDeletedTxIds(removedIds);
+  }
   return prevLen - deletedTransactions.length;
 }
 
@@ -1192,6 +1207,18 @@ function closeModal(id, options = {}) {
     suppressNextPopstate = true;
     history.back();
   }
+  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.getActiveTrayMode === 'function') {
+    const tMode = DesktopBridge.getActiveTrayMode();
+    if (tMode === 'quick-add' && id === 'transaction-modal') {
+      setTimeout(() => DesktopBridge.closeCurrentWindow(), 80);
+    } else if (tMode === 'update' && id === 'desktop-update-modal') {
+      setTimeout(() => DesktopBridge.closeCurrentWindow(), 80);
+    } else if (tMode === 'balances' && id === 'reconcile-account-modal' && typeof DesktopBridge.renderTrayBalancesPopup === 'function') {
+      DesktopBridge.renderTrayBalancesPopup();
+    } else if (tMode === 'bills' && (id === 'transaction-modal' || id === 'recurring-bill-modal') && typeof DesktopBridge.renderTrayBillsPopup === 'function') {
+      DesktopBridge.renderTrayBillsPopup();
+    }
+  }
 }
 
 function closeAllOpenModals() {
@@ -1253,9 +1280,91 @@ document.addEventListener('click', (e) => {
   closeModal(target.id);
 });
 
+function getTopmostOpenModalId() {
+  const getModalZ = (el) => {
+    if (!el) return 0;
+    try {
+      const compZ = typeof window.getComputedStyle === 'function' ? parseInt(window.getComputedStyle(el).zIndex, 10) : NaN;
+      if (!isNaN(compZ)) return compZ;
+    } catch (_) {}
+    const cls = String(el.className || '');
+    const match = cls.match(/\bz-\[(\d+)\]|\bz-(\d+)\b/);
+    return match ? parseInt(match[1] || match[2], 10) : 50;
+  };
+
+  const openModalCandidates = allModalIds
+    .map((id, idx) => {
+      const el = document.getElementById(id);
+      if (!el || el.classList.contains('hidden')) return null;
+      return { id, idx, z: getModalZ(el) };
+    })
+    .filter(Boolean);
+
+  if (openModalCandidates.length === 0) return null;
+  openModalCandidates.sort((a, b) => (a.z - b.z) || (a.idx - b.idx));
+  return openModalCandidates[openModalCandidates.length - 1].id;
+}
+
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' || e.key === 'Esc') {
-    closeAllOpenModals();
+  if (e.defaultPrevented || (e.key !== 'Escape' && e.key !== 'Esc')) return;
+
+  const appDialogEl = document.getElementById('app-dialog-modal');
+  if (appDialogEl && !appDialogEl.classList.contains('hidden')) {
+    e.preventDefault();
+    const cancelBtn = document.getElementById('app-dialog-cancel');
+    const okBtn = document.getElementById('app-dialog-ok');
+    if (cancelBtn && !cancelBtn.classList.contains('hidden')) cancelBtn.click();
+    else if (okBtn) okBtn.click();
+    return;
+  }
+
+  const appLockOverlayEl = document.getElementById('app-lock-overlay');
+  if (appLockOverlayEl && !appLockOverlayEl.classList.contains('hidden')) {
+    e.preventDefault();
+    const resetModalEl = document.getElementById('applock-reset-modal');
+    if (resetModalEl && !resetModalEl.classList.contains('hidden')) {
+      closeModal('applock-reset-modal');
+    }
+    return;
+  }
+
+  const exitConfirmEl = document.getElementById('exit-confirm-modal');
+  if (exitConfirmEl && !exitConfirmEl.classList.contains('hidden')) {
+    e.preventDefault();
+    if (typeof closeExitConfirmModal === 'function') closeExitConfirmModal();
+    else exitConfirmEl.classList.add('hidden');
+    syncBackgroundScrollLock();
+    return;
+  }
+
+  const numpadEl = document.getElementById('global-inapp-numpad');
+  if (numpadEl && !numpadEl.classList.contains('hidden')) {
+    e.preventDefault();
+    if (typeof closeInAppNumpad === 'function') closeInAppNumpad(true);
+    return;
+  }
+
+  const tourOverlayEl = document.getElementById('ft-page-tour-overlay');
+  if (tourOverlayEl && !tourOverlayEl.classList.contains('hidden')) {
+    e.preventDefault();
+    if (typeof closePageTour === 'function') closePageTour();
+    else tourOverlayEl.classList.add('hidden');
+    syncBackgroundScrollLock();
+    return;
+  }
+
+  const topModalId = getTopmostOpenModalId();
+  if (topModalId) {
+    e.preventDefault();
+    closeModal(topModalId);
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+    return;
+  }
+
+  const mobMenu = document.getElementById('mobile-menu');
+  if (mobMenu && !mobMenu.classList.contains('hidden')) {
+    e.preventDefault();
+    closeMobileMenu();
   }
 });
 
@@ -1312,29 +1421,9 @@ window.addEventListener('popstate', (e) => {
     return;
   }
 
-  const getModalZ = (el) => {
-    if (!el) return 0;
-    try {
-      const compZ = typeof window.getComputedStyle === 'function' ? parseInt(window.getComputedStyle(el).zIndex, 10) : NaN;
-      if (!isNaN(compZ)) return compZ;
-    } catch (_) {}
-    const cls = String(el.className || '');
-    const match = cls.match(/\bz-\[(\d+)\]|\bz-(\d+)\b/);
-    return match ? parseInt(match[1] || match[2], 10) : 50;
-  };
-
-  const openModalCandidates = allModalIds
-    .map((id, idx) => {
-      const el = document.getElementById(id);
-      if (!el || el.classList.contains('hidden')) return null;
-      return { id, idx, z: getModalZ(el) };
-    })
-    .filter(Boolean);
-
-  if (openModalCandidates.length > 0) {
-    openModalCandidates.sort((a, b) => (a.z - b.z) || (a.idx - b.idx));
-    const topModal = openModalCandidates[openModalCandidates.length - 1];
-    closeModal(topModal.id, { skipHistoryBack: true });
+  const topModalId = getTopmostOpenModalId();
+  if (topModalId) {
+    closeModal(topModalId, { skipHistoryBack: true });
     if (typeof lucide !== 'undefined') lucide.createIcons();
     return;
   }
@@ -1463,35 +1552,122 @@ function updateDefaultTxPreferences(changedField = '') {
 }
 
 // --- REPOSITORY PERSISTENCE ---
+const lastPersistedJsonMap = new Map();
+let pendingSnapshotWriteTimer = null;
+
+const PERSISTED_STORAGE_KEYS = [
+  'vf_idr_accounts',
+  'vf_idr_categories',
+  'vf_idr_transactions',
+  'vf_idr_budgets',
+  'vf_budget_history',
+  'vf_backup_config',
+  'vf_nw_hidden',
+  'vf_bills_hidden',
+  'vf_dash_privacy',
+  'vf_tx_prefs',
+  'vf_fs_backup_config',
+  'vf_recurring_bills',
+  'vf_custom_parameters',
+  'vf_savings_goals',
+  'vf_tx_templates',
+  'vf_investment_assets',
+  'vf_deleted_transactions',
+  'vf_reconcile_logs',
+  'vf_tx_edit_logs',
+  'vf_settings_logs',
+  'vf_exclusion_config',
+  'vf_ui_prefs',
+  'vf_backup_snapshots'
+];
+
+function syncPersistedJsonCacheFromStorage(keys = null) {
+  const list = Array.isArray(keys) && keys.length > 0 ? keys : PERSISTED_STORAGE_KEYS;
+  for (let i = 0; i < list.length; i++) {
+    const key = list[i];
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === null) {
+        lastPersistedJsonMap.delete(key);
+      } else {
+        lastPersistedJsonMap.set(key, raw);
+      }
+    } catch (_) {}
+  }
+}
+
+function setLocalStorageIfChanged(key, value) {
+  const nextJson = JSON.stringify(value);
+  if (lastPersistedJsonMap.get(key) === nextJson) return false;
+  localStorage.setItem(key, nextJson);
+  lastPersistedJsonMap.set(key, nextJson);
+  return true;
+}
+
+function flushPendingSnapshotWrite() {
+  if (pendingSnapshotWriteTimer) {
+    clearTimeout(pendingSnapshotWriteTimer);
+    pendingSnapshotWriteTimer = null;
+  }
+  try {
+    setLocalStorageIfChanged('vf_backup_snapshots', backupSnapshots);
+  } catch (_) {}
+}
+
 function persistState(triggerAutoBackup = true) {
+  let primaryChanged = false;
   const savePrimaryData = () => {
-    localStorage.setItem('vf_idr_accounts', JSON.stringify(accounts));
-    localStorage.setItem('vf_idr_categories', JSON.stringify(categories));
-    localStorage.setItem('vf_idr_transactions', JSON.stringify(transactions));
-    localStorage.setItem('vf_idr_budgets', JSON.stringify(budgets));
-    localStorage.setItem('vf_budget_history', JSON.stringify(budgetHistory));
-    localStorage.setItem('vf_backup_config', JSON.stringify(backupConfig));
-    localStorage.setItem('vf_nw_hidden', JSON.stringify(isNetWorthHidden));
-    localStorage.setItem('vf_bills_hidden', JSON.stringify(isBillsHidden));
-    localStorage.setItem('vf_dash_privacy', JSON.stringify(dashPrivacy));
-    localStorage.setItem('vf_tx_prefs', JSON.stringify(txPreferences));
-    localStorage.setItem('vf_fs_backup_config', JSON.stringify(fsBackupConfig));
-    localStorage.setItem('vf_recurring_bills', JSON.stringify(recurringBills));
-    localStorage.setItem('vf_custom_parameters', JSON.stringify(customParameters));
-    localStorage.setItem('vf_savings_goals', JSON.stringify(savingsGoals));
-    localStorage.setItem('vf_tx_templates', JSON.stringify(txTemplates));
-    localStorage.setItem('vf_investment_assets', JSON.stringify(investmentAssets));
-    localStorage.setItem('vf_deleted_transactions', JSON.stringify(deletedTransactions));
-    localStorage.setItem('vf_reconcile_logs', JSON.stringify(reconcileLogs));
-    localStorage.setItem('vf_tx_edit_logs', JSON.stringify(txEditLogs));
-    localStorage.setItem('vf_settings_logs', JSON.stringify(settingsLogs));
-    localStorage.setItem('vf_exclusion_config', JSON.stringify(exclusionConfig));
-    localStorage.setItem('vf_ui_prefs', JSON.stringify(uiPrefs));
+    const entries = [
+      ['vf_idr_accounts', accounts],
+      ['vf_idr_categories', categories],
+      ['vf_idr_transactions', transactions],
+      ['vf_idr_budgets', budgets],
+      ['vf_budget_history', budgetHistory],
+      ['vf_backup_config', backupConfig],
+      ['vf_nw_hidden', isNetWorthHidden],
+      ['vf_bills_hidden', isBillsHidden],
+      ['vf_dash_privacy', dashPrivacy],
+      ['vf_tx_prefs', txPreferences],
+      ['vf_fs_backup_config', fsBackupConfig],
+      ['vf_recurring_bills', recurringBills],
+      ['vf_custom_parameters', customParameters],
+      ['vf_savings_goals', savingsGoals],
+      ['vf_tx_templates', txTemplates],
+      ['vf_investment_assets', investmentAssets],
+      ['vf_deleted_transactions', deletedTransactions],
+      ['vf_reconcile_logs', reconcileLogs],
+      ['vf_tx_edit_logs', txEditLogs],
+      ['vf_settings_logs', settingsLogs],
+      ['vf_exclusion_config', exclusionConfig],
+      ['vf_ui_prefs', uiPrefs]
+    ];
+    for (let i = 0; i < entries.length; i++) {
+      if (setLocalStorageIfChanged(entries[i][0], entries[i][1])) {
+        primaryChanged = true;
+      }
+    }
   };
 
   try {
     savePrimaryData();
-    localStorage.setItem('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+    // Defer heavy backupSnapshots flush slightly so UI updates immediately
+    if (pendingSnapshotWriteTimer) clearTimeout(pendingSnapshotWriteTimer);
+    pendingSnapshotWriteTimer = setTimeout(() => {
+      pendingSnapshotWriteTimer = null;
+      try {
+        setLocalStorageIfChanged('vf_backup_snapshots', backupSnapshots);
+      } catch (snapErr) {
+        console.warn('localStorage penuh saat menyimpan snapshot:', snapErr);
+        while (backupSnapshots.length > 0) {
+          backupSnapshots.pop();
+          try {
+            localStorage.setItem('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+            lastPersistedJsonMap.set('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+            break;
+          } catch (_) {}
+        }
+      }
+    }, 120);
   } catch (err) {
     // Jika kuota localStorage penuh karena snapshot menumpuk, pangkas snapshot lama agar data utama tetap tersimpan
     console.warn('localStorage penuh, memangkas snapshot lama:', err);
@@ -1499,12 +1675,13 @@ function persistState(triggerAutoBackup = true) {
       backupSnapshots.pop();
       try {
         savePrimaryData();
-        localStorage.setItem('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+        setLocalStorageIfChanged('vf_backup_snapshots', backupSnapshots);
         break;
       } catch (retryErr) {
         if (backupSnapshots.length === 0) {
           try {
             localStorage.removeItem('vf_backup_snapshots');
+            lastPersistedJsonMap.delete('vf_backup_snapshots');
             savePrimaryData();
           } catch (finalErr) {
             console.error('Gagal menyimpan ke localStorage:', finalErr);
@@ -1514,8 +1691,15 @@ function persistState(triggerAutoBackup = true) {
     }
   }
 
+  if (primaryChanged && typeof window !== 'undefined') {
+    window.__ftDataEpoch = (window.__ftDataEpoch || 0) + 1;
+  }
+
   if (typeof NativeBridge !== 'undefined') {
     NativeBridge.scheduleWidgetSync(400);
+  }
+  if (primaryChanged && typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.scheduleNotifyDataChanged === 'function') {
+    DesktopBridge.scheduleNotifyDataChanged(200);
   }
 
   if (triggerAutoBackup) {
@@ -1592,7 +1776,13 @@ function recordSettingsLog(section, action, label, changes = []) {
     if (settingsLogs.length > SETTINGS_LOG_LIMIT) {
       settingsLogs = settingsLogs.slice(0, SETTINGS_LOG_LIMIT);
     }
-    try { localStorage.setItem('vf_settings_logs', JSON.stringify(settingsLogs)); } catch (_) {}
+    try {
+      if (typeof setLocalStorageIfChanged === 'function') {
+        setLocalStorageIfChanged('vf_settings_logs', settingsLogs);
+      } else {
+        localStorage.setItem('vf_settings_logs', JSON.stringify(settingsLogs));
+      }
+    } catch (_) {}
     if (typeof updateSettingsLogBadge === 'function') updateSettingsLogBadge();
     return entry;
   } catch (_) {

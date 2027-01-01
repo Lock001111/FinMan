@@ -1289,7 +1289,7 @@ function renderSyncQueueLiveBox() {
 
   const details = getPendingCloudSyncQueueDetails();
   const sessionActive = isCloudAuthSessionActive();
-  const hasSavedToken = Boolean(gdriveAccessToken || localStorage.getItem('vf_gdrive_access_token'));
+  const hasSavedToken = Boolean(getStoredGdriveAccessToken());
   const tokenValid = isGdriveTokenValid(30000);
   const canSilentRefresh = isNativeSilentCloudAuth();
   const clientId = getGdriveClientId();
@@ -1560,6 +1560,18 @@ function setSyncBadge(status, customText = '') {
   const modalEl = document.getElementById('sync-badge-modal');
   if (modalEl && !modalEl.classList.contains('hidden')) {
     renderSyncQueueLiveBox();
+  }
+
+  if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime() && !isTrayPopupContext()) {
+    if (status === 'synced' && typeof DesktopBridge.clearDesktopCloudSyncFailureStreak === 'function') {
+      DesktopBridge.clearDesktopCloudSyncFailureStreak();
+    } else if (status === 'error' && typeof DesktopBridge.notifyDesktopCloudSyncIssueIfNeeded === 'function') {
+      if (['Sesi Berakhir', 'Perlu Login Ulang', 'Perlu Login'].includes(fullLabel)) {
+        DesktopBridge.notifyDesktopCloudSyncIssueIfNeeded('auth', fullLabel);
+      } else if (fullLabel === 'Gagal Auto-Pull' || /gagal/i.test(fullLabel)) {
+        DesktopBridge.notifyDesktopCloudSyncIssueIfNeeded('error', fullLabel);
+      }
+    }
   }
 }
 
@@ -1964,8 +1976,44 @@ function hasBrowserUserActivation() {
     : false;
 }
 
+function getStoredGdriveAccessToken() {
+  if (gdriveAccessToken) return gdriveAccessToken;
+  try {
+    const sessTok = sessionStorage.getItem('vf_gdrive_access_token');
+    if (sessTok) return sessTok;
+  } catch (_) {}
+  // One-time migration: pindahkan token lama dari localStorage ke sessionStorage lalu hapus dari disk
+  try {
+    const legacyTok = localStorage.getItem('vf_gdrive_access_token');
+    if (legacyTok) {
+      try { sessionStorage.setItem('vf_gdrive_access_token', legacyTok); } catch (_) {}
+      localStorage.removeItem('vf_gdrive_access_token');
+      return legacyTok;
+    }
+  } catch (_) {}
+  return null;
+}
+
+function setStoredGdriveAccessToken(token) {
+  gdriveAccessToken = token || null;
+  try {
+    if (gdriveAccessToken) {
+      sessionStorage.setItem('vf_gdrive_access_token', gdriveAccessToken);
+    } else {
+      sessionStorage.removeItem('vf_gdrive_access_token');
+    }
+  } catch (_) {}
+  try { localStorage.removeItem('vf_gdrive_access_token'); } catch (_) {}
+}
+
+function clearStoredGdriveAccessToken() {
+  gdriveAccessToken = null;
+  try { sessionStorage.removeItem('vf_gdrive_access_token'); } catch (_) {}
+  try { localStorage.removeItem('vf_gdrive_access_token'); } catch (_) {}
+}
+
 function isGdriveTokenValid(bufferMs = 60000) {
-  const savedToken = gdriveAccessToken || localStorage.getItem('vf_gdrive_access_token');
+  const savedToken = getStoredGdriveAccessToken();
   const tokenExpiresAt = parseInt(localStorage.getItem('vf_gdrive_token_expires') || '0', 10);
   return Boolean(savedToken && tokenExpiresAt && Date.now() < (tokenExpiresAt - bufferMs));
 }
@@ -2001,9 +2049,8 @@ function updateSyncBadgeForRefreshNeeded() {
 }
 
 function applyReceivedGdriveAccessToken(token, expiresInSec = 3300, nativeEmail = '') {
-  gdriveAccessToken = token;
+  setStoredGdriveAccessToken(token);
   const expSec = parseInt(expiresInSec, 10) || 3300;
-  localStorage.setItem('vf_gdrive_access_token', gdriveAccessToken);
   localStorage.setItem('vf_gdrive_token_expires', String(Date.now() + (expSec * 1000) - 30000));
   localStorage.removeItem('vf_gdrive_manual_logout');
   if (nativeEmail) {
@@ -2074,15 +2121,14 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
   const { allowBackgroundPopup = false, interactiveOnFail = false, fromUserGesture = false } = options;
   if (isTrayPopupContext()) return null;
   await ensureDesktopOAuthReadyIfTauri();
-  const savedToken = gdriveAccessToken || localStorage.getItem('vf_gdrive_access_token');
+  const savedToken = getStoredGdriveAccessToken();
 
   // Jika sudah melebihi batas idle sesi, tandai sesi berakhir tanpa menghapus Client ID / PIN / Email
   // Pengecualian: Windows Desktop Native OAuth dengan refresh token DPAPI tetap diperbarui diam-diam selama tidak logout manual.
   if (!isCloudAuthSessionActive()) {
     gdriveNeedsGestureRefresh = false;
     if (savedToken) {
-      gdriveAccessToken = null;
-      localStorage.removeItem('vf_gdrive_access_token');
+      clearStoredGdriveAccessToken();
       localStorage.removeItem('vf_gdrive_token_expires');
       localStorage.removeItem('vf_gdrive_session_last_active');
       updateGdriveStatusUI(false);
@@ -2137,8 +2183,7 @@ async function ensureValidGdriveToken(forceRefresh = false, options = {}) {
           return res.accessToken;
         }
         if (res && res.needsReauth) {
-          gdriveAccessToken = null;
-          localStorage.removeItem('vf_gdrive_access_token');
+          clearStoredGdriveAccessToken();
           localStorage.removeItem('vf_gdrive_token_expires');
           setSyncBadge('error', 'Perlu Login Ulang');
           updateGdriveStatusUI(false);
@@ -2309,7 +2354,7 @@ function loadGdrivePrefs() {
   setVal('gdrive-client-id', clientId);
   setVal('gdrive-encryption-pin', pin);
 
-  const savedToken = localStorage.getItem('vf_gdrive_access_token');
+  const savedToken = getStoredGdriveAccessToken();
   const sessionActive = isCloudAuthSessionActive();
   const desktopSilentReady = isDesktopNativeCloudAuth() && localStorage.getItem('vf_gdrive_manual_logout') !== 'true';
 
@@ -2406,9 +2451,8 @@ function initGdriveAuth(callback) {
           }
           return;
         }
-        gdriveAccessToken = tokenResponse.access_token;
+        setStoredGdriveAccessToken(tokenResponse.access_token);
         const expiresInSec = tokenResponse.expires_in ? parseInt(tokenResponse.expires_in, 10) : 3600;
-        localStorage.setItem('vf_gdrive_access_token', gdriveAccessToken);
         localStorage.setItem('vf_gdrive_token_expires', String(Date.now() + (expiresInSec * 1000) - 30000));
         localStorage.removeItem('vf_gdrive_manual_logout');
         gdriveNeedsGestureRefresh = false;
@@ -2474,9 +2518,8 @@ async function disconnectGdrive(showAlert = true) {
   } else if (prevTok && typeof google !== 'undefined') {
     try { google.accounts.oauth2.revoke(prevTok, () => {}); } catch (e) {}
   }
-  gdriveAccessToken = null;
+  clearStoredGdriveAccessToken();
   gdriveNeedsGestureRefresh = false;
-  localStorage.removeItem('vf_gdrive_access_token');
   localStorage.removeItem('vf_gdrive_token_expires');
   localStorage.removeItem('vf_gdrive_session_last_active');
   if (showAlert) {
@@ -2853,7 +2896,7 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}
   }
   if (!isCloudAuthSessionActive()) {
     lastAutoPullOutcome = 'no_session';
-    const hadToken = Boolean(localStorage.getItem('vf_gdrive_access_token'));
+    const hadToken = Boolean(getStoredGdriveAccessToken());
     setSyncBadge(hadToken ? 'error' : 'offline', hadToken ? 'Sesi Berakhir' : '');
     return false;
   }
@@ -2904,8 +2947,7 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}
         cloudFile = await findGdriveBackupFile(token);
       } catch (findErr) {
         if (findErr && findErr.status === 401 && retryCount === 0) {
-          gdriveAccessToken = null;
-          localStorage.removeItem('vf_gdrive_access_token');
+          clearStoredGdriveAccessToken();
           localStorage.removeItem('vf_gdrive_token_expires');
           isAutoPullInFlight = false;
           activeAutoPullPromise = null;
@@ -2940,8 +2982,7 @@ async function autoPullFromCloud(isInitial = false, retryCount = 0, options = {}
         if (!res.ok) {
           if (res.status === 401) {
             if (retryCount === 0) {
-              gdriveAccessToken = null;
-              localStorage.removeItem('vf_gdrive_access_token');
+              clearStoredGdriveAccessToken();
               localStorage.removeItem('vf_gdrive_token_expires');
               isAutoPullInFlight = false;
               activeAutoPullPromise = null;

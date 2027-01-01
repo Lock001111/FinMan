@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.view.View;
+import android.widget.RemoteViews;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.SimpleDateFormat;
@@ -27,6 +29,7 @@ public final class WidgetDataStore {
     private static final String KEY_CLOUD_PIN = "cloud_e2ee_pin";
     private static final String KEY_CLOUD_EMAIL = "cloud_owner_email";
     private static final String KEY_WIDGET_LAST_CLOUD_MOD = "widget_last_cloud_modified_at";
+    private static final String KEY_WIDGET_SYNC_STATE = "widget_sync_state";
     private static final String KEY_LAUNCH_TAB = "pending_launch_tab";
 
     private WidgetDataStore() {}
@@ -63,6 +66,7 @@ public final class WidgetDataStore {
                 .remove(KEY_CLOUD_PIN)
                 .remove(KEY_CLOUD_EMAIL)
                 .remove(KEY_WIDGET_LAST_CLOUD_MOD)
+                .remove(KEY_WIDGET_SYNC_STATE)
                 .apply();
     }
 
@@ -80,6 +84,15 @@ public final class WidgetDataStore {
 
     public static void setWidgetLastCloudModifiedAt(Context context, long ts) {
         getPrefs(context).edit().putLong(KEY_WIDGET_LAST_CLOUD_MOD, ts).apply();
+    }
+
+    public static String getSyncState(Context context) {
+        return getPrefs(context).getString(KEY_WIDGET_SYNC_STATE, "");
+    }
+
+    public static void setSyncState(Context context, String state) {
+        String safe = state != null ? state.trim() : "";
+        getPrefs(context).edit().putString(KEY_WIDGET_SYNC_STATE, safe).apply();
     }
 
     public static void setLaunchTab(Context context, String tab) {
@@ -608,15 +621,20 @@ public final class WidgetDataStore {
     }
 
     public static synchronized boolean hasPendingTransactionsForCloud(Context context) {
+        return getPendingCloudCount(context) > 0;
+    }
+
+    public static synchronized int getPendingCloudCount(Context context) {
         JSONArray cur = getPendingTransactions(context);
+        int count = 0;
         for (int i = 0; i < cur.length(); i++) {
             JSONObject obj = cur.optJSONObject(i);
             if (obj == null) continue;
             if (!obj.optBoolean("_cloudPushed", false)) {
-                return true;
+                count++;
             }
         }
-        return false;
+        return count;
     }
 
     /**
@@ -725,6 +743,89 @@ public final class WidgetDataStore {
             return String.format(Locale.US, "%02d %s", d, mLabel);
         } catch (Exception e) {
             return dateStr;
+        }
+    }
+
+    public static String formatTxDisplayLabel(JSONObject tx) {
+        if (tx == null) return "Transaksi";
+        String type = tx.optString("type", "expense");
+        String catName = tx.optString("categoryName", "transfer".equals(type) ? "Transfer" : "Transaksi");
+        String subcat = tx.optString("subcategory", "").trim();
+        String note = tx.optString("note", "").trim();
+        if (!note.isEmpty()) {
+            return note.split("\\r?\\n")[0].trim();
+        }
+        if ("transfer".equals(type)) {
+            String fromAcc = tx.optString("accountName", "").trim();
+            String toAcc = tx.optString("toAccountName", "").trim();
+            if (!fromAcc.isEmpty() || !toAcc.isEmpty()) {
+                return "Transfer: " + fromAcc + " → " + toAcc;
+            }
+            return "Transfer";
+        }
+        return subcat.isEmpty() ? catName : (catName + " • " + subcat);
+    }
+
+    public static void applySyncStatusBanner(
+            Context context,
+            RemoteViews views,
+            int appWidgetId,
+            int bannerId,
+            int textId,
+            boolean isDark,
+            int piOffset
+    ) {
+        if (views == null) return;
+        String state = getSyncState(context);
+        int pendingCount = getPendingCloudCount(context);
+
+        boolean isError = "need_login".equals(state) || "error".equals(state);
+        boolean isWarn = "need_pin".equals(state) || "no_network".equals(state) || (!isError && pendingCount > 0);
+        if (!isError && !isWarn) {
+            views.setViewVisibility(bannerId, View.GONE);
+            return;
+        }
+
+        String msg;
+        boolean openSettings = false;
+        if ("need_login".equals(state)) {
+            msg = "Login Google terputus • Ketuk untuk login";
+            openSettings = true;
+        } else if ("error".equals(state)) {
+            msg = pendingCount > 0
+                    ? ("Sinkronisasi gagal • " + pendingCount + " transaksi tertunda")
+                    : "Sinkronisasi gagal • Ketuk untuk coba lagi";
+        } else if ("need_pin".equals(state)) {
+            msg = "PIN enkripsi Drive belum diatur • Ketuk untuk atur";
+            openSettings = true;
+        } else if ("no_network".equals(state)) {
+            msg = pendingCount > 0
+                    ? ("Offline • " + pendingCount + " transaksi menunggu sinkron")
+                    : "Offline • Menampilkan data lokal terakhir";
+        } else {
+            msg = pendingCount + " transaksi menunggu sinkron Cloud";
+        }
+
+        int bgRes;
+        int textColor;
+        if (isError) {
+            bgRes = isDark ? R.drawable.widget_status_banner_err_dark : R.drawable.widget_status_banner_err_light;
+            textColor = isDark ? 0xFFFECDD3 : 0xFF9F1239;
+        } else {
+            bgRes = isDark ? R.drawable.widget_status_banner_warn_dark : R.drawable.widget_status_banner_warn_light;
+            textColor = isDark ? 0xFFFDE68A : 0xFF92400E;
+        }
+
+        views.setViewVisibility(bannerId, View.VISIBLE);
+        views.setInt(bannerId, "setBackgroundResource", bgRes);
+        views.setTextViewText(textId, msg);
+        views.setTextColor(textId, textColor);
+        if (openSettings) {
+            views.setOnClickPendingIntent(bannerId,
+                    FinTrackSummaryWidgetProvider.createTabIntent(context, appWidgetId, piOffset, "settings"));
+        } else {
+            views.setOnClickPendingIntent(bannerId,
+                    FinTrackSummaryWidgetProvider.createCloudSyncIntent(context, appWidgetId, piOffset));
         }
     }
 

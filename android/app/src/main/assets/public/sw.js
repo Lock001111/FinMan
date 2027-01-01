@@ -1,5 +1,6 @@
 // UBAH NOMOR VERSI INI SETIAP KALI ANDA MEMPERBARUI KODE UNTUK MEMICU NOTIFIKASI UPDATE
-const APP_VERSION = 'v1.5.9';
+const APP_VERSION = 'v1.5.13';
+const ASSET_VERSION = APP_VERSION.replace(/^v/i, '');
 const CACHE_NAME = `fintrack-${APP_VERSION}`;
 
 // DAFTAR LENGKAP BERKAS INTI & PUSTAKA CDN YANG DIKUNCI KE PENYIMPANAN OFFLINE
@@ -11,30 +12,32 @@ const ASSETS_TO_CACHE = [
   './icon-192.png',
   './icon-512.png',
   './badge-96.png',
-  // Modul JavaScript Aplikasi
-  './js/core-helpers.js',
-  './js/exclusions.js',
-  './js/state-storage.js',
-  './js/dashboard.js',
-  './js/transactions.js',
-  './js/analysis.js',
-  './js/import-export.js',
-  './js/budgets.js',
-  './js/trends.js',
-  './js/settings-accounts.js',
-  './js/reminders.js',
-  './js/custom-params.js',
-  './js/goals-assets.js',
-  './js/backup-restore.js',
-  './js/navigation-ui.js',
-  './js/cloud-sync.js',
-  './js/applock-fs.js',
-  './js/pwa-numpad.js',
-  './js/manual-diagrams.js',
-  './js/manual-tour.js',
-  './js/manual-book.js',
-  './js/native-bridge.js',
-  './js/app-init.js',
+  // Modul JavaScript Aplikasi (disinkronkan dengan query string ?v= di index.html)
+  `./js/core-helpers.js?v=${ASSET_VERSION}`,
+  `./js/exclusions.js?v=${ASSET_VERSION}`,
+  `./js/state-storage.js?v=${ASSET_VERSION}`,
+  `./js/dashboard.js?v=${ASSET_VERSION}`,
+  `./js/transactions.js?v=${ASSET_VERSION}`,
+  `./js/analysis.js?v=${ASSET_VERSION}`,
+  `./js/import-export.js?v=${ASSET_VERSION}`,
+  `./js/budgets.js?v=${ASSET_VERSION}`,
+  `./js/trends.js?v=${ASSET_VERSION}`,
+  `./js/settings-accounts.js?v=${ASSET_VERSION}`,
+  `./js/reminders.js?v=${ASSET_VERSION}`,
+  `./js/custom-params.js?v=${ASSET_VERSION}`,
+  `./js/goals-assets.js?v=${ASSET_VERSION}`,
+  `./js/backup-restore.js?v=${ASSET_VERSION}`,
+  `./js/navigation-ui.js?v=${ASSET_VERSION}`,
+  `./js/cloud-sync.js?v=${ASSET_VERSION}`,
+  `./js/applock-fs.js?v=${ASSET_VERSION}`,
+  `./js/desktop-bridge.js?v=${ASSET_VERSION}`,
+  `./js/pwa-numpad.js?v=${ASSET_VERSION}`,
+  `./js/manual-diagrams.js?v=${ASSET_VERSION}`,
+  `./js/manual-tour.js?v=${ASSET_VERSION}`,
+  `./js/manual-book.js?v=${ASSET_VERSION}`,
+  `./js/changelog.js?v=${ASSET_VERSION}`,
+  `./js/native-bridge.js?v=${ASSET_VERSION}`,
+  `./js/app-init.js?v=${ASSET_VERSION}`,
   // Pustaka Tampilan & Desain
   'https://cdn.tailwindcss.com',
   // Mesin Grafik & Tren

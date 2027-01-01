@@ -90,14 +90,7 @@ public class FinTrackTxWidgetService extends RemoteViewsService {
             String subcat = tx.optString("subcategory", "");
             String note = tx.optString("note", "");
 
-            String title = !note.trim().isEmpty()
-                    ? note.split("\\r?\\n")[0]
-                    : (subcat.isEmpty() ? catName : (catName + " • " + subcat));
-            if ("transfer".equals(type) && note.trim().isEmpty()) {
-                String fromAcc = tx.optString("accountName", "");
-                String toAcc = tx.optString("toAccountName", "");
-                title = "Transfer: " + fromAcc + " → " + toAcc;
-            }
+            String title = WidgetDataStore.formatTxDisplayLabel(tx);
 
             String dateShort = WidgetDataStore.formatShortDate(tx.optString("date", ""));
             String accName = tx.optString("accountName", "");

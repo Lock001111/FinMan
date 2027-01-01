@@ -9,6 +9,13 @@ function getLocalDateStr(dateInput = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
+let __ftUniqueIdSeq = 0;
+
+function generateUniqueTxId(prefix = 'tx') {
+  __ftUniqueIdSeq = (__ftUniqueIdSeq + 1) % 1000000;
+  return `${prefix}-${Date.now()}-${__ftUniqueIdSeq.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
 function parseLocalDate(dateStr) {
   if (!dateStr || typeof dateStr !== 'string') {
     const d = new Date();
@@ -885,10 +892,13 @@ function positionSearchableSelectDropdown(selectId) {
   const inp = document.getElementById(`${selectId}-search`);
   if (!dd || !inp) return;
 
-  const inpRect = inp.getBoundingClientRect();
   const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-  let clipTop = 8;
-  let clipBottom = (typeof window !== 'undefined' ? window.innerHeight : 800) - (isMobile ? 74 : 12);
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  const vvTop = vv ? Math.max(0, vv.offsetTop || 0) : 0;
+  const vvBottom = vv ? ((vv.offsetTop || 0) + vv.height) : (typeof window !== 'undefined' ? window.innerHeight : 800);
+  const kbOpen = typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('ft-kb-open');
+  let clipTop = vvTop + 8;
+  let clipBottom = vvBottom - (isMobile && !kbOpen ? 74 : 10);
 
   let parent = inp.parentElement;
   while (parent && parent !== document.body && parent !== document.documentElement) {
@@ -902,6 +912,14 @@ function positionSearchableSelectDropdown(selectId) {
     parent = parent.parentElement;
   }
 
+  let inpRect = inp.getBoundingClientRect();
+  if (isMobile && inp.closest && inp.closest('[id$="-modal"]:not(.hidden)') && typeof ensureElementVisibleInModal === 'function') {
+    if (inpRect.top < clipTop + 8 || inpRect.bottom > clipBottom - 8) {
+      ensureElementVisibleInModal(inp, 'center');
+      inpRect = inp.getBoundingClientRect();
+    }
+  }
+
   const spaceBelow = Math.max(0, clipBottom - inpRect.bottom - 4);
   const spaceAbove = Math.max(0, inpRect.top - clipTop - 4);
   const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
@@ -909,11 +927,21 @@ function positionSearchableSelectDropdown(selectId) {
   dd.classList.remove('top-full', 'mt-1', 'bottom-full', 'mb-1');
   if (openUpward) {
     dd.classList.add('bottom-full', 'mb-1');
-    dd.style.maxHeight = `${Math.max(100, Math.min(192, Math.floor(spaceAbove)))}px`;
+    dd.style.maxHeight = `${Math.max(88, Math.min(192, Math.floor(spaceAbove)))}px`;
   } else {
     dd.classList.add('top-full', 'mt-1');
-    dd.style.maxHeight = `${Math.max(100, Math.min(192, Math.floor(spaceBelow)))}px`;
+    dd.style.maxHeight = `${Math.max(88, Math.min(192, Math.floor(spaceBelow)))}px`;
   }
+}
+
+function repositionAllOpenSearchableSelectDropdowns() {
+  if (typeof SEARCHABLE_SELECT_IDS === 'undefined' || !Array.isArray(SEARCHABLE_SELECT_IDS)) return;
+  SEARCHABLE_SELECT_IDS.forEach(selectId => {
+    const dd = document.getElementById(`${selectId}-dropdown`);
+    if (dd && !dd.classList.contains('hidden')) {
+      positionSearchableSelectDropdown(selectId);
+    }
+  });
 }
 
 function closeSearchableSelectDropdown(selectId, restoreDisplay = true) {
@@ -1698,4 +1726,134 @@ function parseFlexibleDate(raw) {
   return '';
 }
 
+// ==================== SHARED CHART.JS TREND LEGEND FOCUS MODE (SOLO / MULTI-SELECT) ====================
+function handleFocusTrendLegendClick(e, legendItem, legend) {
+  const chart = legend && legend.chart ? legend.chart : null;
+  if (!chart || !chart.data || !Array.isArray(chart.data.datasets)) return;
+
+  const index = legendItem ? legendItem.datasetIndex : -1;
+  const total = chart.data.datasets.length;
+  if (index < 0 || index >= total || total <= 1) return;
+
+  let visibleCount = 0;
+  for (let i = 0; i < total; i++) {
+    if (chart.isDatasetVisible(i)) visibleCount++;
+  }
+
+  if (visibleCount === total) {
+    // Klik pertama saat semua seri tampil: mode solo hanya untuk seri yang diklik
+    for (let i = 0; i < total; i++) {
+      chart.setDatasetVisibility(i, i === index);
+    }
+  } else {
+    // Mode fokus/multi-pilih: toggle seri yang diklik
+    const isVisible = chart.isDatasetVisible(index);
+    chart.setDatasetVisibility(index, !isVisible);
+
+    // Jika semua seri menjadi tersembunyi/tercoret, reset kembali tampilkan semua
+    let remainingVisible = 0;
+    for (let i = 0; i < total; i++) {
+      if (chart.isDatasetVisible(i)) remainingVisible++;
+    }
+    if (remainingVisible === 0) {
+      for (let i = 0; i < total; i++) {
+        chart.setDatasetVisibility(i, true);
+      }
+    }
+  }
+
+  chart.update();
+}
+
+function handleFocusTrendLegendHover(e, legendItem, legend) {
+  if (legend?.chart?.canvas) {
+    legend.chart.canvas.style.cursor = 'pointer';
+  }
+}
+
+function handleFocusTrendLegendLeave(e, legendItem, legend) {
+  if (legend?.chart?.canvas) {
+    legend.chart.canvas.style.cursor = 'default';
+  }
+}
+
+// ==================== DETEKSI PERANGKAT / PLATFORM AKTIF ====================
+function getFinTrackRuntimeProfile() {
+  const isAndroid = (typeof NativeBridge !== 'undefined'
+    && typeof NativeBridge.isAndroidNative === 'function'
+    && NativeBridge.isAndroidNative());
+  const isWindows = !isAndroid && (
+    (typeof DesktopBridge !== 'undefined'
+      && typeof DesktopBridge.isTauriDesktopRuntime === 'function'
+      && DesktopBridge.isTauriDesktopRuntime())
+    || (typeof isTauriDesktopRuntime === 'function' && isTauriDesktopRuntime())
+  );
+  const isWeb = !isAndroid && !isWindows;
+
+  const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
+  const platformStr = typeof navigator !== 'undefined' ? String(navigator.platform || '') : '';
+  const isStandalonePwa = typeof window !== 'undefined' && Boolean(
+    (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches)
+    || window.navigator?.standalone === true
+  );
+  const supportsFsPicker = isAndroid || (typeof window !== 'undefined' && 'showSaveFilePicker' in window);
+
+  let hostOsHint = '';
+  if (/android/i.test(ua)) hostOsHint = 'Android';
+  else if (/win/i.test(platformStr) || /windows/i.test(ua)) hostOsHint = 'Windows';
+  else if (/mac/i.test(platformStr) || /macintosh|mac os/i.test(ua)) hostOsHint = 'macOS';
+  else if (/iphone|ipad|ipod/i.test(ua)) hostOsHint = 'iOS';
+  else if (/linux/i.test(platformStr) || /linux/i.test(ua)) hostOsHint = 'Linux';
+
+  if (isAndroid) {
+    return {
+      platform: 'android',
+      label: 'Aplikasi Android (APK)',
+      shortLabel: 'Android APK',
+      badgeTone: 'emerald',
+      icon: 'smartphone',
+      detail: 'Notifikasi native, widget layar utama, dan pembaruan APK GitHub aktif untuk perangkat ini.',
+      isAndroid: true,
+      isWindows: false,
+      isWeb: false,
+      isStandalonePwa: false,
+      supportsFsPicker: true,
+      hostOsHint: 'Android'
+    };
+  }
+
+  if (isWindows) {
+    return {
+      platform: 'windows',
+      label: 'Aplikasi Windows Desktop',
+      shortLabel: 'Windows Desktop',
+      badgeTone: 'sky',
+      icon: 'monitor',
+      detail: 'System Tray, autostart, toast Windows, OAuth DPAPI, dan pembaruan installer (.exe/.msi) aktif untuk perangkat ini.',
+      isAndroid: false,
+      isWindows: true,
+      isWeb: false,
+      isStandalonePwa: false,
+      supportsFsPicker,
+      hostOsHint: 'Windows'
+    };
+  }
+
+  return {
+    platform: 'web',
+    label: isStandalonePwa
+      ? `Web App / PWA Terpasang${hostOsHint ? ` (${hostOsHint})` : ''}`
+      : `Web App / Browser${hostOsHint ? ` (${hostOsHint})` : ''}`,
+    shortLabel: isStandalonePwa ? 'PWA Terpasang' : 'Web Browser',
+    badgeTone: 'indigo',
+    icon: 'globe',
+    detail: 'Pembaruan otomatis memakai Web App / Service Worker; tombol khusus Android APK & Windows Desktop dinonaktifkan.',
+    isAndroid: false,
+    isWindows: false,
+    isWeb: true,
+    isStandalonePwa,
+    supportsFsPicker,
+    hostOsHint
+  };
+}
 

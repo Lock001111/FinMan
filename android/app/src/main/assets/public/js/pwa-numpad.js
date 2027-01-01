@@ -1,7 +1,7 @@
 // ==================== PWA Install/Update Engine, Lifecycle Sync & Mobile In-App Numpad ====================
 
 // ==================== PWA INSTALLATION & UPDATE ENGINE ====================
-const APP_VERSION = 'v1.5.9';
+const APP_VERSION = 'v1.5.13';
 
 let deferredInstallPrompt = null;
 let pwaWaitingWorker = null;
@@ -135,8 +135,9 @@ function safeSwUpdate(reg) {
 }
 
 const isRunningNativeAndroid = () => (typeof NativeBridge !== 'undefined' && typeof NativeBridge.isAndroidNative === 'function' && NativeBridge.isAndroidNative());
+const isRunningTauriDesktop = () => (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime());
 
-if ('serviceWorker' in navigator && !isRunningNativeAndroid()) {
+if ('serviceWorker' in navigator && !isRunningNativeAndroid() && !isRunningTauriDesktop()) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((registration) => {
       fetchAppVersionFromSW();
@@ -307,9 +308,36 @@ async function fetchAppVersionFromSW(options = {}) {
   // 1. Tampilkan versi yang SAH terpasang saat ini (otomatis selaras jika kode aktif sudah lebih baru)
   const installedVer = getEffectiveInstalledVersion();
   setText('app-installed-version', installedVer);
+  setText('android-version-label', installedVer);
 
   // Di APK Android Native tidak memakai sw.js web; pembaruan APK dicek via GitHub Releases
   if (isRunningNativeAndroid()) {
+    try {
+      if (typeof NativeBridge !== 'undefined' && typeof NativeBridge.resolveInstalledAndroidVersion === 'function') {
+        const nativeVer = await NativeBridge.resolveInstalledAndroidVersion();
+        if (nativeVer) {
+          setText('app-installed-version', nativeVer);
+          setText('android-version-label', nativeVer);
+          return nativeVer;
+        }
+      }
+    } catch (_) {}
+    return installedVer;
+  }
+
+  // Di Windows Desktop (Tauri) tidak memakai sw.js web; pembaruan installer (.exe/.msi) dicek via GitHub Releases
+  if (isRunningTauriDesktop()) {
+    try {
+      if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.getDesktopInfo === 'function') {
+        const dInfo = await DesktopBridge.getDesktopInfo();
+        const dVer = dInfo?.version ? `v${String(dInfo.version).replace(/^v/i, '')}` : '';
+        if (dVer) {
+          setText('app-installed-version', dVer);
+          setText('desktop-version-label', dVer);
+          return dVer;
+        }
+      }
+    } catch (_) {}
     return installedVer;
   }
 
@@ -410,20 +438,42 @@ async function confirmExitApp() {
   }, 100);
 }
 
+function isDesktopTrayPopupWindow() {
+  try {
+    return Boolean(
+      typeof DesktopBridge !== 'undefined'
+      && typeof DesktopBridge.getTrayPopupMode === 'function'
+      && DesktopBridge.getTrayPopupMode()
+    );
+  } catch (_) {
+    return false;
+  }
+}
+
 // Pemicu saat aplikasi diminimalkan / layar dimatikan / tab dibuka kembali (HP & PC)
-document.addEventListener('visibilitychange', () => {
+document.addEventListener('visibilitychange', async () => {
+  if (isDesktopTrayPopupWindow()) return;
   if (document.visibilityState === 'hidden') {
     // Saat aplikasi ditinggalkan/ditutup ke latar belakang: langsung unggah jika ada pending
     flushPendingCloudPush();
   } else if (document.visibilityState === 'visible') {
-    // Saat aplikasi dibuka kembali: langsung periksa data baru, notifikasi, & pembaruan versi PWA
+    // Saat aplikasi dibuka kembali: jika sinkronisasi wajib hari ini belum selesai, jalankan gerbang terlebih dahulu
+    const needsDailyGate = (typeof isCloudSyncConfiguredForDailyGate === 'function'
+      && isCloudSyncConfiguredForDailyGate()
+      && typeof isTodayDailySyncDone === 'function'
+      && !isTodayDailySyncDone()
+      && typeof ensureDailySyncBeforeReady === 'function');
+    if (needsDailyGate) {
+      ensureDailySyncBeforeReady({ reason: 'visibility' });
+      return;
+    }
     if (navigator.onLine) {
       if (typeof handleAppReturnCloudSync === 'function') {
-        handleAppReturnCloudSync('visibility');
-      } else if (isGdriveSessionActive()) {
-        autoPullFromCloud();
+        try { await handleAppReturnCloudSync('visibility'); } catch (_) {}
+      } else if (typeof isCloudAuthSessionActive === 'function' ? isCloudAuthSessionActive() : isGdriveSessionActive()) {
+        try { await autoPullFromCloud(); } catch (_) {}
       }
-      if (!isRunningNativeAndroid()) {
+      if (!isRunningNativeAndroid() && !isRunningTauriDesktop()) {
         const nowMs = Date.now();
         if (nowMs - lastSwVersionCheckAt > 60 * 1000) {
           lastSwVersionCheckAt = nowMs;
@@ -437,7 +487,8 @@ document.addEventListener('visibilitychange', () => {
         }
       }
     }
-    if (typeof checkDueRecurringNotifications === 'function') {
+    if (typeof checkDueRecurringNotifications === 'function'
+      && (typeof isDailySyncBlockedForNotifications !== 'function' || !isDailySyncBlockedForNotifications())) {
       checkDueRecurringNotifications();
     }
   }
@@ -445,20 +496,27 @@ document.addEventListener('visibilitychange', () => {
 
 // Pemicu saat jendela browser ditutup (PC/HP) atau tab dibekukan
 window.addEventListener('pagehide', () => {
+  if (isDesktopTrayPopupWindow()) return;
+  if (typeof flushPendingSnapshotWrite === 'function') flushPendingSnapshotWrite();
   flushPendingCloudPush();
 });
 
 window.addEventListener('beforeunload', () => {
+  if (isDesktopTrayPopupWindow()) return;
+  if (typeof flushPendingSnapshotWrite === 'function') flushPendingSnapshotWrite();
   flushPendingCloudPush();
 });
 
 document.addEventListener('freeze', () => {
+  if (isDesktopTrayPopupWindow()) return;
   flushPendingCloudPush();
 });
 
 // Pengecekan rutin otomatis setiap 10 menit saat aplikasi sedang aktif menyala
 setInterval(() => {
-  if (navigator.onLine && isGdriveSessionActive()) {
+  if (isDesktopTrayPopupWindow()) return;
+  const sessionOk = typeof isCloudAuthSessionActive === 'function' ? isCloudAuthSessionActive() : isGdriveSessionActive();
+  if (navigator.onLine && sessionOk) {
     autoPullFromCloud();
   }
 }, 10 * 60 * 1000);
@@ -468,6 +526,11 @@ let activeNumpadTarget = null;
 let isNumpadHistoryPushed = false;
 
 function isMobileDevice() {
+  try {
+    if (typeof isTauriDesktopRuntime === 'function' && isTauriDesktopRuntime()) return false;
+    if (typeof DesktopBridge !== 'undefined' && typeof DesktopBridge.isTauriDesktopRuntime === 'function' && DesktopBridge.isTauriDesktopRuntime()) return false;
+    if (typeof document !== 'undefined' && document.documentElement && document.documentElement.classList.contains('ft-desktop-tauri')) return false;
+  } catch (_) {}
   return window.innerWidth < 768;
 }
 
@@ -584,19 +647,58 @@ function getSoftKeyboardOverlayInset() {
   return diff > 60 ? diff : 0;
 }
 
-function isAnySoftInputFocusedInModal() {
+let ftBaselineViewportHeight = 0;
+let ftLastViewportWidth = 0;
+
+function isAnySoftInputFocused() {
   const active = document.activeElement;
   if (!active || !isMobileDevice()) return false;
   const tag = String(active.tagName || '').toUpperCase();
   if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return false;
-  if (active.readOnly || active.getAttribute('inputmode') === 'none') return false;
-  return Boolean(active.closest && active.closest('[id$="-modal"]:not(.hidden)'));
+  if (tag === 'INPUT') {
+    const t = String(active.type || 'text').toLowerCase();
+    if (['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'hidden'].includes(t)) return false;
+  }
+  if (active.readOnly || active.disabled || active.getAttribute('inputmode') === 'none') return false;
+  return true;
+}
+
+function isAnySoftInputFocusedInModal() {
+  if (!isAnySoftInputFocused()) return false;
+  const active = document.activeElement;
+  return Boolean(active && active.closest && active.closest('[id$="-modal"]:not(.hidden)'));
+}
+
+let ftKeyboardFocusoutTimer = null;
+
+function findModalScrollParent(el) {
+  if (!el) return null;
+  const modal = el.closest && el.closest('[id$="-modal"]:not(.hidden)');
+  if (!modal) return null;
+  let cur = el.parentElement;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    if (cur === modal) break;
+    const cs = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+      ? window.getComputedStyle(cur)
+      : null;
+    const ovY = cs ? (cs.overflowY || cs.overflow || '') : '';
+    const isScrollableStyle = /(auto|scroll)/.test(ovY);
+    if (isScrollableStyle && cur.scrollHeight > cur.clientHeight + 2) {
+      return cur;
+    }
+    if (cur.classList && (cur.classList.contains('overflow-y-auto') || cur.classList.contains('overflow-auto'))) {
+      if (cur.scrollHeight > cur.clientHeight + 2) return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return el.closest && el.closest('[id$="-modal"] .overflow-y-auto, [id$="-modal"] .overflow-auto');
 }
 
 function syncViewportKeyboardInset() {
   const root = document.documentElement;
   if (!root) return;
   if (!isMobileDevice()) {
+    root.style.setProperty('--ft-overlay-top', '0px');
     root.style.setProperty('--ft-overlay-bottom', '0px');
     root.classList.remove('ft-kb-open');
     return;
@@ -604,11 +706,30 @@ function syncViewportKeyboardInset() {
 
   const numpadH = getActiveNumpadHeight();
   const kbInset = getSoftKeyboardOverlayInset();
-  const vvH = window.visualViewport ? Math.round(window.visualViewport.height) : window.innerHeight;
-  const overlayBottom = Math.max(numpadH, kbInset);
-  const nativeKbLikelyOpen = kbInset > 60 || (isAnySoftInputFocusedInModal() && vvH < (window.screen?.height || 800) * 0.78);
-  const shouldShiftUp = overlayBottom > 0 || nativeKbLikelyOpen;
+  const curW = Math.round(window.innerWidth || 0);
+  const vv = window.visualViewport;
+  const vvTop = vv ? Math.max(0, Math.round(vv.offsetTop || 0)) : 0;
+  const vvH = vv ? Math.round(vv.height) : window.innerHeight;
+  const winH = Math.round(window.innerHeight || vvH);
 
+  // Reset baseline on orientation change / width change
+  if (!ftLastViewportWidth || Math.abs(curW - ftLastViewportWidth) > 80) {
+    ftLastViewportWidth = curW;
+    ftBaselineViewportHeight = Math.max(winH, vvH);
+  } else if (!isAnySoftInputFocused() && numpadH === 0 && window.__ftNativeImeOpen !== true) {
+    ftBaselineViewportHeight = Math.max(ftBaselineViewportHeight, winH, vvH);
+  } else if (Math.max(winH, vvH) > ftBaselineViewportHeight) {
+    ftBaselineViewportHeight = Math.max(winH, vvH);
+  }
+
+  const shrunkFromBaseline = ftBaselineViewportHeight > 0 && (ftBaselineViewportHeight - Math.min(winH, vvH)) > 110;
+  const nativeImeFlag = window.__ftNativeImeOpen === true;
+  const overlayBottom = Math.max(numpadH, kbInset);
+  const nativeKbLikelyOpen = nativeImeFlag || kbInset > 60 || (isAnySoftInputFocused() && shrunkFromBaseline);
+  const shouldShiftUp = overlayBottom > 0 || nativeKbLikelyOpen;
+  const overlayTop = shouldShiftUp ? vvTop : 0;
+
+  root.style.setProperty('--ft-overlay-top', overlayTop + 'px');
   root.style.setProperty('--ft-overlay-bottom', overlayBottom + 'px');
   root.style.setProperty('--ft-vvh', Math.max(240, vvH) + 'px');
   root.classList.toggle('ft-kb-open', shouldShiftUp);
@@ -616,13 +737,20 @@ function syncViewportKeyboardInset() {
   if (typeof repositionAllOpenTxDropdowns === 'function') {
     repositionAllOpenTxDropdowns();
   }
+  if (typeof repositionAllOpenSearchableSelectDropdowns === 'function') {
+    repositionAllOpenSearchableSelectDropdowns();
+  }
 }
 
 function scheduleViewportKeyboardSync(scrollTarget = null) {
   ftKeyboardInsetTimers.forEach(t => clearTimeout(t));
   ftKeyboardInsetTimers = [];
+  if (ftKeyboardFocusoutTimer) {
+    clearTimeout(ftKeyboardFocusoutTimer);
+    ftKeyboardFocusoutTimer = null;
+  }
   syncViewportKeyboardInset();
-  [90, 220, 360].forEach(delay => {
+  [50, 140, 260, 420, 620].forEach(delay => {
     const t = setTimeout(() => {
       syncViewportKeyboardInset();
       if (scrollTarget && document.activeElement === scrollTarget) {
@@ -638,19 +766,60 @@ function scheduleViewportKeyboardSync(scrollTarget = null) {
 }
 
 function ensureElementVisibleInModal(el, blockMode = 'center') {
-  if (!el || typeof el.scrollIntoView !== 'function') return;
-  const scrollParent = el.closest && el.closest('[id$="-modal"] .overflow-y-auto, [id$="-modal"] .overflow-auto');
+  if (!el || typeof el.getBoundingClientRect !== 'function') return;
+  const scrollParent = findModalScrollParent(el);
   if (!scrollParent) {
-    try { el.scrollIntoView({ behavior: 'smooth', block: blockMode }); } catch (_) {}
+    if (typeof el.scrollIntoView === 'function') {
+      try { el.scrollIntoView({ behavior: 'smooth', block: blockMode }); } catch (_) {}
+    }
     return;
   }
-  const elRect = el.getBoundingClientRect();
+
   const spRect = scrollParent.getBoundingClientRect();
-  const pad = 16;
-  if (elRect.top < spRect.top + pad) {
-    scrollParent.scrollTop -= (spRect.top + pad - elRect.top);
-  } else if (elRect.bottom > spRect.bottom - pad) {
-    scrollParent.scrollTop += (elRect.bottom - (spRect.bottom - pad));
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  const vvTop = vv ? Math.max(0, vv.offsetTop || 0) : 0;
+  const vvBottom = vv ? ((vv.offsetTop || 0) + vv.height) : (typeof window !== 'undefined' ? window.innerHeight : 800);
+  const numpadH = typeof getActiveNumpadHeight === 'function' ? getActiveNumpadHeight() : 0;
+  const safeVvBottom = numpadH > 0 ? Math.min(vvBottom, (typeof window !== 'undefined' ? window.innerHeight : vvBottom) - numpadH) : vvBottom;
+
+  const visibleTop = Math.max(spRect.top, vvTop);
+  const visibleBottom = Math.min(spRect.bottom, safeVvBottom);
+  const visibleH = Math.max(80, visibleBottom - visibleTop);
+
+  const focusRect = el.getBoundingClientRect();
+  let topTarget = focusRect.top;
+  const prevEl = el.previousElementSibling;
+  if (prevEl && prevEl.tagName === 'LABEL') {
+    const lr = prevEl.getBoundingClientRect();
+    if (lr.height > 0 && lr.height < 40 && (focusRect.top - lr.top) < 60) {
+      topTarget = lr.top;
+    }
+  } else if (el.parentElement) {
+    const parentLabel = el.parentElement.querySelector(':scope > label');
+    if (parentLabel && parentLabel !== el) {
+      const lr = parentLabel.getBoundingClientRect();
+      if (lr.height > 0 && lr.height < 40 && (focusRect.top - lr.top) < 60) {
+        topTarget = Math.min(topTarget, lr.top);
+      }
+    }
+  }
+
+  const isTextarea = String(el.tagName || '').toUpperCase() === 'TEXTAREA';
+  const topPad = 14;
+  const bottomPad = isTextarea ? 32 : 24;
+
+  if (topTarget < visibleTop + topPad) {
+    scrollParent.scrollTop -= (visibleTop + topPad - topTarget);
+  } else if (focusRect.bottom > visibleBottom - bottomPad) {
+    const minScrollNeeded = focusRect.bottom - (visibleBottom - bottomPad);
+    const totalFocusH = focusRect.bottom - topTarget;
+    let desiredScroll = minScrollNeeded;
+    if (blockMode === 'center' && totalFocusH + topPad + bottomPad < visibleH) {
+      const idealTop = visibleTop + Math.max(topPad, (visibleH - totalFocusH) * 0.42);
+      const centerScroll = topTarget - idealTop;
+      desiredScroll = Math.max(minScrollNeeded, centerScroll);
+    }
+    scrollParent.scrollTop += desiredScroll;
   }
 }
 
@@ -670,20 +839,35 @@ if (typeof window !== 'undefined') {
     });
     window.visualViewport.addEventListener('scroll', () => {
       syncViewportKeyboardInset();
+      if (document.activeElement && isAnySoftInputFocusedInModal()) {
+        if (typeof isTxComboDropdownOpenForInput === 'function' && isTxComboDropdownOpenForInput(document.activeElement)) {
+          if (typeof repositionAllOpenTxDropdowns === 'function') repositionAllOpenTxDropdowns();
+        } else {
+          ensureElementVisibleInModal(document.activeElement, 'center');
+        }
+      }
     });
   }
   window.addEventListener('resize', syncViewportKeyboardInset);
   document.addEventListener('focusin', (e) => {
     const tgt = e.target;
     if (!tgt || !isMobileDevice()) return;
+    if (ftKeyboardFocusoutTimer) {
+      clearTimeout(ftKeyboardFocusoutTimer);
+      ftKeyboardFocusoutTimer = null;
+    }
     if (tgt.closest && tgt.closest('[id$="-modal"]:not(.hidden)')) {
       scheduleViewportKeyboardSync(tgt);
+    } else if (isAnySoftInputFocused()) {
+      scheduleViewportKeyboardSync(null);
     }
   });
   document.addEventListener('focusout', () => {
-    setTimeout(() => {
+    if (ftKeyboardFocusoutTimer) clearTimeout(ftKeyboardFocusoutTimer);
+    ftKeyboardFocusoutTimer = setTimeout(() => {
+      ftKeyboardFocusoutTimer = null;
       syncViewportKeyboardInset();
-    }, 120);
+    }, 180);
   });
 }
 

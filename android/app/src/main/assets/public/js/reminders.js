@@ -113,13 +113,20 @@ function calcDueDateStr(itemOrLastPaid, validityDays = 28, cycleType = 'days', d
 
 // ==================== B2: RINGKASAN KEWAJIBAN TAGIHAN BULAN BERJALAN ====================
 function getCurrentMonthBillObligationSummary(referenceMonthStr = null) {
+  const activeMonthStr = typeof getCurrentReportingMonthStr === 'function'
+    ? getCurrentReportingMonthStr()
+    : `${curYear}-${curMonth}`;
   const targetMonth = (typeof referenceMonthStr === 'string' && /^\d{4}-\d{2}$/.test(referenceMonthStr))
     ? referenceMonthStr
-    : `${curYear}-${curMonth}`;
+    : activeMonthStr;
+  const isCurrentPeriod = (targetMonth === activeMonthStr);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
   const items = [];
+  let overdueCount = 0;
+  let overdueTotal = 0;
+
   (recurringBills || []).forEach(bill => {
     const resolved = resolveRecurringCycleInfo(bill);
     const dueDateStr = bill.customDueDate || calcDueDateStr(
@@ -130,21 +137,28 @@ function getCurrentMonthBillObligationSummary(referenceMonthStr = null) {
       resolved.cycleInterval,
       resolved.dueMonth
     );
+    if (!dueDateStr) return;
+    const dueDate = parseLocalDate(dueDateStr);
+    const diffDays = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
     const inPeriod = typeof isDateInReportingPeriod === 'function'
       ? isDateInReportingPeriod(dueDateStr, targetMonth)
       : dueDateStr.startsWith(targetMonth);
-    if (!dueDateStr || !inPeriod) return;
+    const isOverdue = isCurrentPeriod && diffDays < 0;
+    if (!inPeriod && !isOverdue) return;
     const amt = parseFloat(bill.amount) || 0;
     if (amt <= 0) return;
-    const dueDate = parseLocalDate(dueDateStr);
-    const diffDays = Math.round((dueDate.getTime() - today.getTime()) / 86400000);
+    if (isOverdue) {
+      overdueCount++;
+      overdueTotal += amt;
+    }
     items.push({
       id: bill.id,
       name: bill.name,
       amount: amt,
       dueDateStr,
       dueDate,
-      diffDays
+      diffDays,
+      isOverdue
     });
   });
 
@@ -154,6 +168,8 @@ function getCurrentMonthBillObligationSummary(referenceMonthStr = null) {
     monthPrefix: targetMonth,
     totalDue,
     count: items.length,
+    overdueCount,
+    overdueTotal,
     items
   };
 }
@@ -1234,6 +1250,7 @@ function populateSubcategoryOptionsForReminder(catId, selectedSub = '') {
 }
 	
 	function openRecurringModal(editId = null) {
+  lastRecAutoFilledValues = {};
   const catSelect = document.getElementById('rec-category');
   const subSelect = document.getElementById('rec-subcategory');
   const typeSelectorWrap = document.getElementById('rec-type-selector-wrap');
@@ -1346,6 +1363,30 @@ let matchedHistoricalRecurringTxs = [];
 	let detectedAutoValidityDays = null;
 	
 	let detectedAutoDueDay = '';
+let lastRecAutoFilledValues = {};
+
+function clearRecAutoFilledFieldIfUnedited(fieldId, key) {
+  const el = document.getElementById(fieldId);
+  if (!el) return;
+  const cur = String(el.value || '');
+  const prevAuto = lastRecAutoFilledValues[key];
+  if (prevAuto !== undefined && cur === String(prevAuto)) {
+    setVal(fieldId, '');
+  }
+  delete lastRecAutoFilledValues[key];
+}
+
+function setRecAutoFilledField(fieldId, key, nextVal, forceOverwrite = false) {
+  const el = document.getElementById(fieldId);
+  if (!el) return;
+  const cur = String(el.value || '');
+  const prevAuto = lastRecAutoFilledValues[key];
+  if (forceOverwrite || cur === '' || (prevAuto !== undefined && cur === String(prevAuto))) {
+    const valStr = String(nextVal ?? '');
+    setVal(fieldId, valStr);
+    lastRecAutoFilledValues[key] = valStr;
+  }
+}
 
 function detectHistoricalRecurringTxs() {
   const editId = document.getElementById('rec-id')?.value;
@@ -1356,15 +1397,15 @@ function detectHistoricalRecurringTxs() {
   const pickerWrap = document.getElementById('rec-history-picker-wrap');
   const optionsBox = document.getElementById('rec-history-options');
 
-  // Helper reset field menjadi kosong jika data tidak ditemukan (tidak menahan data sebelumnya)
+  // Hanya bersihkan field yang sebelumnya diisi oleh auto-fill agar isian manual user tetap utuh
   const resetFormToBlank = () => {
-    setVal('rec-name', '');
-    setVal('rec-amount', '');
-    setVal('rec-last-paid', '');
-    setVal('rec-validity-days', '');
-    setVal('rec-due-day', '');
-    setVal('rec-yearly-day', '');
-    setVal('rec-next-due', '');
+    clearRecAutoFilledFieldIfUnedited('rec-name', 'name');
+    clearRecAutoFilledFieldIfUnedited('rec-amount', 'amount');
+    clearRecAutoFilledFieldIfUnedited('rec-last-paid', 'lastPaid');
+    clearRecAutoFilledFieldIfUnedited('rec-validity-days', 'validityDays');
+    clearRecAutoFilledFieldIfUnedited('rec-due-day', 'dueDay');
+    clearRecAutoFilledFieldIfUnedited('rec-yearly-day', 'yearlyDay');
+    clearRecAutoFilledFieldIfUnedited('rec-next-due', 'nextDue');
     detectedAutoValidityDays = '';
     detectedAutoDueDay = '';
     if (pickerWrap) pickerWrap.classList.add('hidden');
@@ -1448,13 +1489,13 @@ function detectHistoricalRecurringTxs() {
   // JIKA HANYA DITEMUKAN 1 TRANSAKSI: Langsung isi, jangan munculkan daftar pemilih
   if (matched.length === 1) {
     if (pickerWrap) pickerWrap.classList.add('hidden');
-    applyHistoricalRecValues(matched[0], detectedAutoValidityDays, detectedAutoDueDay);
+    applyHistoricalRecValues(matched[0], detectedAutoValidityDays, detectedAutoDueDay, false);
     return;
   }
 
   // JIKA DITEMUKAN > 1 TRANSAKSI: Munculkan picker opsi
   if (matched.length > 1) {
-    applyHistoricalRecValues(matched[0], detectedAutoValidityDays, detectedAutoDueDay);
+    applyHistoricalRecValues(matched[0], detectedAutoValidityDays, detectedAutoDueDay, false);
 
     if (pickerWrap && optionsBox) {
       pickerWrap.classList.remove('hidden');
@@ -1476,30 +1517,30 @@ function applyHistoricalRecFromIndex(idx) {
   if (matchedHistoricalRecurringTxs && matchedHistoricalRecurringTxs[idx]) {
     const tx = matchedHistoricalRecurringTxs[idx];
     const txDay = parseInt(tx.date.split('-')[2]);
-    applyHistoricalRecValues(tx, detectedAutoValidityDays, txDay || detectedAutoDueDay);
+    applyHistoricalRecValues(tx, detectedAutoValidityDays, txDay || detectedAutoDueDay, true);
   }
 }
 
-function applyHistoricalRecValues(tx, validityDays = '', dueDay = '') {
+function applyHistoricalRecValues(tx, validityDays = '', dueDay = '', forceOverwrite = true) {
   const cat = categories.find(c => c.id === tx.categoryId);
-  setVal('rec-name', tx.note || tx.subcategory || cat?.name || 'Tagihan');
-  setVal('rec-amount', formatNumberWithDots(tx.amount));
-  setVal('rec-last-paid', tx.date);
+  setRecAutoFilledField('rec-name', 'name', tx.note || tx.subcategory || cat?.name || 'Tagihan', forceOverwrite);
+  setRecAutoFilledField('rec-amount', 'amount', formatNumberWithDots(tx.amount), forceOverwrite);
+  setRecAutoFilledField('rec-last-paid', 'lastPaid', tx.date, forceOverwrite);
 
   const txParts = String(tx.date || '').split('-').map(Number);
   const currentChoice = document.querySelector('input[name="rec-cycle-choice"]:checked')?.value || 'days';
 
   if (currentChoice === 'yearly') {
-    setVal('rec-yearly-day', dueDay || txParts[2] || '');
-    setVal('rec-yearly-month', String(txParts[1] || (new Date().getMonth() + 1)));
+    setRecAutoFilledField('rec-yearly-day', 'yearlyDay', dueDay || txParts[2] || '', forceOverwrite);
+    setRecAutoFilledField('rec-yearly-month', 'yearlyMonth', String(txParts[1] || (new Date().getMonth() + 1)), forceOverwrite);
     const yInt = document.getElementById('rec-yearly-interval');
     if (yInt && (!yInt.value || parseInt(yInt.value) < 1)) yInt.value = '1';
   } else if (currentChoice === 'monthly') {
-    setVal('rec-due-day', dueDay || txParts[2] || '');
+    setRecAutoFilledField('rec-due-day', 'dueDay', dueDay || txParts[2] || '', forceOverwrite);
     const mInt = document.getElementById('rec-monthly-interval');
     if (mInt && (!mInt.value || parseInt(mInt.value) < 1)) mInt.value = '1';
   } else {
-    setVal('rec-validity-days', validityDays || '');
+    setRecAutoFilledField('rec-validity-days', 'validityDays', validityDays || '', forceOverwrite);
   }
 
   updateRecDeadlineDisplay();
@@ -1645,6 +1686,9 @@ function saveRecurringBill(e) {
   closeModal('recurring-bill-modal');
   renderRecurringBillsWidget();
   if (typeof renderSubscriptionTrackerCard === 'function') renderSubscriptionTrackerCard();
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.getActiveTrayMode?.() === 'bills') {
+    DesktopBridge.renderTrayBillsPopup();
+  }
   if (needsPermissionPrompt) {
     Notification.requestPermission()
       .then(() => checkDueRecurringNotifications({ forceBillId: savedId }))
@@ -1786,6 +1830,10 @@ async function sendSystemNotification(title, body, tag, options = {}) {
     });
   }
 
+  if (typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime()) {
+    return await DesktopBridge.sendDesktopNotification(title, body);
+  }
+
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
   try {
     if ('serviceWorker' in navigator) {
@@ -1835,6 +1883,13 @@ async function deliverReminderNotification(title, body, item, tone = 'amber', op
 async function checkDueRecurringNotifications(options = {}) {
   const forceBillId = options && options.forceBillId ? String(options.forceBillId) : null;
   const forceAll = Boolean(options && options.force);
+  const skipDailyGate = Boolean(options && options.skipDailyGate);
+
+  if (!skipDailyGate && !forceAll && !forceBillId
+    && typeof isDailySyncBlockedForNotifications === 'function'
+    && isDailySyncBlockedForNotifications()) {
+    return;
+  }
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -1967,7 +2022,14 @@ function skipWeeklyReconcileToday(dateInput = new Date()) {
 async function checkWeeklyReconcileNotification(options = {}) {
   const now = (options && options.now instanceof Date) ? options.now : new Date();
   const force = Boolean(options && options.force);
+  const skipDailyGate = Boolean(options && options.skipDailyGate);
   const todayStr = getLocalDateStr(now);
+
+  if (!skipDailyGate && !force
+    && typeof isDailySyncBlockedForNotifications === 'function'
+    && isDailySyncBlockedForNotifications()) {
+    return false;
+  }
 
   let lastNotifDate = '';
   let deferredDate = '';
@@ -2029,6 +2091,9 @@ async function deleteRecurringBill(id) {
     persistState(true);
     renderRecurringBillsWidget();
     if (typeof renderSubscriptionTrackerCard === 'function') renderSubscriptionTrackerCard();
+    if (typeof DesktopBridge !== 'undefined' && DesktopBridge.getActiveTrayMode?.() === 'bills') {
+      DesktopBridge.renderTrayBillsPopup();
+    }
   }
 }
 
@@ -2045,11 +2110,11 @@ function payRecurringBillQuick(id) {
   // 1. Buka modal Catat Transaksi tanpa memunculkan numpad otomatis karena nominal sudah terisi
   openTransactionModal(null, { skipAutoNumpad: true, reminderId: String(item.id) });
 
-  // 2. Pastikan tipe transaksi adalah Pengeluaran (Expense)
+  // 2. Pastikan tipe transaksi adalah Pengeluaran (Expense) tanpa menimpa isian form dengan default acak
   const expenseRadio = document.querySelector('input[name="tx-type"][value="expense"]');
   if (expenseRadio) {
     expenseRadio.checked = true;
-    onTxTypeChange();
+    onTxTypeChange(false);
   }
 
   // 3. Set Kategori dan OTOMATIS PILIH SUBKATEGORI sesuai kartu reminder
@@ -2083,7 +2148,7 @@ function payRecurringBillQuick(id) {
     }
   }
 
-  // 4. Pilih otomatis Sumber Dana dari pembayaran terakhir tagihan ini (atau riwayat transaksi yang cocok)
+  // 4. Pilih otomatis Sumber Dana dari pembayaran terakhir tagihan ini (atau riwayat transaksi yang cocok / rekening default)
   const activeAccs = typeof getActiveAccounts === 'function' ? getActiveAccounts() : accounts.filter(a => !a.isArchived);
   let preferredAccountId = '';
   if (item.lastPaidAccountId && activeAccs.some(a => String(a.id) === String(item.lastPaidAccountId))) {
@@ -2109,8 +2174,19 @@ function payRecurringBillQuick(id) {
       preferredAccountId = String(matchingHist[0].accountId);
     }
   }
+  if (!preferredAccountId) {
+    const defAccId = typeof txPreferences !== 'undefined' ? String(txPreferences?.defaultAccountId || '') : '';
+    if (defAccId && activeAccs.some(a => String(a.id) === defAccId)) {
+      preferredAccountId = defAccId;
+    } else if (activeAccs.length > 0) {
+      preferredAccountId = String(activeAccs[0].id);
+    }
+  }
   if (preferredAccountId) {
     setVal('tx-account', preferredAccountId);
+  }
+  if (typeof syncSearchableSelectDisplay === 'function') {
+    syncSearchableSelectDisplay('tx-account');
   }
 
   // 5. Set Nominal & Keterangan Transaksi

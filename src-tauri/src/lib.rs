@@ -80,6 +80,8 @@ struct ReleaseAssetInfo {
     download_url: String,
     size: u64,
     kind: String, // "nsis" | "msi"
+    #[serde(default)]
+    sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -664,6 +666,20 @@ fn fetch_github_json(url: &str) -> Result<serde_json::Value, String> {
     Err(format!("Gagal menghubungi GitHub API: {last_err}"))
 }
 
+fn extract_sha256_digest(asset_val: &serde_json::Value) -> Option<String> {
+    let raw = asset_val.get("digest").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let stripped = raw
+        .strip_prefix("sha256:")
+        .or_else(|| raw.strip_prefix("SHA256:"))
+        .unwrap_or(raw)
+        .trim();
+    if stripped.len() == 64 && stripped.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(stripped.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
 fn pick_windows_asset(assets: &[serde_json::Value]) -> Option<ReleaseAssetInfo> {
     let mut nsis_asset: Option<ReleaseAssetInfo> = None;
     let mut msi_asset: Option<ReleaseAssetInfo> = None;
@@ -677,6 +693,7 @@ fn pick_windows_asset(assets: &[serde_json::Value]) -> Option<ReleaseAssetInfo> 
             .unwrap_or("")
             .trim();
         let size = a.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+        let sha256 = extract_sha256_digest(a);
         if name.is_empty() || url.is_empty() || validate_download_url(url).is_err() {
             continue;
         }
@@ -686,6 +703,7 @@ fn pick_windows_asset(assets: &[serde_json::Value]) -> Option<ReleaseAssetInfo> 
                 download_url: url.to_string(),
                 size,
                 kind: "nsis".to_string(),
+                sha256,
             });
         } else if lower.ends_with(".msi") && msi_asset.is_none() {
             msi_asset = Some(ReleaseAssetInfo {
@@ -693,6 +711,7 @@ fn pick_windows_asset(assets: &[serde_json::Value]) -> Option<ReleaseAssetInfo> 
                 download_url: url.to_string(),
                 size,
                 kind: "msi".to_string(),
+                sha256,
             });
         }
     }
@@ -1010,6 +1029,87 @@ fn download_installer_to_temp(
 
     #[cfg(not(target_os = "windows"))]
     Err(format!("Gagal mengunduh installer: {last_err}"))
+}
+
+#[cfg(target_os = "windows")]
+fn compute_sha256_via_certutil(path: &Path) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    let output = Command::new("certutil.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(["-hashfile", &path.to_string_lossy(), "SHA256"])
+        .output()
+        .map_err(|e| format!("Gagal menjalankan pemeriksaan SHA-256: {e}"))?;
+
+    if !output.status.success() {
+        return Err("Pemeriksaan SHA-256 installer gagal.".to_string());
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
+        if compact.len() == 64 && compact.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(compact.to_ascii_lowercase());
+        }
+    }
+    Err("Format hasil SHA-256 dari sistem tidak dikenali.".to_string())
+}
+
+fn verify_installer_integrity(
+    path: &Path,
+    is_msi: bool,
+    expected_size: u64,
+    expected_sha256: Option<&str>,
+) -> Result<(), String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("File installer tidak dapat dibaca: {e}"))?;
+    let actual_size = meta.len();
+    if actual_size == 0 {
+        return Err("File installer kosong.".to_string());
+    }
+    if expected_size > 0 && actual_size != expected_size {
+        return Err(format!(
+            "Ukuran file installer tidak cocok (diunduh {actual_size} byte, seharusnya {expected_size} byte)."
+        ));
+    }
+
+    let mut header = [0u8; 8];
+    let mut f = std::fs::File::open(path)
+        .map_err(|e| format!("Gagal membaca header file installer: {e}"))?;
+    let n = {
+        use std::io::Read;
+        f.read(&mut header)
+            .map_err(|e| format!("Gagal membaca header file installer: {e}"))?
+    };
+    if is_msi {
+        const MSI_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+        if n < 8 || header != MSI_MAGIC {
+            return Err("Header file installer .msi tidak valid.".to_string());
+        }
+    } else if n < 2 || header[0] != b'M' || header[1] != b'Z' {
+        return Err("Header file installer .exe tidak valid.".to_string());
+    }
+
+    if let Some(raw_exp) = expected_sha256 {
+        let clean_exp = raw_exp
+            .trim()
+            .strip_prefix("sha256:")
+            .or_else(|| raw_exp.trim().strip_prefix("SHA256:"))
+            .unwrap_or(raw_exp.trim())
+            .to_ascii_lowercase();
+        if clean_exp.len() == 64 && clean_exp.bytes().all(|b| b.is_ascii_hexdigit()) {
+            #[cfg(target_os = "windows")]
+            {
+                let actual_hash = compute_sha256_via_certutil(path)?;
+                if actual_hash != clean_exp {
+                    return Err("Verifikasi SHA-256 installer gagal: file tidak cocok dengan rilis GitHub.".to_string());
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
@@ -1442,6 +1542,7 @@ async fn download_and_install_update(
     version: String,
     kind: String,
     expected_size: Option<u64>,
+    expected_sha256: Option<String>,
 ) -> Result<InstallResult, String> {
     let app_clone = app.clone();
     let expected = expected_size.unwrap_or(0);
@@ -1461,6 +1562,18 @@ async fn download_and_install_update(
         err
     })?;
 
+    let is_msi = dest_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.eq_ignore_ascii_case("msi"))
+        .unwrap_or(false);
+
+    if let Err(ver_err) = verify_installer_integrity(&dest_path, is_msi, expected, expected_sha256.as_deref()) {
+        let _ = std::fs::remove_file(&dest_path);
+        emit_update_progress(&app, "error", 0, 0, expected, ver_err.clone(), None);
+        return Err(ver_err);
+    }
+
     let path_str = dest_path.to_string_lossy().to_string();
     {
         let st = app.state::<DesktopRuntimeState>();
@@ -1478,11 +1591,6 @@ async fn download_and_install_update(
         Some(path_str.clone()),
     );
 
-    let is_msi = dest_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.eq_ignore_ascii_case("msi"))
-        .unwrap_or(false);
     let launch_res = launch_silent_in_place_update_windows(&dest_path, is_msi);
 
     match launch_res {

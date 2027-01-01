@@ -725,7 +725,7 @@
 
     const appMeta = {
       androidRepo: getAndroidRepoSlug(),
-      installedVersion: (typeof CURRENT_APP_VERSION !== 'undefined' && CURRENT_APP_VERSION) ? String(CURRENT_APP_VERSION) : 'v1.5.8',
+      installedVersion: (typeof APP_VERSION !== 'undefined' && APP_VERSION) ? String(APP_VERSION).trim() : 'v1.5.13',
       autoCheckUpdate: isAutoApkUpdateCheckEnabled(),
       activePeriodKey
     };
@@ -852,6 +852,26 @@
     }, delayMs);
   }
 
+  const RECENT_WIDGET_TX_IDS_KEY = 'vf_recent_widget_tx_ids';
+
+  function getRecentWidgetTxIds() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(RECENT_WIDGET_TX_IDS_KEY) || '[]');
+      return Array.isArray(raw) ? raw.map(id => String(id || '').trim()).filter(Boolean) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function recordRecentWidgetTxIds(ids) {
+    if (!Array.isArray(ids) || ids.length === 0) return;
+    try {
+      const next = [...new Set([...getRecentWidgetTxIds(), ...ids.map(id => String(id || '').trim()).filter(Boolean)])];
+      const capped = next.length > 100 ? next.slice(next.length - 100) : next;
+      localStorage.setItem(RECENT_WIDGET_TX_IDS_KEY, JSON.stringify(capped));
+    } catch (_) {}
+  }
+
   async function drainPendingWidgetTransactions(options = {}) {
     if (!isAndroidNative()) return 0;
     const bridge = getPlugin('FinTrackWidgetBridge');
@@ -865,21 +885,38 @@
       if (typeof transactions === 'undefined' || !Array.isArray(transactions)) return 0;
       const existingIds = new Set(transactions.map(t => String(t.id || '')));
       const existingWidgetIds = new Set(transactions.map(t => String(t.widgetTxId || '')).filter(Boolean));
+      const existingDeletedIds = new Set(
+        (typeof deletedTransactions !== 'undefined' && Array.isArray(deletedTransactions))
+          ? deletedTransactions.map(d => String(d?.id || '')).filter(Boolean)
+          : []
+      );
 
       const ackIds = [];
       let addedCount = 0;
       let recurringUpdatedCount = 0;
+
+      const drainBaseMs = Date.now();
+      let drainSeq = 0;
 
       for (const raw of pending) {
         if (!raw || !raw.id) continue;
         const txId = String(raw.id);
         const wId = String(raw.widgetTxId || txId);
         ackIds.push(txId);
-        if (existingIds.has(txId) || existingWidgetIds.has(wId)) continue;
+        if (existingIds.has(txId) || existingWidgetIds.has(wId) || existingDeletedIds.has(txId)) continue;
 
         const cleanType = ['income', 'expense', 'transfer'].includes(raw.type) ? raw.type : 'expense';
         const amount = parseFloat(raw.amount) || 0;
         if (amount <= 0) continue;
+
+        const rawCreatedAtNum = Number(raw.createdAt);
+        const createdAt = (Number.isFinite(rawCreatedAtNum) && rawCreatedAtNum > 0)
+          ? rawCreatedAtNum
+          : (drainBaseMs + (drainSeq++));
+        const rawUpdatedAtStr = typeof raw.updatedAt === 'string' ? raw.updatedAt.trim() : '';
+        const updatedAt = (rawUpdatedAtStr && !Number.isNaN(Date.parse(rawUpdatedAtStr)))
+          ? rawUpdatedAtStr
+          : new Date(createdAt).toISOString();
 
         const txObj = {
           id: txId,
@@ -893,7 +930,11 @@
           categoryId: cleanType === 'transfer' ? '' : String(raw.categoryId || ''),
           subcategory: cleanType === 'transfer' ? '' : String(raw.subcategory || ''),
           tags: Array.isArray(raw.tags) ? raw.tags : [],
-          note: String(raw.note || '')
+          note: (typeof toSmartTitleCase === 'function'
+            ? String(raw.note || '').split('\n').map(line => line.trimStart().startsWith('• ') ? line : toSmartTitleCase(line)).join('\n')
+            : String(raw.note || '')),
+          createdAt,
+          updatedAt
         };
 
         transactions.unshift(txObj);
@@ -941,6 +982,13 @@
       }
 
       if (addedCount > 0) {
+        const importedIds = [];
+        pending.forEach((raw) => {
+          if (!raw || !raw.id) return;
+          importedIds.push(String(raw.id));
+          if (raw.widgetTxId) importedIds.push(String(raw.widgetTxId));
+        });
+        recordRecentWidgetTxIds(importedIds);
         if (typeof persistState === 'function') persistState(true);
         if (!options.skipRender && typeof renderAll === 'function') renderAll();
         if (!options.silent && typeof showAppToast === 'function') {
@@ -1106,7 +1154,7 @@
         }
       }
     } catch (_) {}
-    let installedVer = typeof APP_VERSION !== 'undefined' ? String(APP_VERSION).trim() : 'v1.5.0';
+    let installedVer = typeof APP_VERSION !== 'undefined' ? String(APP_VERSION).trim() : 'v1.5.13';
     return installedVer.startsWith('v') ? installedVer : `v${installedVer}`;
   }
 
@@ -1588,11 +1636,22 @@
     if (!card) return;
 
     const native = isAndroidNative();
+    const profile = typeof getFinTrackRuntimeProfile === 'function'
+      ? getFinTrackRuntimeProfile()
+      : { label: 'Web App / Browser', shortLabel: 'Web / Browser' };
     const envBadge = document.getElementById('android-native-env-badge');
     const notifBadge = document.getElementById('android-notif-perm-badge');
     const btnNotif = document.getElementById('btn-android-notif-perm');
+    const btnSyncHeader = document.getElementById('btn-android-sync-widget-header');
+    const btnSyncBody = document.getElementById('btn-android-sync-widget');
     const repoInput = document.getElementById('android-github-repo-input');
+    const btnCheckApk = document.getElementById('btn-android-check-update');
     const autoCheckChk = document.getElementById('android-auto-check-update-chk');
+    const autoCheckLabel = document.getElementById('label-android-auto-check-update');
+    const apkStatusEl = document.getElementById('android-apk-update-status');
+    const btnApkInApp = document.getElementById('btn-android-apk-inapp');
+    const btnApkCancel = document.getElementById('btn-android-apk-cancel');
+    const btnApkPerm = document.getElementById('btn-android-apk-perm');
 
     if (repoInput && document.activeElement !== repoInput) {
       repoInput.value = getAndroidRepoSlug();
@@ -1602,10 +1661,31 @@
     }
 
     if (envBadge) {
-      envBadge.textContent = native ? 'Android Native Aktif' : 'Mode Browser / Web PWA';
+      envBadge.textContent = native
+        ? 'Android APK Aktif'
+        : `Khusus Android APK · Aktif: ${profile.shortLabel}`;
       envBadge.className = native
         ? 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap shrink-0'
         : 'text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap shrink-0';
+    }
+
+    [btnSyncHeader, btnSyncBody, btnNotif, repoInput, btnCheckApk, autoCheckChk, btnApkInApp, btnApkCancel, btnApkPerm].forEach((el) => {
+      if (el) el.disabled = !native;
+    });
+    if (autoCheckLabel) {
+      autoCheckLabel.classList.toggle('opacity-60', !native);
+      autoCheckLabel.classList.toggle('cursor-not-allowed', !native);
+      autoCheckLabel.classList.toggle('cursor-pointer', native);
+    }
+
+    const verBadge = document.getElementById('android-version-label');
+    const resolvedVer = await resolveInstalledAndroidVersion();
+    if (verBadge && resolvedVer) verBadge.textContent = resolvedVer;
+    if (native && resolvedVer) {
+      const footerVer = document.getElementById('app-installed-version');
+      if (footerVer) footerVer.textContent = resolvedVer;
+      const clVer = document.getElementById('changelog-current-version-label');
+      if (clVer) clVer.textContent = resolvedVer;
     }
 
     if (native) {
@@ -1624,6 +1704,12 @@
         notifBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-300 shrink-0';
       }
       if (btnNotif) btnNotif.classList.add('hidden');
+      if (apkStatusEl) {
+        apkStatusEl.textContent = `Fitur Android Native & pembaruan APK otomatis dinonaktifkan karena Anda membuka dari ${profile.label}.`;
+      }
+    }
+    if (typeof renderSettingsDeviceIndicator === 'function') {
+      renderSettingsDeviceIndicator();
     }
   }
 
@@ -1685,11 +1771,13 @@
     } catch (_) {}
 
     const bridge = getPlugin('FinTrackWidgetBridge');
-    const [launchRes, importedCount, restoredCloudCfg] = await Promise.all([
+    // Ambil transaksi widget lebih dulu sebelum memulihkan config/menjalankan auto-pull
+    // agar tidak terjadi balapan antara impor antrean widget dan pengecekan konflik Cloud.
+    const importedCount = await drainPendingWidgetTransactions({ skipRender: true, silent: true }).catch(() => 0);
+    const [launchRes, restoredCloudCfg] = await Promise.all([
       bridge && typeof bridge.getLaunchTab === 'function'
         ? bridge.getLaunchTab().catch(() => null)
         : Promise.resolve(null),
-      drainPendingWidgetTransactions({ skipRender: true, silent: true }).catch(() => 0),
       restoreCloudConfigFromNative().catch(() => false),
       syncStatusBarTheme(),
       hideSplashIfReady()
@@ -1701,8 +1789,12 @@
     if (importedCount > 0 && typeof renderAll === 'function') {
       renderAll();
     }
-    if (restoredCloudCfg && typeof triggerInitialCloudAutoSync === 'function') {
-      triggerInitialCloudAutoSync();
+    if (restoredCloudCfg) {
+      if (typeof ensureDailySyncBeforeReady === 'function') {
+        ensureDailySyncBeforeReady({ reason: 'native_config_restored' });
+      } else if (typeof triggerInitialCloudAutoSync === 'function') {
+        triggerInitialCloudAutoSync();
+      }
     }
 
     if (!nativeListenersInitialized) {
@@ -1734,12 +1826,21 @@
             } catch (_) {}
             await drainPendingWidgetTransactions({ skipRender: false, silent: false });
             syncWidgetSnapshotNow();
-            if (typeof handleAppReturnCloudSync === 'function') {
-              await handleAppReturnCloudSync('capacitor_resume');
+            const needsDailyGate = (typeof isCloudSyncConfiguredForDailyGate === 'function'
+              && isCloudSyncConfiguredForDailyGate()
+              && typeof isTodayDailySyncDone === 'function'
+              && !isTodayDailySyncDone()
+              && typeof ensureDailySyncBeforeReady === 'function');
+            if (needsDailyGate) {
+              await ensureDailySyncBeforeReady({ reason: 'capacitor_resume' });
+            } else {
+              if (typeof handleAppReturnCloudSync === 'function') {
+                await handleAppReturnCloudSync('capacitor_resume');
+              }
+              if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
+              if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
+              scheduleNotificationSync(400);
             }
-            if (typeof checkDueRecurringNotifications === 'function') checkDueRecurringNotifications();
-            if (typeof checkWeeklyReconcileNotification === 'function') checkWeeklyReconcileNotification();
-            scheduleNotificationSync(400);
             refreshApkDownloadStatus();
             if (isAutoApkUpdateCheckEnabled()) {
               checkAndroidApkUpdate(true);
@@ -1755,8 +1856,19 @@
       const Network = getPlugin('Network');
       if (Network && typeof Network.addListener === 'function') {
         Network.addListener('networkStatusChange', (status) => {
-          if (status && status.connected && typeof triggerInitialCloudAutoSync === 'function') {
-            triggerInitialCloudAutoSync();
+          if (status && status.connected) {
+            if (typeof ensureDailySyncBeforeReady === 'function'
+              && typeof isDailySyncPending === 'function'
+              && typeof isCloudSyncConfiguredForDailyGate === 'function'
+              && isCloudSyncConfiguredForDailyGate()
+              && (isDailySyncPending() || (typeof isTodayDailySyncDone === 'function' && !isTodayDailySyncDone()))) {
+              ensureDailySyncBeforeReady({
+                reason: 'network_reconnect',
+                silentIfFallbackAlreadyShown: true
+              });
+            } else if (typeof triggerInitialCloudAutoSync === 'function') {
+              triggerInitialCloudAutoSync();
+            }
           }
         });
       }
@@ -1788,6 +1900,7 @@
     scheduleWidgetSync(200);
     scheduleNotificationSync(800);
     refreshApkDownloadStatus();
+    renderAndroidNativeSettingsUI();
     setTimeout(() => {
       if (isAutoApkUpdateCheckEnabled()) {
         checkAndroidApkUpdate(true, { bypassCooldown: true });
@@ -1832,6 +1945,7 @@
     handleInAppApkAction,
     refreshApkDownloadStatus,
     renderAndroidNativeSettingsUI,
+    resolveInstalledAndroidVersion,
     requestAndroidNotificationPermissionUI
   };
 

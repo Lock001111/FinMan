@@ -842,3 +842,319 @@ test('Post-update low-priority audit fixes: floating tx dropdowns, tray template
   assert.ok(!txJs.includes('badge-trash-count-mobile'), 'transactions.js must not reference removed #badge-trash-count-mobile');
 });
 
+test('Poin 1 data-consistency fixes: widget Smart Title Case, CloudWidgetSyncHelper split exclusions & timestamps, and Android web asset sync', () => {
+  const quickAddHtml = readText('quick-add.html');
+  const nativeJs = readText('js', 'native-bridge.js');
+  const cloudHelperJava = readText('android', 'app', 'src', 'main', 'java', 'com', 'fintrack', 'finance', 'CloudWidgetSyncHelper.java');
+
+  // 1. quick-add.html autocapitalize="words" + functional VM check on toSmartTitleCase
+  assert.ok(
+    quickAddHtml.includes('id="tx-note-input"') &&
+    quickAddHtml.includes('autocapitalize="words"') &&
+    quickAddHtml.includes('onblur="formatQaNoteSmartTitleCase()"') &&
+    quickAddHtml.includes('const formattedNote = rawNote ? toSmartTitleCase(rawNote) : \'\';'),
+    'quick-add.html must enable autocapitalize="words" and Smart Title Case on blur & submit'
+  );
+  const titleCaseMatch = quickAddHtml.match(/const SMART_LOWERCASE_WORDS = new Set\(\[[\s\S]*?\]\);\s*function toSmartTitleCase\([\s\S]*?\n    \}/);
+  assert.ok(titleCaseMatch, 'quick-add.html must define SMART_LOWERCASE_WORDS and toSmartTitleCase');
+  const qaCtx = vm.createContext({ Set });
+  vm.runInContext(titleCaseMatch[0], qaCtx);
+  assert.equal(qaCtx.toSmartTitleCase('beli kopi di SPBU dan makan'), 'Beli Kopi di SPBU dan Makan');
+  assert.equal(qaCtx.toSmartTitleCase('isi bensin\n• liter: 10 l'), 'Isi Bensin\n• liter: 10 l');
+
+  // 2. native-bridge.js normalizes drained widget notes while preserving bullet parameter lines
+  assert.ok(
+    nativeJs.includes("line.trimStart().startsWith('• ') ? line : toSmartTitleCase(line)"),
+    'native-bridge.js drainPendingWidgetTransactions must format non-bullet lines with toSmartTitleCase'
+  );
+
+  // 3. CloudWidgetSyncHelper.java normalizes note, preserves createdAt/updatedAt, evaluates per-split exclusions, and sorts by createdAt
+  assert.ok(
+    cloudHelperJava.includes('cleanTx.put("note", formatSmartTitleCaseNote(raw.optString("note", "")));') &&
+    cloudHelperJava.includes('cleanTx.put("createdAt", effCreatedAt);') &&
+    cloudHelperJava.includes('cleanTx.put("updatedAt", !rawUpdatedAt.isEmpty() ? rawUpdatedAt : formatIsoUtc(effCreatedAt));') &&
+    cloudHelperJava.includes('private static String formatSmartTitleCaseNote(') &&
+    cloudHelperJava.includes('private static String formatIsoUtc('),
+    'CloudWidgetSyncHelper.java must format note casing and preserve createdAt/updatedAt on direct Drive push'
+  );
+  assert.ok(
+    cloudHelperJava.includes('boolean isSplitTx = rawSplits != null && rawSplits.length() >= 2;') &&
+    cloudHelperJava.includes('List<JSONObject> activeSplits = null;') &&
+    cloudHelperJava.includes('if (activeSplits.isEmpty()) continue;') &&
+    cloudHelperJava.includes('mtx.put("createdAt", tx.optLong("createdAt", 0L));') &&
+    cloudHelperJava.includes('if (ca != cb) return Long.compare(cb, ca);'),
+    'CloudWidgetSyncHelper.java must filter per-split global exclusions and sort same-day widget transactions by createdAt'
+  );
+
+  // 4. Android bundled web assets match root source files byte-for-byte
+  for (const rel of ['index.html', 'quick-add.html', 'sw.js', path.join('js', 'transactions.js'), path.join('js', 'native-bridge.js')]) {
+    const srcContent = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+    const androidContent = fs.readFileSync(path.join(rootDir, 'android', 'app', 'src', 'main', 'assets', 'public', rel), 'utf8');
+    assert.equal(androidContent, srcContent, `Android web asset ${rel} must be synced with root source`);
+  }
+});
+
+test('Poin 2 error/bug fixes: Windows disconnect/streak toast notifications and installer integrity verification', async () => {
+  const desktopJs = readText('js', 'desktop-bridge.js');
+  const cloudJs = readText('js', 'cloud-sync.js');
+  const rustLib = readText('src-tauri', 'src', 'lib.rs');
+
+  // 1. Functional VM test for Windows disconnect & 3-strike sync failure toast notifications
+  const notifBlockMatch = desktopJs.match(/  const DESKTOP_SYNC_FAIL_COUNT_KEY =[\s\S]*?\n  function testDesktopNotification|  const DESKTOP_SYNC_FAIL_COUNT_KEY =[\s\S]*?\n  async function testDesktopNotification/);
+  assert.ok(notifBlockMatch, 'desktop-bridge.js must define desktop sync notification helpers');
+  const snippet = notifBlockMatch[0].replace(/\n  (?:async )?function testDesktopNotification$/, '');
+
+  const store = new Map();
+  const sent = [];
+  let inTauri = true;
+  let inTray = false;
+  const ctx = vm.createContext({
+    Date,
+    Math,
+    parseInt,
+    Boolean,
+    String,
+    localStorage: {
+      getItem: k => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v))
+    },
+    getLocalDateStr: () => '2027-01-01',
+    isTauriDesktopRuntime: () => inTauri,
+    getTrayPopupMode: () => inTray,
+    sendDesktopNotification: async (title, body) => {
+      sent.push({ title, body });
+      return true;
+    }
+  });
+  vm.runInContext(snippet, ctx);
+
+  // Unconfigured & manual logout & non-Tauri & tray popup must stay silent
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('auth', 'Sesi Berakhir'), false);
+  store.set('vf_gdrive_owner_email', 'user@example.com');
+  store.set('vf_gdrive_manual_logout', 'true');
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('auth', 'Sesi Berakhir'), false);
+  store.set('vf_gdrive_manual_logout', 'false');
+  inTauri = false;
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('auth', 'Sesi Berakhir'), false);
+  inTauri = true;
+  inTray = true;
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('auth', 'Sesi Berakhir'), false);
+  inTray = false;
+
+  // Auth toast fires immediately, max 1x/day
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('auth', 'Sesi Berakhir'), true);
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('auth', 'Perlu Login Ulang'), false);
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].title.includes('Login Google Drive Diperlukan'));
+
+  // Error toast fires only on 3rd consecutive failure, reset clears streak, max 1x/day
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('error', 'Gagal Auto-Pull'), false);
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('error', 'Gagal Auto-Pull'), false);
+  ctx.clearDesktopCloudSyncFailureStreak();
+  assert.equal(store.get('vf_desktop_sync_fail_count'), '0');
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('error', 'Gagal Auto-Pull'), false);
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('error', 'Gagal Auto-Pull'), false);
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('error', 'Gagal Auto-Pull'), true);
+  assert.equal(await ctx.notifyDesktopCloudSyncIssueIfNeeded('error', 'Gagal Auto-Pull'), false);
+  assert.equal(sent.length, 2);
+  assert.ok(sent[1].title.includes('Sinkronisasi Cloud Tertunda'));
+
+  // 2. DesktopBridge exports & cloud-sync.js wiring
+  assert.ok(
+    desktopJs.includes('clearDesktopCloudSyncFailureStreak,') &&
+    desktopJs.includes('notifyDesktopCloudSyncIssueIfNeeded,') &&
+    desktopJs.includes('const raw = String(picked.digest || \'\').trim().replace(/^sha256:/i, \'\');') &&
+    desktopJs.includes('expectedSha256: rel.asset.sha256 || null'),
+    'desktop-bridge.js must export notification helpers, parse release sha256 digest, and forward expectedSha256'
+  );
+  assert.ok(
+    cloudJs.includes("DesktopBridge.clearDesktopCloudSyncFailureStreak();") &&
+    cloudJs.includes("['Sesi Berakhir', 'Perlu Login Ulang', 'Perlu Login'].includes(fullLabel)") &&
+    cloudJs.includes("DesktopBridge.notifyDesktopCloudSyncIssueIfNeeded('auth', fullLabel);") &&
+    cloudJs.includes("DesktopBridge.notifyDesktopCloudSyncIssueIfNeeded('error', fullLabel);"),
+    'cloud-sync.js setSyncBadge must wire Windows disconnect/failure toast and streak reset'
+  );
+
+  // 3. src-tauri/src/lib.rs verifies installer size, magic header, and SHA-256 before launching
+  assert.ok(
+    rustLib.includes('#[serde(default)]\n    sha256: Option<String>,') ||
+    rustLib.includes('#[serde(default)]\r\n    sha256: Option<String>,'),
+    'ReleaseAssetInfo.sha256 must use #[serde(default)]'
+  );
+  assert.ok(
+    rustLib.includes('fn extract_sha256_digest(') &&
+    rustLib.includes('fn compute_sha256_via_certutil(') &&
+    rustLib.includes('fn verify_installer_integrity(') &&
+    rustLib.includes('use std::io::Read;') &&
+    rustLib.includes('const MSI_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];') &&
+    rustLib.includes("header[0] != b'M' || header[1] != b'Z'") &&
+    rustLib.includes('if let Err(ver_err) = verify_installer_integrity(&dest_path, is_msi, expected, expected_sha256.as_deref())') &&
+    rustLib.includes('let _ = std::fs::remove_file(&dest_path);'),
+    'src-tauri/src/lib.rs must verify installer integrity (size, magic header, SHA-256) and delete bad files before launching'
+  );
+  const verifyIdx = rustLib.indexOf('verify_installer_integrity(&dest_path');
+  const launchIdx = rustLib.indexOf('launch_silent_in_place_update_windows(&dest_path', verifyIdx);
+  assert.ok(verifyIdx > 0 && launchIdx > verifyIdx, 'verify_installer_integrity must execute strictly before launch_silent_in_place_update_windows');
+  assert.equal(
+    (rustLib.match(/const CREATE_NO_WINDOW: u32 = 0x0800_0000;/g) || []).length,
+    1,
+    'src-tauri/src/lib.rs should keep only the module-level CREATE_NO_WINDOW constant'
+  );
+
+  // 4. Android bundled web assets stay synced after Poin 2 JS edits
+  for (const rel of [path.join('js', 'desktop-bridge.js'), path.join('js', 'cloud-sync.js')]) {
+    const srcContent = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+    const androidContent = fs.readFileSync(path.join(rootDir, 'android', 'app', 'src', 'main', 'assets', 'public', rel), 'utf8');
+    assert.equal(androidContent, srcContent, `Android web asset ${rel} must be synced with root source`);
+  }
+});
+
+test('Poin 3 & 4 widget consistency and UX fixes: sync status banners, quick-add status dot, shared tx labels, and rose >85% progress bar', () => {
+  const widgetDataStore = readText('android', 'app', 'src', 'main', 'java', 'com', 'fintrack', 'finance', 'WidgetDataStore.java');
+  const cloudHelper = readText('android', 'app', 'src', 'main', 'java', 'com', 'fintrack', 'finance', 'CloudWidgetSyncHelper.java');
+  const bridgePlugin = readText('android', 'app', 'src', 'main', 'java', 'com', 'fintrack', 'finance', 'FinTrackWidgetBridgePlugin.java');
+  const summaryProv = readText('android', 'app', 'src', 'main', 'java', 'com', 'fintrack', 'finance', 'FinTrackSummaryWidgetProvider.java');
+  const analysisProv = readText('android', 'app', 'src', 'main', 'java', 'com', 'fintrack', 'finance', 'FinTrackAnalysisWidgetProvider.java');
+  const txProv = readText('android', 'app', 'src', 'main', 'java', 'com', 'fintrack', 'finance', 'FinTrackTransactionsWidgetProvider.java');
+  const txSvc = readText('android', 'app', 'src', 'main', 'java', 'com', 'fintrack', 'finance', 'FinTrackTxWidgetService.java');
+  const qaProv = readText('android', 'app', 'src', 'main', 'java', 'com', 'fintrack', 'finance', 'FinTrackQuickAddWidgetProvider.java');
+  const summaryXml = readText('android', 'app', 'src', 'main', 'res', 'layout', 'widget_summary.xml');
+  const analysisXml = readText('android', 'app', 'src', 'main', 'res', 'layout', 'widget_analysis.xml');
+  const txXml = readText('android', 'app', 'src', 'main', 'res', 'layout', 'widget_transactions.xml');
+  const qaXml = readText('android', 'app', 'src', 'main', 'res', 'layout', 'widget_quick_add.xml');
+
+  // 1. All 6 new status banner & dot drawables exist
+  for (const name of [
+    'widget_status_banner_warn_light.xml',
+    'widget_status_banner_warn_dark.xml',
+    'widget_status_banner_err_light.xml',
+    'widget_status_banner_err_dark.xml',
+    'widget_status_dot_warn.xml',
+    'widget_status_dot_err.xml'
+  ]) {
+    assert.ok(fs.existsSync(path.join(rootDir, 'android', 'app', 'src', 'main', 'res', 'drawable', name)), `Drawable ${name} must exist`);
+  }
+
+  // 2. WidgetDataStore tracks sync state, pending count, shared label formatter, and status banner helper
+  assert.ok(
+    widgetDataStore.includes('KEY_WIDGET_SYNC_STATE = "widget_sync_state"') &&
+    widgetDataStore.includes('public static String getSyncState(Context context)') &&
+    widgetDataStore.includes('public static void setSyncState(Context context, String state)') &&
+    widgetDataStore.includes('public static synchronized int getPendingCloudCount(Context context)') &&
+    widgetDataStore.includes('public static String formatTxDisplayLabel(JSONObject tx)') &&
+    widgetDataStore.includes('public static void applySyncStatusBanner(') &&
+    widgetDataStore.includes('Login Google terputus • Ketuk untuk login') &&
+    widgetDataStore.includes('createTabIntent(context, appWidgetId, piOffset, "settings")'),
+    'WidgetDataStore.java must provide sync state, pending count, shared label formatter, and status banner helper'
+  );
+
+  // 3. CloudWidgetSyncHelper wraps internal sync and resets isSyncRunning only once in outer finally
+  assert.ok(
+    cloudHelper.includes('syncFromCloudBlockingInternal(appCtx, force)') &&
+    cloudHelper.includes('WidgetDataStore.setSyncState(appCtx, nextState);') &&
+    (cloudHelper.match(/^\s*isSyncRunning = false;/gm) || []).length === 1,
+    'CloudWidgetSyncHelper.java must update sync state for every exit path and reset isSyncRunning exactly once'
+  );
+  assert.ok(bridgePlugin.includes('WidgetDataStore.setSyncState(getContext(), "synced");'), 'FinTrackWidgetBridgePlugin.syncSnapshot must mark sync state synced');
+
+  // 4. All 4 widget providers & layouts show status badge/banner, share tx labels, and toggle rose >85% progress bar
+  assert.ok(summaryXml.includes('id="@+id/widget_sync_banner"') && summaryProv.includes('applySyncStatusBanner(') && summaryProv.includes('formatTxDisplayLabel(t)'));
+  assert.ok(txXml.includes('id="@+id/widget_sync_banner"') && txProv.includes('applySyncStatusBanner(') && txSvc.includes('formatTxDisplayLabel(tx)'));
+  assert.ok(
+    analysisXml.includes('id="@+id/widget_sync_banner"') &&
+    analysisXml.includes('id="@+id/prog_expense_ratio_rose"') &&
+    analysisProv.includes('applySyncStatusBanner(') &&
+    analysisProv.includes('formatTxDisplayLabel(t)') &&
+    analysisProv.includes('boolean isOverRatio = ratioPct > 85d;') &&
+    analysisProv.includes('R.id.prog_expense_ratio_rose'),
+    'Analysis widget must include sync banner, shared tx labels, and rose >85% progress bar toggle'
+  );
+  assert.ok(qaXml.includes('id="@+id/widget_quick_add_status_dot"') && qaProv.includes('widget_status_dot_err') && qaProv.includes('widget_status_dot_warn'));
+
+  // 5. quick-add.html matches Android bundled asset byte-for-byte
+  assert.equal(
+    fs.readFileSync(path.join(rootDir, 'android', 'app', 'src', 'main', 'assets', 'public', 'quick-add.html'), 'utf8'),
+    readText('quick-add.html'),
+    'Android quick-add.html asset must stay synced with root source'
+  );
+});
+
+test('Poin 5 security hardening: Tauri/Express CSP, SRI hashes, Android allowBackup=false, and OAuth token migration out of localStorage', () => {
+  const tauriConf = JSON.parse(readText('src-tauri', 'tauri.conf.json'));
+  const serverJs = readText('server.js');
+  const html = readText('index.html');
+  const manifestXml = readText('android', 'app', 'src', 'main', 'AndroidManifest.xml');
+  const cloudJs = readText('js', 'cloud-sync.js');
+
+  // 1. Tauri CSP is enabled, excludes unsafe-eval, and enforces object-src/base-uri/frame-ancestors
+  const tauriCsp = String(tauriConf?.app?.security?.csp || '');
+  assert.ok(
+    tauriCsp.includes("default-src 'self'") &&
+    !tauriCsp.includes("'unsafe-eval'") &&
+    tauriCsp.includes("object-src 'none'") &&
+    tauriCsp.includes("base-uri 'self'") &&
+    tauriCsp.includes("frame-ancestors 'none'") &&
+    tauriCsp.includes('https://www.googleapis.com') &&
+    tauriCsp.includes('https://accounts.google.com') &&
+    tauriCsp.includes('https://api.github.com') &&
+    tauriCsp.includes('http://localhost:14200'),
+    'src-tauri/tauri.conf.json must define a strict CSP without unsafe-eval'
+  );
+
+  // 2. Express server emits CSP and COOP headers without breaking iframe preview
+  assert.ok(
+    serverJs.includes("res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');") &&
+    serverJs.includes("'Content-Security-Policy'") &&
+    !serverJs.includes("frame-ancestors 'none'"),
+    'server.js must emit CSP and COOP headers while allowing preview iframe embedding'
+  );
+
+  // 3. index.html includes referrer policy and exact SHA-384 SRI on pinned CDN scripts
+  assert.ok(
+    html.includes('<meta name="referrer" content="strict-origin-when-cross-origin" />') &&
+    html.includes('chart.js@4.6.3/dist/chart.umd.min.js" integrity="sha384-15+MaZPOQzB6LgzespevqKOM2SRE6r5627BhWsFOtm0OQQS0adbw35Gsmt3mxPVE" crossorigin="anonymous"') &&
+    html.includes('lucide@1.94.0/dist/umd/lucide.min.js" integrity="sha384-79V7K2ABx1XIcmhJL1nqxIhJIS15boHtocvm5iUGC1xZ+f/rBP81SSy2YJm/k6OG" crossorigin="anonymous"'),
+    'index.html must include referrer meta tag and SHA-384 SRI integrity on pinned Chart.js & Lucide scripts'
+  );
+
+  // 4. Android disables ADB/cloud backup extraction
+  assert.ok(
+    manifestXml.includes('android:allowBackup="false"') && !manifestXml.includes('android:allowBackup="true"'),
+    'AndroidManifest.xml must set android:allowBackup="false"'
+  );
+
+  // 5. cloud-sync.js stores OAuth access tokens in memory/sessionStorage only & migrates legacy localStorage copy
+  assert.ok(!cloudJs.includes("localStorage.setItem('vf_gdrive_access_token'"), 'cloud-sync.js must never write OAuth access tokens to persistent localStorage');
+  assert.equal((cloudJs.match(/localStorage\.getItem\('vf_gdrive_access_token'\)/g) || []).length, 1, 'Only the one-time migration helper may read legacy vf_gdrive_access_token from localStorage');
+
+  const helperMatch = cloudJs.match(/function getStoredGdriveAccessToken\(\) \{[\s\S]*?\nfunction isGdriveTokenValid\(/);
+  assert.ok(helperMatch, 'cloud-sync.js must define centralized OAuth token helpers');
+  const helperCode = helperMatch[0].replace(/\nfunction isGdriveTokenValid\($/, '');
+  const ls = new Map([['vf_gdrive_access_token', 'legacy-tok']]);
+  const ss = new Map();
+  const ctx = vm.createContext({
+    gdriveAccessToken: null,
+    localStorage: { getItem: k => (ls.has(k) ? ls.get(k) : null), setItem: (k, v) => ls.set(k, v), removeItem: k => ls.delete(k) },
+    sessionStorage: { getItem: k => (ss.has(k) ? ss.get(k) : null), setItem: (k, v) => ss.set(k, v), removeItem: k => ss.delete(k) }
+  });
+  vm.runInContext(helperCode, ctx);
+  assert.equal(ctx.getStoredGdriveAccessToken(), 'legacy-tok');
+  assert.equal(ss.get('vf_gdrive_access_token'), 'legacy-tok');
+  assert.equal(ls.has('vf_gdrive_access_token'), false, 'Legacy token must be removed from localStorage after migration');
+  ctx.setStoredGdriveAccessToken('fresh-tok');
+  assert.equal(ss.get('vf_gdrive_access_token'), 'fresh-tok');
+  assert.equal(ls.has('vf_gdrive_access_token'), false);
+  ctx.clearStoredGdriveAccessToken();
+  assert.equal(ctx.getStoredGdriveAccessToken(), null);
+  assert.equal(ss.has('vf_gdrive_access_token'), false);
+
+  // 6. Android bundled web assets stay synced after Poin 5 edits
+  for (const rel of ['index.html', path.join('js', 'cloud-sync.js')]) {
+    const srcContent = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+    const androidContent = fs.readFileSync(path.join(rootDir, 'android', 'app', 'src', 'main', 'assets', 'public', rel), 'utf8');
+    assert.equal(androidContent, srcContent, `Android web asset ${rel} must be synced with root source`);
+  }
+});
+
+
+

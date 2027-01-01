@@ -930,7 +930,9 @@
           categoryId: cleanType === 'transfer' ? '' : String(raw.categoryId || ''),
           subcategory: cleanType === 'transfer' ? '' : String(raw.subcategory || ''),
           tags: Array.isArray(raw.tags) ? raw.tags : [],
-          note: String(raw.note || ''),
+          note: (typeof toSmartTitleCase === 'function'
+            ? String(raw.note || '').split('\n').map(line => line.trimStart().startsWith('• ') ? line : toSmartTitleCase(line)).join('\n')
+            : String(raw.note || '')),
           createdAt,
           updatedAt
         };

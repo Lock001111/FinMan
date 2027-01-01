@@ -45,7 +45,7 @@ function buildBackupPayload() {
 function createSnapshot(triggerType = 'Manual', triggerDownload = false) {
   const payload = buildBackupPayload();
   const snapshotItem = {
-    id: 'snap-' + Date.now(),
+    id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId('snap') : ('snap-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
     timestamp: payload.timestamp,
     triggerType: triggerType,
     txCount: transactions.length,
@@ -70,15 +70,22 @@ function createSnapshot(triggerType = 'Manual', triggerDownload = false) {
   }
 
   backupConfig.lastBackupTime = payload.timestamp;
+  const writeSnapshotKeys = () => {
+    if (typeof setLocalStorageIfChanged === 'function') {
+      setLocalStorageIfChanged('vf_backup_config', backupConfig);
+      setLocalStorageIfChanged('vf_backup_snapshots', backupSnapshots);
+    } else {
+      localStorage.setItem('vf_backup_config', JSON.stringify(backupConfig));
+      localStorage.setItem('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+    }
+  };
   try {
-    localStorage.setItem('vf_backup_config', JSON.stringify(backupConfig));
-    localStorage.setItem('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+    writeSnapshotKeys();
   } catch (err) {
     while (backupSnapshots.length > 0) {
       backupSnapshots.pop();
       try {
-        localStorage.setItem('vf_backup_config', JSON.stringify(backupConfig));
-        localStorage.setItem('vf_backup_snapshots', JSON.stringify(backupSnapshots));
+        writeSnapshotKeys();
         break;
       } catch (_) {}
     }
@@ -311,6 +318,11 @@ function executeRestore() {
     localStorage.setItem('vf_last_cloud_file_modified_at', String(syncMs));
     localStorage.setItem('vf_local_modified_timestamp', String(syncMs));
     localStorage.removeItem('vf_data_restored_offline');
+    if (typeof buildCloudDataFingerprint === 'function') {
+      try {
+        localStorage.setItem('vf_last_synced_fingerprint', buildCloudDataFingerprint(buildBackupPayload()));
+      } catch (_) {}
+    }
     if (typeof saveSyncQueueBaseline === 'function') saveSyncQueueBaseline();
     if (typeof loadGdrivePrefs === 'function') loadGdrivePrefs();
     if (typeof setSyncBadge === 'function') setSyncBadge('synced');

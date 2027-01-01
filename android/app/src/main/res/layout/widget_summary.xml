@@ -92,6 +92,33 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- Compact Sync / Auth Status Banner (shown only when attention is needed) -->
+    <LinearLayout
+        android:id="@+id/widget_sync_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:background="@drawable/widget_status_banner_warn_light"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="4dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/widget_sync_banner_text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text=""
+            android:textColor="#92400E"
+            android:textSize="9.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
     <!-- Section 1: Ringkasan Arus Kas -->
     <LinearLayout
         android:id="@+id/sec_summary_wrap"

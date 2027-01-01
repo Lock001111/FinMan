@@ -66,6 +66,21 @@ public class FinTrackQuickAddWidgetProvider extends AppWidgetProvider {
         );
 
         views.setOnClickPendingIntent(R.id.widget_quick_add_root, qaPi);
+
+        String syncState = WidgetDataStore.getSyncState(context);
+        int pendingCount = WidgetDataStore.getPendingCloudCount(context);
+        boolean isError = "need_login".equals(syncState) || "error".equals(syncState);
+        boolean isWarn = "need_pin".equals(syncState) || "no_network".equals(syncState) || (!isError && pendingCount > 0);
+        if (isError) {
+            views.setViewVisibility(R.id.widget_quick_add_status_dot, android.view.View.VISIBLE);
+            views.setImageViewResource(R.id.widget_quick_add_status_dot, R.drawable.widget_status_dot_err);
+        } else if (isWarn) {
+            views.setViewVisibility(R.id.widget_quick_add_status_dot, android.view.View.VISIBLE);
+            views.setImageViewResource(R.id.widget_quick_add_status_dot, R.drawable.widget_status_dot_warn);
+        } else {
+            views.setViewVisibility(R.id.widget_quick_add_status_dot, android.view.View.GONE);
+        }
+
         mgr.updateAppWidget(appWidgetId, views);
     }
 }

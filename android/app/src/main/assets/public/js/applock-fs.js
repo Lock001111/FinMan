@@ -302,6 +302,40 @@ async function forgotPinViaGoogle() {
     return;
   }
 
+  const isTauriWin = typeof DesktopBridge !== 'undefined'
+    && typeof DesktopBridge.isTauriDesktopRuntime === 'function'
+    && DesktopBridge.isTauriDesktopRuntime();
+  if (isTauriWin) {
+    if (typeof DesktopBridge.ensureDesktopOAuthStatusReady === 'function') {
+      try { await DesktopBridge.ensureDesktopOAuthStatusReady(); } catch (_) {}
+    }
+    const oauthSt = typeof DesktopBridge.getDesktopOAuthStatus === 'function'
+      ? DesktopBridge.getDesktopOAuthStatus()
+      : null;
+    const desktopClientId = String(localStorage.getItem('vf_gdrive_client_id') || oauthSt?.clientId || '').trim();
+    if (!desktopClientId) {
+      showAppAlert("Aplikasi belum terhubung dengan Google Client ID di Pengaturan.");
+      return;
+    }
+    const canUseDesktopNative = typeof DesktopBridge.desktopOAuthSignIn === 'function'
+      && Boolean(oauthSt?.hasClientSecret || oauthSt?.hasCredentials || oauthSt?.hasRefreshToken);
+    if (canUseDesktopNative) {
+      try {
+        const res = await DesktopBridge.desktopOAuthSignIn({
+          clientId: desktopClientId,
+          forceSelectAccount: true
+        });
+        await verifyGoogleAccountForPinReset(res?.accessToken || '');
+      } catch (err) {
+        const msg = String(err?.message || err || '');
+        if (!msg.toLowerCase().includes('dibatalkan')) {
+          showAppAlert("Verifikasi akun Google Desktop gagal: " + msg);
+        }
+      }
+      return;
+    }
+  }
+
   const clientId = localStorage.getItem('vf_gdrive_client_id');
   if (!clientId) {
     showAppAlert("Aplikasi belum terhubung dengan Google Client ID di Pengaturan.");
@@ -317,7 +351,23 @@ async function forgotPinViaGoogle() {
     client_id: clientId,
     scope: 'https://www.googleapis.com/auth/drive.appdata',
     callback: async (res) => {
+      if (res && res.error) {
+        showAppAlert(
+          `Verifikasi Google gagal (${res.error}).` +
+          (isTauriWin ? '\n\nUntuk Windows Desktop: isi Client Secret Desktop app (GOCSPX-...) di Pengaturan, atau pastikan http://localhost:14200 terdaftar di Authorized JavaScript origins pada Google Cloud Console.' : '')
+        );
+        return;
+      }
       await verifyGoogleAccountForPinReset(res?.access_token || '');
+    },
+    error_callback: (err) => {
+      const t = String(err?.type || 'auth_failed');
+      if (t !== 'popup_closed') {
+        showAppAlert(
+          `Pop-up verifikasi Google gagal (${t}).` +
+          (isTauriWin ? '\n\nUntuk Windows Desktop: isi Client Secret Desktop app (GOCSPX-...) di Pengaturan, atau pastikan http://localhost:14200 terdaftar di Authorized JavaScript origins pada Google Cloud Console.' : '')
+        );
+      }
     }
   });
   tokenClient.requestAccessToken({ prompt: 'select_account' });
@@ -525,13 +575,32 @@ function updateFsStatusUI(isGranted) {
   const badge = document.getElementById('fs-status-badge');
   const btnDisconnect = document.getElementById('btn-fs-disconnect');
   const btnConnect = document.getElementById('btn-fs-connect');
+  const delaySelect = document.getElementById('fs-delay-select');
   const targetDisp = document.getElementById('fs-target-display');
   const syncLabel = document.getElementById('fs-last-sync-label');
 
   const isNative = typeof NativeBridge !== 'undefined' && NativeBridge.isAndroidNative();
+  const isFsSupported = isNative || (typeof window !== 'undefined' && 'showSaveFilePicker' in window);
   const targetName = fsFileHandle?.name || fsBackupConfig.fileName || (isNative ? 'Documents/FinTrack/autobackup_keuangan.backup' : 'autobackup_keuangan.backup');
 
-  if ((isNative || fsFileHandle) && fsBackupConfig.enabled) {
+  if (btnConnect) btnConnect.disabled = !isFsSupported;
+  if (delaySelect) delaySelect.disabled = !isFsSupported;
+
+  if (!isFsSupported) {
+    if (targetDisp) {
+      targetDisp.textContent = '(Browser ini tidak mendukung File System Access API)';
+      targetDisp.classList.add('text-slate-400');
+      targetDisp.classList.remove('text-emerald-700', 'font-bold');
+    }
+    if (badge) {
+      badge.textContent = 'Tidak Didukung Browser Ini';
+      badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500 border border-slate-300 shrink-0';
+    }
+    if (btnDisconnect) btnDisconnect.classList.add('hidden');
+    if (btnConnect) {
+      btnConnect.innerHTML = `<i data-lucide="folder-open" class="w-4 h-4"></i> Tidak Didukung di Browser Ini`;
+    }
+  } else if ((isNative || fsFileHandle) && fsBackupConfig.enabled) {
     if (targetDisp) {
       targetDisp.textContent = isNative ? `📱 ${targetName}` : `📁 File Explorer: ${targetName}`;
       targetDisp.classList.remove('text-slate-400');

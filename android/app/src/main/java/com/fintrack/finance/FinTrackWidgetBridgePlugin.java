@@ -60,6 +60,7 @@ public class FinTrackWidgetBridgePlugin extends Plugin {
             call.reject("Snapshot kosong.");
             return;
         }
+        WidgetDataStore.setSyncState(getContext(), "synced");
         WidgetDataStore.saveSnapshot(getContext(), snapshotJson);
         JSObject ret = new JSObject();
         ret.put("success", true);

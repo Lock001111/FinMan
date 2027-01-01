@@ -1,7 +1,7 @@
 // ==================== Budgets Management & Historical Analytics ====================
 
 // ==================== ANGGARAN & HISTORIS ====================
-function calculateCategoryAnalytics(catId, targetMonthStr) {
+function calculateCategoryAnalytics(catId, targetMonthStr, precomputedEffTxs = null) {
   const parts = targetMonthStr.split('-').map(Number);
   const targetYear = parts[0] || curYear;
   const targetMonth = parts[1] || parseInt(curMonth);
@@ -13,11 +13,14 @@ function calculateCategoryAnalytics(catId, targetMonthStr) {
     ? getElapsedReportingPeriodsCount(refYear)
     : getElapsedMonthsCount(refYear);
   const maxAllowed = (refYear === targetYear) ? Math.min(targetMonth, elapsed) : elapsed;
+  const effTxs = Array.isArray(precomputedEffTxs)
+    ? precomputedEffTxs
+    : (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions);
 
   const monthlySpends = [];
   for (let m = 1; m <= maxAllowed; m++) {
     const mKey = `${refYearStr}-${String(m).padStart(2, '0')}`;
-    const total = (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).reduce((sum, tx) => {
+    const total = effTxs.reduce((sum, tx) => {
       const inPeriod = tx.date && (typeof isDateInReportingPeriod === 'function'
         ? isDateInReportingPeriod(tx.date, mKey)
         : tx.date.startsWith(mKey));
@@ -123,7 +126,8 @@ function renderBudgets() {
   }
 
   const spending = {};
-  (typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions).forEach(tx => {
+  const budgetEffTxs = typeof getEffectiveTransactions === 'function' ? getEffectiveTransactions('global') : transactions;
+  budgetEffTxs.forEach(tx => {
     const inPeriod = tx.date && (typeof isDateInReportingPeriod === 'function'
       ? isDateInReportingPeriod(tx.date, month)
       : tx.date.startsWith(month));
@@ -213,7 +217,7 @@ function renderBudgets() {
       badgeText = `${realPercentage}% • Mendekati Limit`;
     }
 
-    const ana = calculateCategoryAnalytics(cat.id, month);
+    const ana = calculateCategoryAnalytics(cat.id, month, budgetEffTxs);
 
     const card = document.createElement('div');
     card.className = "bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between";
@@ -359,7 +363,7 @@ async function deleteActiveBudget() {
       }
     }
     budgetHistory.unshift({
-      id: 'bh-' + Date.now(),
+      id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId('bh') : ('bh-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
       timestamp: new Date().toISOString(),
       categoryName: catName,
       period: `Tahun ${selYear} (12 Bulan)`,
@@ -371,7 +375,7 @@ async function deleteActiveBudget() {
       delete budgets[targetMonthStr][catId];
     }
     budgetHistory.unshift({
-      id: 'bh-' + Date.now(),
+      id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId('bh') : ('bh-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
       timestamp: new Date().toISOString(),
       categoryName: catName,
       period: targetMonthStr,
@@ -381,7 +385,6 @@ async function deleteActiveBudget() {
   }
 
   if (budgetHistory.length > 50) budgetHistory = budgetHistory.slice(0, 50);
-  localStorage.setItem('vf_budget_history', JSON.stringify(budgetHistory));
 
   persistState(true);
   closeModal('budget-modal');
@@ -399,6 +402,11 @@ function showBudgetOverrunNotification(info) {
       `FinTrack: Anggaran "${info.catName}" Terlampaui (${info.pct}%)`,
       `Pengeluaran ${formatCurrency(info.totalSpent)} melewati batas ${formatCurrency(info.limitAmount)}.`,
       { tag: `fintrack-budget-${info.catName}`, extra: { action: 'budget' } }
+    ).catch(() => {});
+  } else if (typeof DesktopBridge !== 'undefined' && DesktopBridge.isTauriDesktopRuntime()) {
+    DesktopBridge.sendDesktopNotification(
+      `FinTrack: Anggaran "${info.catName}" Terlampaui (${info.pct}%)`,
+      `Pengeluaran ${formatCurrency(info.totalSpent)} melewati batas ${formatCurrency(info.limitAmount)}.`
     ).catch(() => {});
   }
 
@@ -439,7 +447,7 @@ function saveBudget(e) {
         else budgets[mKey][catId] = amount;
       }
       budgetHistory.unshift({
-        id: 'bh-' + Date.now(),
+        id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId('bh') : ('bh-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
         timestamp: new Date().toISOString(),
         categoryName: cat?.name || 'Kategori',
         period: `Tahun ${selYear} (12 Bulan)`,
@@ -452,7 +460,7 @@ function saveBudget(e) {
       else budgets[targetMonthStr][catId] = amount;
 
       budgetHistory.unshift({
-        id: 'bh-' + Date.now(),
+        id: typeof generateUniqueTxId === 'function' ? generateUniqueTxId('bh') : ('bh-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
         timestamp: new Date().toISOString(),
         categoryName: cat?.name || 'Kategori',
         period: targetMonthStr,
@@ -462,7 +470,6 @@ function saveBudget(e) {
     }
 
     if (budgetHistory.length > 50) budgetHistory = budgetHistory.slice(0, 50);
-    localStorage.setItem('vf_budget_history', JSON.stringify(budgetHistory));
 
     persistState(true);
     closeModal('budget-modal');

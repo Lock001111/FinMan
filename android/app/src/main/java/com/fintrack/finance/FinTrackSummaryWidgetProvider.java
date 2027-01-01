@@ -150,9 +150,7 @@ public class FinTrackSummaryWidgetProvider extends AppWidgetProvider {
                     String tType = t.optString("type", "expense");
                     if (!"all".equals(txFilter) && !txFilter.equals(tType)) continue;
                     if (sb.length() > 0) sb.append("\n");
-                    String cat = t.optString("categoryName", "Transaksi");
-                    String note = t.optString("note", "");
-                    String label = !note.isEmpty() ? note : cat;
+                    String label = WidgetDataStore.formatTxDisplayLabel(t);
                     sb.append(WidgetDataStore.formatShortDate(t.optString("date", "")))
                             .append(" • ").append(label)
                             .append(" (").append(WidgetDataStore.formatSignedRupiah(tType, t.optDouble("amount", 0d), masked)).append(")");
@@ -218,6 +216,10 @@ public class FinTrackSummaryWidgetProvider extends AppWidgetProvider {
         PendingIntent qaPi = PendingIntent.getActivity(context, appWidgetId * 100 + 6, qaIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         views.setOnClickPendingIntent(R.id.widget_btn_quick_add, qaPi);
+
+        // Sync / disconnected / pending status banner
+        WidgetDataStore.applySyncStatusBanner(
+                context, views, appWidgetId, R.id.widget_sync_banner, R.id.widget_sync_banner_text, isDark, 7);
 
         mgr.updateAppWidget(appWidgetId, views);
     }

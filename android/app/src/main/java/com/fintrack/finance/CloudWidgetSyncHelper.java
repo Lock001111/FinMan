@@ -145,6 +145,33 @@ public final class CloudWidgetSyncHelper {
         if (isSyncRunning) return RESULT_UP_TO_DATE;
         isSyncRunning = true;
         Context appCtx = context.getApplicationContext();
+        String prevState = WidgetDataStore.getSyncState(appCtx);
+        int res = RESULT_ERROR;
+        try {
+            res = syncFromCloudBlockingInternal(appCtx, force);
+            return res;
+        } finally {
+            String nextState;
+            if (res == RESULT_UPDATED || res == RESULT_UP_TO_DATE) {
+                nextState = "synced";
+            } else if (res == RESULT_NEED_LOGIN) {
+                nextState = "need_login";
+            } else if (res == RESULT_NEED_PIN) {
+                nextState = "need_pin";
+            } else if (res == RESULT_NO_NETWORK) {
+                nextState = "no_network";
+            } else {
+                nextState = "error";
+            }
+            WidgetDataStore.setSyncState(appCtx, nextState);
+            isSyncRunning = false;
+            if (res != RESULT_UPDATED && !nextState.equals(prevState)) {
+                WidgetDataStore.refreshAllWidgets(appCtx);
+            }
+        }
+    }
+
+    private static int syncFromCloudBlockingInternal(Context appCtx, boolean force) {
         try {
             String pin = WidgetDataStore.getCloudPin(appCtx);
             if (pin == null || pin.trim().isEmpty()) {
@@ -292,7 +319,12 @@ public final class CloudWidgetSyncHelper {
                     cleanTx.put("subcategory", "transfer".equals(cleanType) ? "" : raw.optString("subcategory", ""));
                     JSONArray rawTags = raw.optJSONArray("tags");
                     cleanTx.put("tags", rawTags != null ? rawTags : new JSONArray());
-                    cleanTx.put("note", raw.optString("note", ""));
+                    cleanTx.put("note", formatSmartTitleCaseNote(raw.optString("note", "")));
+                    long rawCreatedAt = raw.optLong("createdAt", 0L);
+                    long effCreatedAt = rawCreatedAt > 0L ? rawCreatedAt : (System.currentTimeMillis() + i);
+                    cleanTx.put("createdAt", effCreatedAt);
+                    String rawUpdatedAt = raw.optString("updatedAt", "").trim();
+                    cleanTx.put("updatedAt", !rawUpdatedAt.isEmpty() ? rawUpdatedAt : formatIsoUtc(effCreatedAt));
 
                     toPushTxs.add(cleanTx);
                     toPushIds.add(tid);
@@ -440,8 +472,6 @@ public final class CloudWidgetSyncHelper {
                 return RESULT_NO_NETWORK;
             }
             return RESULT_ERROR;
-        } finally {
-            isSyncRunning = false;
         }
     }
 
@@ -907,21 +937,44 @@ public final class CloudWidgetSyncHelper {
             for (int i = 0; i < txArr.length(); i++) {
                 JSONObject tx = txArr.optJSONObject(i);
                 if (tx == null) continue;
+                String type = tx.optString("type", "expense");
+                double amt = tx.optDouble("amount", 0d);
+                double fee = tx.optDouble("adminFee", 0d);
+                JSONArray rawSplits = tx.optJSONArray("splits");
+                boolean isSplitTx = rawSplits != null && rawSplits.length() >= 2;
+                List<JSONObject> activeSplits = null;
+
                 if (globalExclActive) {
                     String txIdVal = tx.optString("id", "").trim();
                     if (!txIdVal.isEmpty() && exclTxIds.contains(txIdVal)) continue;
-                    String txCatVal = tx.optString("categoryId", "").trim();
-                    String txSubVal = tx.optString("subcategory", "").trim().toLowerCase(Locale.US);
-                    String txSubKey = (!txCatVal.isEmpty() && !txSubVal.isEmpty()) ? (txCatVal + "::" + txSubVal).toLowerCase(Locale.US) : "";
-                    if (!tx.optBoolean("isSplit", false)) {
+                    if (isSplitTx) {
+                        activeSplits = new ArrayList<>();
+                        double keptSum = 0d;
+                        for (int s = 0; s < rawSplits.length(); s++) {
+                            JSONObject sp = rawSplits.optJSONObject(s);
+                            if (sp == null) continue;
+                            String sCatVal = sp.optString("categoryId", "").trim();
+                            String sSubVal = sp.optString("subcategory", "").trim().toLowerCase(Locale.US);
+                            String sSubKey = (!sCatVal.isEmpty() && !sSubVal.isEmpty()) ? (sCatVal + "::" + sSubVal).toLowerCase(Locale.US) : "";
+                            boolean spExcluded = (!sCatVal.isEmpty() && exclCatIds.contains(sCatVal))
+                                    || (!sSubKey.isEmpty() && exclSubKeys.contains(sSubKey));
+                            if (spExcluded) continue;
+                            activeSplits.add(sp);
+                            keptSum += sp.optDouble("amount", 0d);
+                        }
+                        if (activeSplits.isEmpty()) continue;
+                        if (activeSplits.size() < rawSplits.length()) {
+                            amt = keptSum;
+                        }
+                    } else {
+                        String txCatVal = tx.optString("categoryId", "").trim();
+                        String txSubVal = tx.optString("subcategory", "").trim().toLowerCase(Locale.US);
+                        String txSubKey = (!txCatVal.isEmpty() && !txSubVal.isEmpty()) ? (txCatVal + "::" + txSubVal).toLowerCase(Locale.US) : "";
                         if ((!txCatVal.isEmpty() && exclCatIds.contains(txCatVal)) || (!txSubKey.isEmpty() && exclSubKeys.contains(txSubKey))) {
                             continue;
                         }
                     }
                 }
-                String type = tx.optString("type", "expense");
-                double amt = tx.optDouble("amount", 0d);
-                double fee = tx.optDouble("adminFee", 0d);
                 String rawDate = tx.optString("date", "");
                 String dStr = rawDate.length() >= 10 ? rawDate.substring(0, 10) : rawDate;
                 String accId = tx.optString("accountId", "");
@@ -952,10 +1005,17 @@ public final class CloudWidgetSyncHelper {
                     }
 
                     if ("expense".equals(type)) {
-                        JSONArray splits = tx.optJSONArray("splits");
-                        if (splits != null && splits.length() > 0) {
-                            for (int s = 0; s < splits.length(); s++) {
-                                JSONObject sp = splits.optJSONObject(s);
+                        if (activeSplits != null) {
+                            for (JSONObject sp : activeSplits) {
+                                String sCatId = sp.optString("categoryId", tx.optString("categoryId", ""));
+                                double sAmt = sp.optDouble("amount", 0d);
+                                if (!sCatId.isEmpty()) {
+                                    catSpendMap.put(sCatId, catSpendMap.getOrDefault(sCatId, 0d) + sAmt);
+                                }
+                            }
+                        } else if (rawSplits != null && rawSplits.length() > 0) {
+                            for (int s = 0; s < rawSplits.length(); s++) {
+                                JSONObject sp = rawSplits.optJSONObject(s);
                                 if (sp == null) continue;
                                 String sCatId = sp.optString("categoryId", tx.optString("categoryId", ""));
                                 double sAmt = sp.optDouble("amount", 0d);
@@ -978,6 +1038,7 @@ public final class CloudWidgetSyncHelper {
 
                     JSONObject mtx = new JSONObject();
                     mtx.put("id", tx.optString("id", ""));
+                    mtx.put("createdAt", tx.optLong("createdAt", 0L));
                     mtx.put("date", dStr);
                     mtx.put("type", type);
                     mtx.put("amount", amt);
@@ -999,6 +1060,9 @@ public final class CloudWidgetSyncHelper {
             String da = a.optString("date", "");
             String db = b.optString("date", "");
             if (!da.equals(db)) return db.compareTo(da);
+            long ca = a.optLong("createdAt", 0L);
+            long cb = b.optLong("createdAt", 0L);
+            if (ca != cb) return Long.compare(cb, ca);
             return b.optString("id", "").compareTo(a.optString("id", ""));
         });
 
@@ -1221,4 +1285,70 @@ public final class CloudWidgetSyncHelper {
         root.put("updatedAt", System.currentTimeMillis());
         return root;
     }
+
+    private static final Set<String> SMART_LOWERCASE_WORDS = new HashSet<>(java.util.Arrays.asList(
+            "di", "ke", "dari", "dan", "atau", "yang", "untuk", "pada", "dengan", "tentang",
+            "oleh", "sampai", "hingga", "karena", "sebagai", "dalam", "atas", "terhadap",
+            "bagi", "per", "pun", "si", "sang",
+            "a", "an", "the", "and", "but", "or", "for", "nor", "on", "at", "to", "from",
+            "by", "with", "in", "of", "as", "into", "onto", "off", "via"
+    ));
+    private static final java.util.regex.Pattern SMART_WORD_PATTERN =
+            java.util.regex.Pattern.compile("^([^a-zA-Z0-9]*)([a-zA-Z0-9'-]+)([^a-zA-Z0-9]*)$");
+    private static final java.util.regex.Pattern SMART_ACRONYM_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Z0-9]{2,5}$");
+
+    private static String formatSmartTitleCaseNote(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String[] lines = raw.split("\n", -1);
+        StringBuilder out = new StringBuilder();
+        for (int li = 0; li < lines.length; li++) {
+            if (li > 0) out.append('\n');
+            String line = lines[li];
+            if (line.trim().startsWith("• ")) {
+                out.append(line);
+                continue;
+            }
+            String[] tokens = line.split("(?<=\\s)|(?=\\s)");
+            boolean isFirstWordInLine = true;
+            for (String token : tokens) {
+                if (token.isEmpty() || token.trim().isEmpty()) {
+                    out.append(token);
+                    continue;
+                }
+                java.util.regex.Matcher m = SMART_WORD_PATTERN.matcher(token);
+                if (!m.matches()) {
+                    out.append(token);
+                    continue;
+                }
+                String lead = m.group(1);
+                String word = m.group(2);
+                String trail = m.group(3);
+                if (SMART_ACRONYM_PATTERN.matcher(word).matches()) {
+                    isFirstWordInLine = false;
+                    out.append(lead).append(word).append(trail);
+                    continue;
+                }
+                String lower = word.toLowerCase(Locale.US);
+                String formatted;
+                if (isFirstWordInLine) {
+                    formatted = Character.toUpperCase(lower.charAt(0)) + lower.substring(1);
+                    isFirstWordInLine = false;
+                } else if (SMART_LOWERCASE_WORDS.contains(lower)) {
+                    formatted = lower;
+                } else {
+                    formatted = Character.toUpperCase(lower.charAt(0)) + lower.substring(1);
+                }
+                out.append(lead).append(formatted).append(trail);
+            }
+        }
+        return out.toString();
+    }
+
+    private static String formatIsoUtc(long epochMs) {
+        SimpleDateFormat iso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        iso.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return iso.format(new Date(epochMs));
+    }
 }
+
