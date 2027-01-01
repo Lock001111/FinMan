@@ -1093,19 +1093,25 @@ test('Poin 5 security hardening: Tauri/Express CSP, SRI hashes, Android allowBac
   const manifestXml = readText('android', 'app', 'src', 'main', 'AndroidManifest.xml');
   const cloudJs = readText('js', 'cloud-sync.js');
 
-  // 1. Tauri CSP is enabled, excludes unsafe-eval, and enforces object-src/base-uri/frame-ancestors
+  // 1. Tauri CSP is enabled, excludes unsafe-eval, disables nonce injection that breaks Tailwind Play CDN/inline handlers, and enforces object-src/base-uri/frame-ancestors
   const tauriCsp = String(tauriConf?.app?.security?.csp || '');
+  const disabledCspMods = tauriConf?.app?.security?.dangerousDisableAssetCspModification;
   assert.ok(
     tauriCsp.includes("default-src 'self'") &&
     !tauriCsp.includes("'unsafe-eval'") &&
     tauriCsp.includes("object-src 'none'") &&
     tauriCsp.includes("base-uri 'self'") &&
     tauriCsp.includes("frame-ancestors 'none'") &&
+    tauriCsp.includes('http://tauri.localhost') &&
+    tauriCsp.includes('ipc:') &&
     tauriCsp.includes('https://www.googleapis.com') &&
     tauriCsp.includes('https://accounts.google.com') &&
     tauriCsp.includes('https://api.github.com') &&
-    tauriCsp.includes('http://localhost:14200'),
-    'src-tauri/tauri.conf.json must define a strict CSP without unsafe-eval'
+    tauriCsp.includes('http://localhost:14200') &&
+    Array.isArray(disabledCspMods) &&
+    disabledCspMods.includes('script-src') &&
+    disabledCspMods.includes('style-src'),
+    'src-tauri/tauri.conf.json must define a strict CSP with Tauri v2 origins and disable auto-nonce injection for script-src/style-src'
   );
 
   // 2. Express server emits CSP and COOP headers without breaking iframe preview
